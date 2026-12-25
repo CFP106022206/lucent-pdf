@@ -181,7 +181,25 @@ class PdfDoc private constructor(
     @SuppressLint("NewApi")
     private fun toStroke(page: Int, o: PdfPagePathObject): InkStroke? {
         val path = o.toPath()
-        o.matrix?.takeIf { it.size == 9 }?.let { v -> path.transform(Matrix().apply { setValues(v) }) }
+        // Our paths are stored 100× with a 1/100 object matrix; apply the matrix when the raw path
+        // is clearly in that enlarged space (older saves and other tools' stamps have none).
+        var k = 1f
+        val raw = RectF().also { path.computeBounds(it, true) }
+        val m = o.matrix?.let { v ->
+            when (v.size) {
+                9 -> Matrix().apply { setValues(v) }
+                6 -> Matrix().apply { setValues(floatArrayOf(v[0], v[2], v[4], v[1], v[3], v[5], 0f, 0f, 1f)) }
+                else -> null
+            }
+        }
+        if (m != null && !m.isIdentity && maxOf(raw.right, raw.bottom) > 3000f) {
+            path.transform(m)
+            val vals = FloatArray(9).also { m.getValues(it) }
+            k = kotlin.math.sqrt(kotlin.math.abs(vals[Matrix.MSCALE_X] * vals[Matrix.MSCALE_Y]))
+        } else if (maxOf(raw.right, raw.bottom) > 3000f) {
+            path.transform(Matrix().apply { setScale(1f / PRECISION, 1f / PRECISION) })
+            k = 1f / PRECISION
+        }
         if (o.renderMode == PdfPagePathObject.RENDER_MODE_FILL) {
             // text outlines: kept as one piece
             return InkStroke(page, InkTool.Pen, o.fillColor or (0xFF shl 24), 0f, FloatArray(0), shape = path, fill = true)
@@ -195,7 +213,7 @@ class PdfDoc private constructor(
             pts[k * 2 + 1] = approx[k * 3 + 2]
         }
         val color = o.strokeColor
-        val w = o.strokeWidth
+        val w = o.strokeWidth * k
         val alpha = color ushr 24
         val tool = when {
             alpha < 200 -> InkTool.Highlighter
@@ -215,17 +233,22 @@ class PdfDoc private constructor(
                     toPdf.setScale(1f, -1f)
                     toPdf.postTranslate(0f, page.height.toFloat())
                 }
+                // Path coordinates get rounded to whole units on the way into the page, which turns
+                // curves into staircases: write them 100× larger and scale back with the object matrix.
+                val up = Matrix(toPdf).apply { postScale(PRECISION, PRECISION) }
+                val down = Matrix().apply { setScale(1f / PRECISION, 1f / PRECISION) }
                 for (s in list) {
-                    val path = android.graphics.Path(s.path).apply { transform(toPdf) }
+                    val path = android.graphics.Path(s.path).apply { transform(up) }
                     val obj = PdfPagePathObject(path).apply {
                         if (s.fill) {
                             setFillColor(s.argb)
                             setRenderMode(PdfPagePathObject.RENDER_MODE_FILL)
                         } else {
                             setStrokeColor(s.argb)
-                            setStrokeWidth(s.width)
+                            setStrokeWidth(s.width * PRECISION)
                             setRenderMode(PdfPagePathObject.RENDER_MODE_STROKE)
                         }
+                        setMatrix(down)
                     }
                     val b = RectF(s.bounds).also { toPdf.mapRect(it) }
                     page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj) })
@@ -268,6 +291,9 @@ class PdfDoc private constructor(
 
         /** Page annotations take top-left page coordinates (verified on API 37); kept for clarity. */
         private const val INK_FLIP_Y = false
+
+        /** Path coordinates are written this many times larger (see applyInk). */
+        private const val PRECISION = 100f
 
         private fun seekablePfd(context: Context, uri: Uri): ParcelFileDescriptor {
             val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: error("无法打开文件")

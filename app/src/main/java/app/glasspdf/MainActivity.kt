@@ -76,6 +76,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val launchUri = intentUri(intent)
+        if (intent?.getBooleanExtra("inkSelfTest", false) == true && launchUri != null) {
+            inkSelfTest(launchUri)
+            return
+        }
         setContent {
             val prefs = remember { Prefs(this) }
             var current by remember { mutableStateOf(launchUri) }
@@ -107,6 +111,32 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** Debug: saves a curve and a text block, then reads them back; output in external files dir. */
+    private fun inkSelfTest(uri: Uri) {
+        val app = applicationContext
+        Thread {
+            val log = StringBuilder()
+            runCatching {
+                kotlinx.coroutines.runBlocking {
+                    val doc = PdfDoc.open(app, uri, null)
+                    val curve = FloatArray(80) { i -> val t = i / 2 / 39f; if (i % 2 == 0) 60f + 200f * t else 300f + 60f * kotlin.math.sin(t * 6.28f) }
+                    val strokes = listOfNotNull(
+                        InkStroke(0, InkTool.Pen, 0xFF1C1C1E.toInt(), 3f, curve),
+                        textStroke("测试 Text", 0, 200f, 450f, 24f, 0xFFFF3B30.toInt()),
+                    )
+                    val out = java.io.File(app.getExternalFilesDir(null), "selftest.pdf")
+                    doc.saveInk(app, strokes, uri, Uri.fromFile(out))
+                    val back = doc.takeInk(0)
+                    back.forEach { log.append("back ${it.tool} w=${it.width} fill=${it.fill} bounds=${it.bounds}\n") }
+                    doc.close()
+                    log.append("ok ${out.length()}\n")
+                }
+            }.onFailure { log.append("FAIL $it\n") }
+            java.io.File(app.getExternalFilesDir(null), "selftest.log").writeText(log.toString())
+        }.start()
+        finish()
     }
 
     private fun intentUri(intent: Intent?): Uri? = when (intent?.action) {
