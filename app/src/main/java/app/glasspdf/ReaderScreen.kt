@@ -751,6 +751,15 @@ private fun Reader(
             enter = fadeIn(tween(160)) + androidx.compose.animation.scaleIn(initialScale = 0.85f),
             exit = fadeOut(tween(120)) + androidx.compose.animation.scaleOut(targetScale = 0.85f),
         ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ink.roundSelected?.round?.let { q ->
+                GlassBox(backdrop, style, Modifier.height(48.dp)) {
+                    RadiusSlider(
+                        style, q[4], minOf(q[2] - q[0], q[3] - q[1]) / 2,
+                        onChange = ink::previewRadius, onEnd = ink::endRadius,
+                    )
+                }
+            }
             GlassBox(backdrop, style, Modifier.height(46.dp)) {
                 Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     listOf("拷贝" to ink::copySelection, "删除" to ink::deleteSelection, "取消选择" to ink::clearSelection)
@@ -766,6 +775,7 @@ private fun Reader(
                             }
                         }
                 }
+            }
             }
         }
 

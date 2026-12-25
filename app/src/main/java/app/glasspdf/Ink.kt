@@ -43,6 +43,8 @@ class InkStroke(
     val smooth: Boolean = true,
     val shape: Path? = null,
     val fill: Boolean = false,
+    /** Rounded rectangle this stroke was made from: left, top, right, bottom, corner radius. */
+    val round: FloatArray? = null,
 ) {
     /** Set once the stroke has been written into the document (render generation that includes it). */
     var savedGen = 0
@@ -67,13 +69,23 @@ class InkStroke(
             bounds.right, bounds.bottom, bounds.centerX(), bounds.centerY(),
         )
 
-    private fun copy(pts: FloatArray, width: Float, shape: Path?) = InkStroke(page, tool, color, width, pts, smooth, shape, fill)
+    private fun copy(pts: FloatArray, width: Float, shape: Path?, round: FloatArray? = null) =
+        InkStroke(page, tool, color, width, pts, smooth, shape, fill, round)
 
     fun moved(dx: Float, dy: Float) = copy(
         FloatArray(pts.size) { if (it % 2 == 0) pts[it] + dx else pts[it] + dy },
         width,
         shape?.let { Path(it).apply { offset(dx, dy) } },
+        round?.let { floatArrayOf(it[0] + dx, it[1] + dy, it[2] + dx, it[3] + dy, it[4]) },
     )
+
+    /** Same rounded rectangle with another corner radius. */
+    fun withRadius(r: Float): InkStroke {
+        val q = round ?: return this
+        val rr = r.coerceIn(0f, minOf(q[2] - q[0], q[3] - q[1]) / 2)
+        return InkStroke(page, tool, color, width, roundRectPts(q[0], q[1], q[2], q[3], rr), false, null, false,
+            floatArrayOf(q[0], q[1], q[2], q[3], rr))
+    }
 
     /** This stroke under [m] (move/scale); the line gets thicker or thinner with the scale. */
     fun transformed(m: android.graphics.Matrix): InkStroke {
@@ -81,7 +93,13 @@ class InkStroke(
         m.mapPoints(out)
         val v = FloatArray(9).also { m.getValues(it) }
         val k = kotlin.math.sqrt(kotlin.math.abs(v[android.graphics.Matrix.MSCALE_X] * v[android.graphics.Matrix.MSCALE_Y]))
-        return copy(out, width * k, shape?.let { Path(it).apply { transform(m) } })
+        val r2 = round?.let { q ->
+            val rect = RectF(q[0], q[1], q[2], q[3]).also { m.mapRect(it) }
+            // a scaled rounded rectangle is rebuilt, so its corners stay round
+            return InkStroke(page, tool, color, width * k, roundRectPts(rect.left, rect.top, rect.right, rect.bottom, q[4]), false, null, false,
+                floatArrayOf(rect.left, rect.top, rect.right, rect.bottom, q[4].coerceAtMost(minOf(rect.width(), rect.height()) / 2)))
+        }
+        return copy(out, width * k, shape?.let { Path(it).apply { transform(m) } }, r2)
     }
 
     /** Colour with the tool's transparency applied (as written into the PDF). */
@@ -165,6 +183,26 @@ private fun segDist(px: Float, py: Float, ax: Float, ay: Float, bx: Float, by: F
     val l2 = dx * dx + dy * dy
     val t = if (l2 == 0f) 0f else (((px - ax) * dx + (py - ay) * dy) / l2).coerceIn(0f, 1f)
     return hypot(px - (ax + t * dx), py - (ay + t * dy))
+}
+
+/** Closed outline of a rounded rectangle as a polyline (corners as short arcs). */
+fun roundRectPts(l: Float, t: Float, r: Float, b: Float, rad: Float): FloatArray {
+    val rr = rad.coerceIn(0f, minOf(r - l, b - t) / 2)
+    if (rr < 0.05f) return floatArrayOf(l, t, r, t, r, b, l, b, l, t)
+    val seg = 10
+    val out = FloatArray((4 * (seg + 1) + 1) * 2)
+    var n = 0
+    // corner centres clockwise from top-right, each arc sweeping a quarter turn
+    val cs = arrayOf(floatArrayOf(r - rr, t + rr, -90f), floatArrayOf(r - rr, b - rr, 0f), floatArrayOf(l + rr, b - rr, 90f), floatArrayOf(l + rr, t + rr, 180f))
+    for (c in cs) {
+        for (k in 0..seg) {
+            val a = Math.toRadians((c[2] + 90.0 * k / seg))
+            out[n++] = c[0] + rr * kotlin.math.cos(a).toFloat()
+            out[n++] = c[1] + rr * kotlin.math.sin(a).toFloat()
+        }
+    }
+    out[n++] = out[0]; out[n++] = out[1]
+    return out
 }
 
 fun polyPath(p: FloatArray): Path = Path().apply {
@@ -277,6 +315,27 @@ class InkSession {
         push(InkChange(emptyList(), list))
         tool = InkTool.Lasso
         selection = list
+    }
+
+    /** The selection is one rounded rectangle: its corner radius can be changed. */
+    val roundSelected: InkStroke? get() = selection.singleOrNull()?.takeIf { it.round != null }
+    private var radiusOrig: InkStroke? = null
+
+    /** Live corner-radius change; the whole drag becomes one undo step in [endRadius]. */
+    fun previewRadius(r: Float) {
+        val cur = roundSelected ?: return
+        if (radiusOrig == null) radiusOrig = cur
+        val next = cur.withRadius(r)
+        val i = strokes.indexOf(cur)
+        if (i >= 0) strokes[i] = next
+        selection = listOf(next)
+    }
+
+    fun endRadius() {
+        val orig = radiusOrig ?: return
+        radiusOrig = null
+        val cur = roundSelected ?: return
+        if (cur !== orig) push(InkChange(listOf(orig), listOf(cur)))
     }
 
     fun deleteSelection() {

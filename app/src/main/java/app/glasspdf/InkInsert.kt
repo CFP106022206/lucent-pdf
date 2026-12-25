@@ -59,7 +59,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-enum class ShapeKind(val label: String) { Rect("矩形"), Ellipse("椭圆"), Line("直线"), Arrow("箭头") }
+enum class ShapeKind(val label: String) { Rect("矩形"), RoundRect("圆角矩形"), Ellipse("椭圆"), Line("直线"), Arrow("箭头") }
 
 /** Shape outline around ([cx], [cy]), [size] points tall, as straight-segment strokes. */
 fun shapeStrokes(kind: ShapeKind, page: Int, cx: Float, cy: Float, size: Float, color: Int, width: Float): List<InkStroke> {
@@ -68,6 +68,13 @@ fun shapeStrokes(kind: ShapeKind, page: Int, cx: Float, cy: Float, size: Float, 
     fun s(p: FloatArray) = InkStroke(page, InkTool.Pen, color, width, p, smooth = false)
     return when (kind) {
         ShapeKind.Rect -> listOf(s(floatArrayOf(cx - hw, cy - hh, cx + hw, cy - hh, cx + hw, cy + hh, cx - hw, cy + hh, cx - hw, cy - hh)))
+        ShapeKind.RoundRect -> {
+            val rad = hh * 0.36f
+            listOf(
+                InkStroke(page, InkTool.Pen, color, width, roundRectPts(cx - hw, cy - hh, cx + hw, cy + hh, rad), smooth = false,
+                    round = floatArrayOf(cx - hw, cy - hh, cx + hw, cy + hh, rad)),
+            )
+        }
         ShapeKind.Ellipse -> {
             val n = 72
             listOf(s(FloatArray((n + 1) * 2) { i ->
@@ -159,7 +166,7 @@ fun ShapePicker(backdrop: LayerBackdrop, style: GlassStyle, p: () -> Float, modi
         ShapeKind.entries.forEach { k ->
             Column(
                 Modifier
-                    .width(62.dp)
+                    .width(60.dp)
                     .pressable(style.press, RoundedRectangleShape) { onPick(k) }
                     .padding(vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -179,6 +186,10 @@ private fun DrawScope.drawShapeIcon(k: ShapeKind, c: Color) {
     val st = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
     when (k) {
         ShapeKind.Rect -> drawRect(c, Offset(w * 0.08f, w * 0.2f), androidx.compose.ui.geometry.Size(w * 0.84f, w * 0.6f), style = st)
+        ShapeKind.RoundRect -> drawRoundRect(
+            c, Offset(w * 0.08f, w * 0.2f), androidx.compose.ui.geometry.Size(w * 0.84f, w * 0.6f),
+            androidx.compose.ui.geometry.CornerRadius(w * 0.18f), style = st,
+        )
         ShapeKind.Ellipse -> drawOval(c, Offset(w * 0.06f, w * 0.18f), androidx.compose.ui.geometry.Size(w * 0.88f, w * 0.64f), style = st)
         ShapeKind.Line -> drawLine(c, Offset(w * 0.1f, w * 0.85f), Offset(w * 0.9f, w * 0.15f), st.width, StrokeCap.Round)
         ShapeKind.Arrow -> {
@@ -490,5 +501,45 @@ private fun DrawScope.drawSignature(sig: Signature, scale: Float? = null, ink: C
             while (i + 1 < p.size) { lineTo(ox + p[i] * k, oy + p[i + 1] * k); i += 2 }
         }
         drawPath(path, ink, style = st)
+    }
+}
+
+/** Corner radius of the selected rounded rectangle: drag to change it live. */
+@Composable
+fun RadiusSlider(style: GlassStyle, value: Float, max: Float, onChange: (Float) -> Unit, onEnd: () -> Unit) {
+    Row(Modifier.width(290.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Txt("圆角", style.content, size = 15.sp, weight = FontWeight.Medium)
+        Spacer(Modifier.width(12.dp))
+        Canvas(
+            Modifier
+                .weight(1f)
+                .height(36.dp)
+                .pointerInput(max) {
+                    awaitEachGesture {
+                        val d = awaitFirstDown()
+                        val knob = size.height * 0.36f
+                        fun set(x: Float) = onChange(((x - knob) / (size.width - 2 * knob)).coerceIn(0f, 1f) * max)
+                        set(d.position.x)
+                        d.consume()
+                        while (true) {
+                            val e = awaitPointerEvent()
+                            val ch = e.changes.firstOrNull { it.id == d.id } ?: break
+                            if (!ch.pressed) break
+                            set(ch.position.x)
+                            ch.consume()
+                        }
+                        onEnd()
+                    }
+                },
+        ) {
+            val knob = size.height * 0.36f
+            val y = size.height / 2
+            val f = if (max > 0f) (value / max).coerceIn(0f, 1f) else 0f
+            val x = knob + (size.width - 2 * knob) * f
+            drawLine(style.separator, Offset(knob, y), Offset(size.width - knob, y), 4.dp.toPx(), StrokeCap.Round)
+            drawLine(Color(0xFF0A84FF), Offset(knob, y), Offset(x, y), 4.dp.toPx(), StrokeCap.Round)
+            drawCircle(Color.White, knob, Offset(x, y))
+            drawCircle(Color(0x22000000), knob, Offset(x, y), style = Stroke(0.8.dp.toPx()))
+        }
     }
 }
