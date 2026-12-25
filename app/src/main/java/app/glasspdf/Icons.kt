@@ -92,6 +92,51 @@ object Glyphs {
         }
     }
 
+    /** Text box: frame with handles on its sides, 字 inside. */
+    val TextBox = icon("textbox") {
+        stroke(1.7f) {
+            moveTo(3.5f, 10f); lineTo(3.5f, 7.5f); arcTo(1.8f, 1.8f, 0f, false, true, 5.3f, 5.7f); lineTo(18.7f, 5.7f)
+            arcTo(1.8f, 1.8f, 0f, false, true, 20.5f, 7.5f); lineTo(20.5f, 10f)
+            moveTo(3.5f, 14f); lineTo(3.5f, 16.5f); arcTo(1.8f, 1.8f, 0f, false, false, 5.3f, 18.3f); lineTo(18.7f, 18.3f)
+            arcTo(1.8f, 1.8f, 0f, false, false, 20.5f, 16.5f); lineTo(20.5f, 14f)
+        }
+        fill { circle(3.5f, 12f, 1f); circle(20.5f, 12f, 1f) }
+        stroke(1.4f) {
+            moveTo(12f, 7.6f); lineTo(12f, 8.6f)
+            moveTo(8.6f, 10.4f); lineTo(8.6f, 9.2f); lineTo(15.4f, 9.2f); lineTo(15.4f, 10.4f)
+            moveTo(9.6f, 11.3f); lineTo(14.2f, 11.3f); lineTo(12f, 12.9f); lineTo(12f, 16.2f)
+            quadTo(12f, 16.9f, 11.1f, 16.6f)
+            moveTo(8.4f, 13.7f); lineTo(15.6f, 13.7f)
+        }
+    }
+
+    /** Signature: a scribbled name on a line, with the little x. */
+    val Signature = icon("signature") {
+        stroke(1.6f) {
+            moveTo(2.8f, 18.8f); lineTo(21.2f, 18.8f)
+            moveTo(3.2f, 14.6f); lineTo(5.2f, 16.6f); moveTo(5.2f, 14.6f); lineTo(3.2f, 16.6f)
+            moveTo(6.8f, 9.2f)
+            cubicTo(8.4f, 5.6f, 11.6f, 6.2f, 10.2f, 9.8f)
+            cubicTo(9.2f, 12.4f, 6.6f, 15.8f, 7.6f, 16.6f)
+            cubicTo(8.8f, 17.6f, 12f, 11.2f, 13.2f, 10.4f)
+            cubicTo(14.2f, 9.8f, 12.6f, 14.4f, 13.8f, 14.2f)
+            cubicTo(15.4f, 13.8f, 16.6f, 8.6f, 18f, 8.4f)
+            cubicTo(19.2f, 8.3f, 17.6f, 13f, 16.4f, 16f)
+            lineTo(15.4f, 21f)
+        }
+    }
+
+    /** Shapes: a circle behind a rounded square. */
+    val Shapes = icon("shapes") {
+        stroke(1.7f) {
+            moveTo(16.42f, 11f)
+            arcTo(6.5f, 6.5f, 0f, true, false, 11f, 16.42f)
+            moveTo(13.5f, 11f); lineTo(18.5f, 11f); arcTo(2.5f, 2.5f, 0f, false, true, 21f, 13.5f); lineTo(21f, 18.5f)
+            arcTo(2.5f, 2.5f, 0f, false, true, 18.5f, 21f); lineTo(13.5f, 21f); arcTo(2.5f, 2.5f, 0f, false, true, 11f, 18.5f)
+            lineTo(11f, 13.5f); arcTo(2.5f, 2.5f, 0f, false, true, 13.5f, 11f); close()
+        }
+    }
+
     val Plus = icon("plus") { stroke(2.2f) { moveTo(12f, 5f); lineTo(12f, 19f); moveTo(5f, 12f); lineTo(19f, 12f) } }
 
     val Contrast = icon("contrast") {

@@ -180,9 +180,13 @@ class PdfDoc private constructor(
 
     @SuppressLint("NewApi")
     private fun toStroke(page: Int, o: PdfPagePathObject): InkStroke? {
-        if (o.renderMode != PdfPagePathObject.RENDER_MODE_STROKE) return null
         val path = o.toPath()
         o.matrix?.takeIf { it.size == 9 }?.let { v -> path.transform(Matrix().apply { setValues(v) }) }
+        if (o.renderMode == PdfPagePathObject.RENDER_MODE_FILL) {
+            // text outlines: kept as one piece
+            return InkStroke(page, InkTool.Pen, o.fillColor or (0xFF shl 24), 0f, FloatArray(0), shape = path, fill = true)
+        }
+        if (o.renderMode != PdfPagePathObject.RENDER_MODE_STROKE) return null
         val approx = path.approximate(0.25f) // [fraction, x, y] triples
         if (approx.size < 3) return null
         val pts = FloatArray(approx.size / 3 * 2)
@@ -198,7 +202,8 @@ class PdfDoc private constructor(
             w <= 1.7f -> InkTool.Fineliner
             else -> InkTool.Pen
         }
-        return InkStroke(page, tool, color or (0xFF shl 24), w, pts)
+        // already finely flattened: draw as straight segments (keeps shape corners sharp)
+        return InkStroke(page, tool, color or (0xFF shl 24), w, pts, smooth = false)
     }
 
     @SuppressLint("NewApi")
@@ -213,9 +218,14 @@ class PdfDoc private constructor(
                 for (s in list) {
                     val path = android.graphics.Path(s.path).apply { transform(toPdf) }
                     val obj = PdfPagePathObject(path).apply {
-                        setStrokeColor(s.argb)
-                        setStrokeWidth(s.width)
-                        setRenderMode(PdfPagePathObject.RENDER_MODE_STROKE)
+                        if (s.fill) {
+                            setFillColor(s.argb)
+                            setRenderMode(PdfPagePathObject.RENDER_MODE_FILL)
+                        } else {
+                            setStrokeColor(s.argb)
+                            setStrokeWidth(s.width)
+                            setRenderMode(PdfPagePathObject.RENDER_MODE_STROKE)
+                        }
                     }
                     val b = RectF(s.bounds).also { toPdf.mapRect(it) }
                     page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj) })

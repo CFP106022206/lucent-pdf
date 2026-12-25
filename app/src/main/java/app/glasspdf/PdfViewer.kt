@@ -300,10 +300,10 @@ fun PdfViewer(
                                 if (st.page != i || (st.savedGen != 0 && g >= st.savedGen)) continue
                                 if (ink.moving && st in sel) {
                                     nc.save(); nc.concat(ink.xform)
-                                    painter.draw(nc, st.path, st.tool, st.color, st.width, dark)
+                                    painter.draw(nc, st, dark)
                                     nc.restore()
                                 } else {
-                                    painter.draw(nc, st.path, st.tool, st.color, st.width, dark)
+                                    painter.draw(nc, st, dark)
                                 }
                             }
                             if (live && ink.tool == InkTool.Lasso && !ink.moving) {

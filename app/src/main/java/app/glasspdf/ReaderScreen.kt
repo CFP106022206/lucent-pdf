@@ -121,9 +121,13 @@ fun Txt(
     size: TextUnit = 16.sp,
     weight: FontWeight = FontWeight.Normal,
     maxLines: Int = Int.MAX_VALUE,
+    center: Boolean = false,
 ) = BasicText(
     text, modifier,
-    style = TextStyle(color = color, fontSize = size, fontWeight = weight),
+    style = TextStyle(
+        color = color, fontSize = size, fontWeight = weight,
+        textAlign = if (center) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Unspecified,
+    ),
     maxLines = maxLines,
     overflow = TextOverflow.Ellipsis,
 )
@@ -262,6 +266,14 @@ private fun Reader(
     var plusOpen by remember { mutableStateOf(false) }
     var saveTarget by remember(doc) { mutableStateOf(uri) }
     var afterSave by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var textOpen by remember { mutableStateOf(false) }
+    var shapeOpen by remember { mutableStateOf(false) }
+    var sigPopOpen by remember { mutableStateOf(false) }
+    var sigManageOpen by remember { mutableStateOf(false) }
+    var sigPadOpen by remember { mutableStateOf(false) }
+    /** A signature drawn straight from "add signature" (none saved yet) goes onto the page too. */
+    var sigPadInserts by remember { mutableStateOf(false) }
+    var signatures by remember { mutableStateOf(prefs.signatures()) }
 
     // Menu morph: springy on the way out of the button, quick and calm on the way back.
     val menuAnim = remember { Animatable(0f) }
@@ -459,6 +471,38 @@ private fun Reader(
         }
     }
 
+    /** Page and point (page points) at the middle of the screen, kept a little inside the page. */
+    fun viewCenter(): Triple<Int, Float, Float> {
+        val z = state.zoom
+        val sx = state.viewportW / 2
+        val sy = (state.viewportH + state.padTop - state.padBottom) / 2
+        val p = state.pageAtDocY((sy + state.offY) / z)
+        val left = state.margin * z - state.offX
+        val top = state.tops[p] * z - state.offY
+        val x = (sx - left) / (state.pageW * z / state.ptsW(p))
+        val y = (sy - top) / (state.heights[p] * z / state.ptsH(p))
+        val m = 30f
+        return Triple(p, x.coerceIn(m, state.ptsW(p) - m), y.coerceIn(m, state.ptsH(p) - m))
+    }
+
+    /** Points per screen dp at the current zoom on page [p]. */
+    fun ptPerDp(p: Int) = density.density / (state.pageW * state.zoom / state.ptsW(p))
+
+    fun insertShape(k: ShapeKind) {
+        val (p, x, y) = viewCenter()
+        ink.insert(shapeStrokes(k, p, x, y, 110f * ptPerDp(p), ink.color(InkTool.Pen), ink.width(InkTool.Pen)))
+    }
+
+    fun insertText(text: String, color: Int, size: Float) {
+        val (p, x, y) = viewCenter()
+        textStroke(text, p, x, y, size, color)?.let { ink.insert(listOf(it)) }
+    }
+
+    fun insertSignature(sig: Signature) {
+        val (p, x, y) = viewCenter()
+        ink.insert(signatureStrokes(sig, p, x, y, 180f * ptPerDp(p), ink.color(InkTool.Pen)))
+    }
+
     fun enterInk() {
         ink.active = true
         chrome = true
@@ -497,6 +541,11 @@ private fun Reader(
 
     BackHandler(enabled = menuOpen || infoOpen || gotoOpen || searchOpen || colorOpen || plusOpen || ink.active) {
         when {
+            sigPadOpen -> sigPadOpen = false
+            sigManageOpen -> sigManageOpen = false
+            sigPopOpen -> sigPopOpen = false
+            textOpen -> textOpen = false
+            shapeOpen -> shapeOpen = false
             menuOpen -> menuOpen = false
             colorOpen -> colorOpen = false
             plusOpen -> plusOpen = false
@@ -748,13 +797,65 @@ private fun Reader(
                     .swallowTaps()
                     .padding(vertical = 6.dp),
             ) {
-                listOf("添加贴纸", "添加文本", "添加签名", "添加形状", "添加放大镜").forEach { label ->
-                    MenuRow(style, Glyphs.Plus, label) {
-                        plusOpen = false
-                        toast("$label：下一阶段加入")
-                    }
+                MenuRow(style, Glyphs.TextBox, "添加文本") { plusOpen = false; textOpen = true }
+                MenuRow(style, Glyphs.Signature, "添加签名") {
+                    plusOpen = false
+                    if (signatures.isEmpty()) { sigPadInserts = true; sigPadOpen = true } else sigPopOpen = true
                 }
+                MenuRow(style, Glyphs.Shapes, "添加形状") { plusOpen = false; shapeOpen = true }
             }
+        }
+
+        // ---- markup: insert shape / text / signature ----
+        Overlay(shapeOpen, { shapeOpen = false }, dim = false) { p ->
+            ShapePicker(
+                backdrop, style, p,
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(end = 16.dp, bottom = BarGap * 2 + 76.dp),
+            ) { shapeOpen = false; insertShape(it) }
+        }
+        Overlay(textOpen, { textOpen = false }) { p ->
+            TextDialog(
+                backdrop, style, p, ink.color(InkTool.Pen),
+                Modifier
+                    .align(Alignment.Center)
+                    .windowInsetsPadding(WindowInsets.ime),
+                onAdd = { t, c, sz -> textOpen = false; insertText(t, c, sz) },
+                onCancel = { textOpen = false },
+            )
+        }
+        Overlay(sigPopOpen, { sigPopOpen = false }, dim = false) { p ->
+            SignaturePopover(
+                backdrop, style, p, signatures,
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(end = 16.dp, bottom = BarGap * 2 + 76.dp),
+                onUse = { sigPopOpen = false; insertSignature(it) },
+                onManage = { sigPopOpen = false; sigManageOpen = true },
+            )
+        }
+        Overlay(sigManageOpen, { }) { p ->
+            SignatureManager(
+                style, p, signatures,
+                onNew = { sigPadInserts = false; sigPadOpen = true },
+                onDelete = { i -> signatures = signatures.filterIndexed { k, _ -> k != i }; prefs.saveSignatures(signatures) },
+                onDone = { sigManageOpen = false },
+            )
+        }
+        Overlay(sigPadOpen, { }) { p ->
+            SignaturePad(
+                style, p,
+                onCancel = { sigPadOpen = false },
+                onDone = { sig ->
+                    sigPadOpen = false
+                    signatures = listOf(sig) + signatures
+                    prefs.saveSignatures(signatures)
+                    if (sigPadInserts) insertSignature(sig)
+                },
+            )
         }
 
         // ---- file info ----

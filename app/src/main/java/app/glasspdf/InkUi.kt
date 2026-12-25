@@ -24,6 +24,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -80,7 +87,8 @@ fun InkPalette(
         label = "palette",
     )
     // Where the collapsed ball has been dragged to (from its bottom-centre home).
-    var ball by remember { mutableStateOf(Offset.Zero) }
+    val ball = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    val scope = rememberCoroutineScope()
     // Fills the screen (without catching touches) so the ball can be dragged anywhere and still be hit.
     BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         val full = min(maxWidth.value, 440f).dp
@@ -88,9 +96,10 @@ fun InkPalette(
         val h = lerpDp(PaletteH, BallSize, c)
         val maxX = with(LocalDensity.current) { ((maxWidth - BallSize) / 2).toPx() }
         val maxUp = with(LocalDensity.current) { (maxHeight - BallSize - 70.dp).coerceAtLeast(0.dp).toPx() }
+        LaunchedEffect(maxX, maxUp) { ball.updateBounds(Offset(-maxX, -maxUp), Offset(maxX, 0f)) }
         Box(
             Modifier
-                .offset { IntOffset((ball.x * c).roundToInt(), (ball.y * c).roundToInt()) }
+                .offset { IntOffset((ball.value.x * c).roundToInt(), (ball.value.y * c).roundToInt()) }
                 .width(w)
                 .height(h)
                 .glass(backdrop, style, CapsuleShape)
@@ -170,14 +179,27 @@ fun InkPalette(
                         .align(Alignment.Center)
                         .graphicsLayer { alpha = ((c - 0.4f) / 0.5f).coerceIn(0f, 1f) }
                         .pointerInput(Unit) { detectTapGestures { onCollapsedChange(false) } }
-                        .pointerInput(maxX, maxUp) {
-                            detectDragGestures { ch, d ->
-                                ch.consume()
-                                ball = Offset(
-                                    (ball.x + d.x).coerceIn(-maxX, maxX),
-                                    (ball.y + d.y).coerceIn(-maxUp, 0f),
-                                )
-                            }
+                        .pointerInput(Unit) {
+                            // Drag with momentum: let go while moving and it glides to a stop.
+                            val tracker = VelocityTracker()
+                            var acc = Offset.Zero
+                            detectDragGestures(
+                                onDragStart = {
+                                    tracker.resetTracking()
+                                    acc = Offset.Zero
+                                    scope.launch { ball.stop() }
+                                },
+                                onDrag = { ch, d ->
+                                    ch.consume()
+                                    acc += d
+                                    tracker.addPosition(ch.uptimeMillis, acc)
+                                    scope.launch { ball.snapTo(ball.value + d) }
+                                },
+                                onDragEnd = {
+                                    val v = tracker.calculateVelocity()
+                                    scope.launch { ball.animateDecay(Offset(v.x, v.y), exponentialDecay(frictionMultiplier = 2.2f)) }
+                                },
+                            )
                         },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -333,8 +355,8 @@ private fun DrawScope.drawTool(tool: InkTool, color: Int, style: GlassStyle) {
             drawPath(cone, barrel)
             val tip = Path().apply {
                 moveTo(cx - nw, h * 0.145f)
-                quadTo(cx - nw * 0.6f, h * 0.03f, cx, h * 0.02f)
-                quadTo(cx + nw * 0.6f, h * 0.03f, cx + nw, h * 0.145f)
+                quadraticTo(cx - nw * 0.6f, h * 0.03f, cx, h * 0.02f)
+                quadraticTo(cx + nw * 0.6f, h * 0.03f, cx + nw, h * 0.145f)
                 close()
             }
             drawPath(tip, ink)
@@ -368,7 +390,7 @@ private fun DrawScope.drawTool(tool: InkTool, color: Int, style: GlassStyle) {
             val chisel = Path().apply {
                 moveTo(cx - nw / 2, h * 0.235f)
                 lineTo(cx - nw / 2, h * 0.13f)
-                quadTo(cx - nw / 2, h * 0.11f, cx - nw / 2 + w * 0.05f, h * 0.105f)
+                quadraticTo(cx - nw / 2, h * 0.11f, cx - nw / 2 + w * 0.05f, h * 0.105f)
                 lineTo(cx + nw / 2, h * 0.05f)
                 lineTo(cx + nw / 2, h * 0.235f)
                 close()
@@ -388,9 +410,9 @@ private fun DrawScope.drawTool(tool: InkTool, color: Int, style: GlassStyle) {
             body(top)
             val cone = Path().apply {
                 moveTo(bx, top + 1f)
-                quadTo(bx + bodyW * 0.08f, h * 0.20f, cx - w * 0.03f, h * 0.03f)
-                quadTo(cx, h * 0.015f, cx + w * 0.03f, h * 0.03f)
-                quadTo(br - bodyW * 0.08f, h * 0.20f, br, top + 1f)
+                quadraticTo(bx + bodyW * 0.08f, h * 0.20f, cx - w * 0.03f, h * 0.03f)
+                quadraticTo(cx, h * 0.015f, cx + w * 0.03f, h * 0.03f)
+                quadraticTo(br - bodyW * 0.08f, h * 0.20f, br, top + 1f)
                 close()
             }
             drawPath(cone, barrel)

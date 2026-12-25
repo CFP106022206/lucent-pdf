@@ -29,21 +29,51 @@ enum class InkTool(val label: String, val defaultColor: Int, val widths: FloatAr
     Lasso("框选", 0xFF0A84FF.toInt(), floatArrayOf(1f, 1f, 1f), 255),
 }
 
-/** One stroke on one page; points are page coordinates in PDF points, origin top-left. */
-class InkStroke(val page: Int, val tool: InkTool, val color: Int, val width: Float, val pts: FloatArray) {
+/**
+ * One mark on one page, in page coordinates (PDF points, origin top-left). Usually a stroke through
+ * [pts] (smoothed for freehand, straight segments for shapes); or a ready-made [shape] path, filled
+ * when [fill] (text turned into glyph outlines), which moves and scales as one piece.
+ */
+class InkStroke(
+    val page: Int,
+    val tool: InkTool,
+    val color: Int,
+    val width: Float,
+    val pts: FloatArray,
+    val smooth: Boolean = true,
+    val shape: Path? = null,
+    val fill: Boolean = false,
+) {
     /** Set once the stroke has been written into the document (render generation that includes it). */
     var savedGen = 0
 
-    val path: Path = smoothPath(pts)
+    val path: Path = shape ?: if (smooth) smoothPath(pts) else polyPath(pts)
     val bounds: RectF = RectF().also { r ->
-        r.set(pts[0], pts[1], pts[0], pts[1])
-        var i = 2
-        while (i < pts.size) { r.union(pts[i], pts[i + 1]); i += 2 }
-        r.inset(-width / 2 - 1f, -width / 2 - 1f)
+        if (shape != null) {
+            shape.computeBounds(r, true)
+        } else {
+            r.set(pts[0], pts[1], pts[0], pts[1])
+            var i = 2
+            while (i < pts.size) { r.union(pts[i], pts[i + 1]); i += 2 }
+        }
+        val pad = if (fill) 1f else width / 2 + 1f
+        r.inset(-pad, -pad)
     }
 
-    fun moved(dx: Float, dy: Float) =
-        InkStroke(page, tool, color, width, FloatArray(pts.size) { if (it % 2 == 0) pts[it] + dx else pts[it] + dy })
+    /** Points the lasso tests: the polyline, or for a ready-made shape its box corners and centre. */
+    val probe: FloatArray
+        get() = if (shape == null) pts else floatArrayOf(
+            bounds.left, bounds.top, bounds.right, bounds.top, bounds.left, bounds.bottom,
+            bounds.right, bounds.bottom, bounds.centerX(), bounds.centerY(),
+        )
+
+    private fun copy(pts: FloatArray, width: Float, shape: Path?) = InkStroke(page, tool, color, width, pts, smooth, shape, fill)
+
+    fun moved(dx: Float, dy: Float) = copy(
+        FloatArray(pts.size) { if (it % 2 == 0) pts[it] + dx else pts[it] + dy },
+        width,
+        shape?.let { Path(it).apply { offset(dx, dy) } },
+    )
 
     /** This stroke under [m] (move/scale); the line gets thicker or thinner with the scale. */
     fun transformed(m: android.graphics.Matrix): InkStroke {
@@ -51,7 +81,7 @@ class InkStroke(val page: Int, val tool: InkTool, val color: Int, val width: Flo
         m.mapPoints(out)
         val v = FloatArray(9).also { m.getValues(it) }
         val k = kotlin.math.sqrt(kotlin.math.abs(v[android.graphics.Matrix.MSCALE_X] * v[android.graphics.Matrix.MSCALE_Y]))
-        return InkStroke(page, tool, color, width * k, out)
+        return copy(out, width * k, shape?.let { Path(it).apply { transform(m) } })
     }
 
     /** Colour with the tool's transparency applied (as written into the PDF). */
@@ -59,6 +89,7 @@ class InkStroke(val page: Int, val tool: InkTool, val color: Int, val width: Flo
 
     fun hit(x: Float, y: Float, r: Float): Boolean {
         if (x < bounds.left - r || x > bounds.right + r || y < bounds.top - r || y > bounds.bottom + r) return false
+        if (shape != null) return true
         val rr = r + width / 2
         if (pts.size == 2) return hypot(x - pts[0], y - pts[1]) <= rr
         var i = 0
@@ -74,12 +105,13 @@ class InkStroke(val page: Int, val tool: InkTool, val color: Int, val width: Flo
      * resampled finely first so long straight segments are cut exactly where the circle crosses.
      */
     fun cut(x: Float, y: Float, r: Float): List<InkStroke> {
+        if (shape != null) return emptyList() // a text block or loaded shape goes as a whole
         val rr = r + width * 0.3f
         val step = (r / 3f).coerceAtLeast(0.3f)
         val out = ArrayList<InkStroke>()
         val run = FloatList()
         fun flush() {
-            if (run.size >= 4) out += InkStroke(page, tool, color, width, run.toArray())
+            if (run.size >= 4) out += InkStroke(page, tool, color, width, run.toArray(), smooth)
             run.clear()
         }
         fun visit(px: Float, py: Float) {
@@ -133,6 +165,14 @@ private fun segDist(px: Float, py: Float, ax: Float, ay: Float, bx: Float, by: F
     val l2 = dx * dx + dy * dy
     val t = if (l2 == 0f) 0f else (((px - ax) * dx + (py - ay) * dy) / l2).coerceIn(0f, 1f)
     return hypot(px - (ax + t * dx), py - (ay + t * dy))
+}
+
+fun polyPath(p: FloatArray): Path = Path().apply {
+    if (p.size < 2) return@apply
+    moveTo(p[0], p[1])
+    if (p.size == 2) { lineTo(p[0] + 0.01f, p[1]); return@apply }
+    var i = 2
+    while (i + 1 < p.size) { lineTo(p[i], p[i + 1]); i += 2 }
 }
 
 /** Quadratic smoothing through the midpoints, so finger jitter turns into a clean line. */
@@ -226,6 +266,15 @@ class InkSession {
         strokes.addAll(dup)
         push(InkChange(emptyList(), dup))
         selection = dup
+    }
+
+    /** Puts new marks on the page (shape, text, signature) and selects them for placing. */
+    fun insert(list: List<InkStroke>) {
+        if (list.isEmpty()) return
+        strokes.addAll(list)
+        push(InkChange(emptyList(), list))
+        tool = InkTool.Lasso
+        selection = list
     }
 
     fun deleteSelection() {
@@ -367,10 +416,11 @@ class InkSession {
         if (poly.size < 6) return emptyList()
         return strokes.filter { st ->
             if (st.page != page || st.savedGen != 0) return@filter false
+            val pp = st.probe
             var inside = 0
             var i = 0
-            while (i < st.pts.size) { if (inPolygon(poly, st.pts[i], st.pts[i + 1])) inside++; i += 2 }
-            inside * 2 >= st.pts.size / 2
+            while (i < pp.size) { if (inPolygon(poly, pp[i], pp[i + 1])) inside++; i += 2 }
+            inside * 2 >= pp.size / 2
         }
     }
 
@@ -485,7 +535,9 @@ class InkPainter {
         canvas.drawCircle(x, y, 6f * unit, handleRing)
     }
 
-    fun draw(canvas: Canvas, path: Path, tool: InkTool, color: Int, width: Float, dark: Boolean) {
+    fun draw(canvas: Canvas, s: InkStroke, dark: Boolean) = draw(canvas, s.path, s.tool, s.color, s.width, dark, s.fill)
+
+    fun draw(canvas: Canvas, path: Path, tool: InkTool, color: Int, width: Float, dark: Boolean, fill: Boolean = false) {
         // On screen the highlighter blends (multiply/screen) so it can be strong without hiding text.
         val a = if (tool == InkTool.Highlighter) 220 else tool.alpha
         paint.color = (color and 0x00FFFFFF) or (a shl 24)
@@ -493,6 +545,7 @@ class InkPainter {
         paint.strokeCap = if (tool == InkTool.Highlighter) Paint.Cap.SQUARE else Paint.Cap.ROUND
         paint.colorFilter = if (dark) darkFilter else null
         paint.blendMode = if (tool == InkTool.Highlighter) (if (dark) BlendMode.SCREEN else BlendMode.MULTIPLY) else null
+        paint.style = if (fill) Paint.Style.FILL else Paint.Style.STROKE
         canvas.drawPath(path, paint)
     }
 }

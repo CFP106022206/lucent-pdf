@@ -41,4 +41,17 @@ class Prefs(context: Context) {
     fun removeRecent(uri: Uri) {
         sp.edit().putString("recents", recents().filter { it.uri != uri }.joinToString("\n") { "${it.uri}\t${it.name}" }).apply()
     }
+
+    /** Saved signatures (newest first): strokes split by ';', numbers by ','. */
+    fun signatures(): List<Signature> =
+        (sp.getString("signatures", "") ?: "").lines().filter { it.isNotBlank() }.map { line ->
+            line.split(';').map { st -> st.split(',').map { it.toFloat() }.toFloatArray() }
+        }
+
+    fun saveSignatures(list: List<Signature>) {
+        sp.edit().putString(
+            "signatures",
+            list.take(6).joinToString("\n") { sig -> sig.joinToString(";") { st -> st.joinToString(",") { "%.4f".format(java.util.Locale.US, it) } } },
+        ).apply()
+    }
 }
