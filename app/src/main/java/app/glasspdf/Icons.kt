@@ -137,6 +137,29 @@ object Glyphs {
         }
     }
 
+    /** iOS "doc.on.doc": two overlapping rounded sheets. */
+    val Copy = icon("copy") {
+        stroke(1.8f) {
+            moveTo(9f, 7f); lineTo(9f, 5.5f); arcTo(2f, 2f, 0f, false, true, 11f, 3.5f); lineTo(18.5f, 3.5f)
+            arcTo(2f, 2f, 0f, false, true, 20.5f, 5.5f); lineTo(20.5f, 14.5f); arcTo(2f, 2f, 0f, false, true, 18.5f, 16.5f); lineTo(17f, 16.5f)
+            moveTo(5.5f, 7.5f); lineTo(13f, 7.5f); arcTo(2f, 2f, 0f, false, true, 15f, 9.5f); lineTo(15f, 18.5f)
+            arcTo(2f, 2f, 0f, false, true, 13f, 20.5f); lineTo(5.5f, 20.5f); arcTo(2f, 2f, 0f, false, true, 3.5f, 18.5f); lineTo(3.5f, 9.5f)
+            arcTo(2f, 2f, 0f, false, true, 5.5f, 7.5f); close()
+        }
+    }
+
+    /** iOS "trash". */
+    val Trash = icon("trash") {
+        stroke(1.8f) {
+            moveTo(3.8f, 6.2f); lineTo(20.2f, 6.2f)
+            moveTo(9f, 6.2f); lineTo(9f, 4.6f); arcTo(1.3f, 1.3f, 0f, false, true, 10.3f, 3.3f); lineTo(13.7f, 3.3f)
+            arcTo(1.3f, 1.3f, 0f, false, true, 15f, 4.6f); lineTo(15f, 6.2f)
+            moveTo(5.6f, 6.2f); lineTo(6.6f, 19f); arcTo(2f, 2f, 0f, false, false, 8.6f, 20.8f); lineTo(15.4f, 20.8f)
+            arcTo(2f, 2f, 0f, false, false, 17.4f, 19f); lineTo(18.4f, 6.2f)
+            moveTo(10f, 10f); lineTo(10.3f, 17f); moveTo(14f, 10f); lineTo(13.7f, 17f)
+        }
+    }
+
     val Plus = icon("plus") { stroke(2.2f) { moveTo(12f, 5f); lineTo(12f, 19f); moveTo(5f, 12f); lineTo(19f, 12f) } }
 
     val Contrast = icon("contrast") {

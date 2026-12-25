@@ -249,6 +249,7 @@ fun ToolbarItem(
     onClick: () -> Unit,
     active: Boolean = false,
     enabled: Boolean = true,
+    tint: Color? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -261,7 +262,7 @@ fun ToolbarItem(
     ) {
         Glyph(
             icon,
-            (if (active) Color(0xFF0A84FF) else style.content).copy(alpha = alpha),
+            (tint ?: if (active) Color(0xFF0A84FF) else style.content).copy(alpha = alpha),
         )
     }
 }
