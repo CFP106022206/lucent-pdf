@@ -8,6 +8,7 @@ import android.graphics.Matrix
 import android.graphics.RectF
 import android.graphics.pdf.LoadParams
 import android.graphics.pdf.PdfRenderer
+import android.graphics.pdf.RenderParams
 import android.graphics.pdf.component.PdfPagePathObject
 import android.graphics.pdf.component.StampAnnotation
 import androidx.compose.runtime.getValue
@@ -80,7 +81,7 @@ class PdfDoc private constructor(
     suspend fun renderFull(index: Int, width: Int, height: Int): Bitmap = withPage(index) { page ->
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         bmp.eraseColor(Color.WHITE)
-        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        page.render(bmp, null, null, RENDER_PARAMS)
         bmp
     }
 
@@ -89,7 +90,7 @@ class PdfDoc private constructor(
         withPage(index) { page ->
             val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             bmp.eraseColor(Color.WHITE)
-            page.render(bmp, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            page.render(bmp, null, matrix, RENDER_PARAMS)
             bmp
         }
 
@@ -182,6 +183,14 @@ class PdfDoc private constructor(
     }
 
     companion object {
+        /** Display rendering with annotations drawn (ours and other apps' highlights, notes, stamps). */
+        private val RENDER_PARAMS: RenderParams = RenderParams.Builder(RenderParams.RENDER_MODE_FOR_DISPLAY)
+            .setRenderFlags(
+                RenderParams.FLAG_RENDER_TEXT_ANNOTATIONS or RenderParams.FLAG_RENDER_HIGHLIGHT_ANNOTATIONS or
+                    RenderParams.FLAG_RENDER_STAMP_ANNOTATIONS or RenderParams.FLAG_RENDER_FREETEXT_ANNOTATIONS,
+            )
+            .build()
+
         suspend fun open(context: Context, uri: Uri, password: String?): PdfDoc =
             withContext(Dispatchers.IO) {
                 val pfd = seekablePfd(context, uri)
