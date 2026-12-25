@@ -116,12 +116,12 @@ object Glyphs {
             moveTo(2.8f, 18.8f); lineTo(21.2f, 18.8f)
             moveTo(3.2f, 14.6f); lineTo(5.2f, 16.6f); moveTo(5.2f, 14.6f); lineTo(3.2f, 16.6f)
             moveTo(6.8f, 9.2f)
-            cubicTo(8.4f, 5.6f, 11.6f, 6.2f, 10.2f, 9.8f)
-            cubicTo(9.2f, 12.4f, 6.6f, 15.8f, 7.6f, 16.6f)
-            cubicTo(8.8f, 17.6f, 12f, 11.2f, 13.2f, 10.4f)
-            cubicTo(14.2f, 9.8f, 12.6f, 14.4f, 13.8f, 14.2f)
-            cubicTo(15.4f, 13.8f, 16.6f, 8.6f, 18f, 8.4f)
-            cubicTo(19.2f, 8.3f, 17.6f, 13f, 16.4f, 16f)
+            curveTo(8.4f, 5.6f, 11.6f, 6.2f, 10.2f, 9.8f)
+            curveTo(9.2f, 12.4f, 6.6f, 15.8f, 7.6f, 16.6f)
+            curveTo(8.8f, 17.6f, 12f, 11.2f, 13.2f, 10.4f)
+            curveTo(14.2f, 9.8f, 12.6f, 14.4f, 13.8f, 14.2f)
+            curveTo(15.4f, 13.8f, 16.6f, 8.6f, 18f, 8.4f)
+            curveTo(19.2f, 8.3f, 17.6f, 13f, 16.4f, 16f)
             lineTo(15.4f, 21f)
         }
     }

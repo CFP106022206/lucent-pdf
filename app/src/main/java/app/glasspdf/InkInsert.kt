@@ -151,8 +151,7 @@ private fun Modifier.eatTaps() = pointerInput(Unit) { detectTapGestures { } }
 fun ShapePicker(backdrop: LayerBackdrop, style: GlassStyle, p: () -> Float, modifier: Modifier, onPick: (ShapeKind) -> Unit) {
     Row(
         modifier
-            .glassPanel(backdrop, style, panelShape(26.dp))
-            .popIn(p, TransformOrigin(1f, 1f))
+            .morphPanel(backdrop, style, p, TransformOrigin(1f, 1f))
             .eatTaps()
             .padding(8.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -278,8 +277,7 @@ fun SignaturePopover(
     Column(
         modifier
             .width(320.dp)
-            .glassPanel(backdrop, style, panelShape(30.dp))
-            .popIn(p, TransformOrigin(1f, 1f))
+            .morphPanel(backdrop, style, p, TransformOrigin(1f, 1f))
             .eatTaps()
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),

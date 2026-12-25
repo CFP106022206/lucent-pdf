@@ -774,9 +774,9 @@ private fun Reader(
             InkColorPanel(
                 backdrop, style, ink, p,
                 Modifier
-                    .align(Alignment.BottomCenter)
-                    .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                    .padding(bottom = BarGap * 2 + 72.dp),
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(WindowInsets.ime.union(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)))
+                    .padding(end = 16.dp, bottom = BarGap * 2 + 76.dp),
                 onDone = { colorOpen = false },
             )
         }
@@ -787,13 +787,7 @@ private fun Reader(
                     .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                     .padding(end = 16.dp, bottom = BarGap * 2 + 72.dp)
                     .width(220.dp)
-                    .glassPanel(backdrop, style, panelShape(26.dp)) {
-                        val v = p()
-                        alpha = v.coerceIn(0f, 1f)
-                        scaleX = 0.85f + 0.15f * v
-                        scaleY = 0.85f + 0.15f * v
-                        transformOrigin = TransformOrigin(1f, 1f)
-                    }
+                    .morphPanel(backdrop, style, p, TransformOrigin(1f, 1f))
                     .swallowTaps()
                     .padding(vertical = 6.dp),
             ) {
@@ -888,14 +882,24 @@ private fun Reader(
 /** Full-screen layer: tap outside the content to dismiss; keeps content composed while it animates out. */
 @Composable
 private fun Overlay(open: Boolean, onDismiss: () -> Unit, dim: Boolean = true, content: @Composable BoxScope.(() -> Float) -> Unit) {
-    val p by animateFloatAsState(if (open) 1f else 0f, spring(dampingRatio = 0.78f, stiffness = 520f), label = "overlay")
+    // Same motion as the "…" menu: out past full size, back once; calm on the way in.
+    val anim = remember { Animatable(0f) }
+    LaunchedEffect(open) {
+        if (open) {
+            anim.animateTo(1.06f, tween(230, easing = FastOutSlowInEasing))
+            anim.animateTo(1f, spring(dampingRatio = 1f, stiffness = 420f))
+        } else {
+            anim.animateTo(0f, spring(dampingRatio = 1f, stiffness = 650f))
+        }
+    }
+    val p = anim.value
     if (!open && p <= 0.001f) return
     Box(
         Modifier
             .fillMaxSize()
             .then(if (dim) Modifier.background(Color.Black.copy(alpha = 0.18f * p.coerceIn(0f, 1f))) else Modifier)
             .then(if (open) Modifier.pointerInput(Unit) { detectTapGestures { onDismiss() } } else Modifier),
-    ) { content { p } }
+    ) { content { anim.value } }
 }
 
 private fun Modifier.swallowTaps() = pointerInput(Unit) { detectTapGestures { } }

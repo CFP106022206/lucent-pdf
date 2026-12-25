@@ -40,6 +40,9 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -247,40 +250,20 @@ fun InkColorPanel(
     Column(
         modifier
             .width(300.dp)
-            .glassPanel(backdrop, style, panelShape(26.dp)) {
-                val v = p()
-                alpha = v.coerceIn(0f, 1f)
-                scaleX = 0.85f + 0.15f * v
-                scaleY = 0.85f + 0.15f * v
-                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
-            }
+            .morphPanel(backdrop, style, p, androidx.compose.ui.graphics.TransformOrigin(0.78f, 1f))
             .pointerInput(Unit) { detectTapGestures { } }
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Txt(ink.tool.label, style.content, size = 15.sp, weight = FontWeight.SemiBold)
         if (ink.tool == InkTool.Eraser) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(40.dp)
-                    .background(style.press, CapsuleShape)
-                    .padding(3.dp),
-            ) {
-                listOf(false to "笔画橡皮擦", true to "像素橡皮擦").forEach { (px, label) ->
-                    val sel = ink.pixelEraser == px
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .background(if (sel) (if (style.dark) Color(0x33FFFFFF) else Color.White) else Color.Transparent, CapsuleShape)
-                            .pointerInput(px) { detectTapGestures { ink.pixelEraser = px } },
-                        contentAlignment = Alignment.Center,
-                    ) { Txt(label, if (sel) style.content else style.secondary, size = 14.sp, weight = if (sel) FontWeight.SemiBold else FontWeight.Normal) }
-                }
-            }
+            Segmented(style, listOf("笔画橡皮擦", "像素橡皮擦"), if (ink.pixelEraser) 1 else 0) { ink.pixelEraser = it == 1 }
         } else {
-            InkSwatches.chunked(6).forEach { row ->
+            Segmented(style, listOf("网格", "光谱", "滑块"), ink.colorMode) { ink.colorMode = it }
+            when (ink.colorMode) {
+                1 -> ColorSpectrum(ink.color(), Modifier.fillMaxWidth().height(170.dp)) { ink.colors[ink.tool] = it }
+                2 -> RgbSliders(style, ink.color()) { ink.colors[ink.tool] = it }
+                else -> InkSwatches.chunked(6).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     row.forEach { col ->
                         val sel = ink.color() == col
@@ -295,6 +278,7 @@ fun InkColorPanel(
                         )
                     }
                 }
+            }
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
@@ -425,6 +409,188 @@ private fun DrawScope.drawTool(tool: InkTool, color: Int, style: GlassStyle) {
                     x += gap
                 }
             }
+        }
+    }
+}
+
+/**
+ * Panel that grows out of the button that opened it, like the "…" menu: from a 48 dp capsule to
+ * the card (corners morph too), glass first, content fading in last. [p] may overshoot past 1.
+ */
+@Composable
+fun Modifier.morphPanel(
+    backdrop: LayerBackdrop,
+    style: GlassStyle,
+    p: () -> Float,
+    origin: androidx.compose.ui.graphics.TransformOrigin,
+    radius: Dp = 26.dp,
+): Modifier {
+    var sz by remember { mutableStateOf(androidx.compose.ui.unit.IntSize(1, 1)) }
+    val density = LocalDensity.current
+    return this
+        .onSizeChanged { sz = it }
+        .glassPanel(
+            backdrop, style,
+            shape = {
+                val v = p().coerceIn(0f, 1f)
+                val full = with(density) { (kotlin.math.min(sz.width, sz.height) / 2f).toDp() }
+                com.kyant.shapes.RoundedRectangle(lerpDp(full, radius, v))
+            },
+        ) {
+            val v = p()
+            val btn = 48.dp.toPx()
+            transformOrigin = origin
+            scaleX = btn / size.width.coerceAtLeast(1f) + (1f - btn / size.width.coerceAtLeast(1f)) * v
+            scaleY = btn / size.height.coerceAtLeast(1f) + (1f - btn / size.height.coerceAtLeast(1f)) * v
+            alpha = (v * 4f).coerceIn(0f, 1f)
+        }
+        .graphicsLayer { alpha = ((p() - 0.45f) / 0.4f).coerceIn(0f, 1f) }
+}
+
+@Composable
+fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().height(38.dp).background(style.press, CapsuleShape).padding(3.dp)) {
+        labels.forEachIndexed { i, label ->
+            val sel = i == selected
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(if (sel) (if (style.dark) Color(0x40FFFFFF) else Color.White) else Color.Transparent, CapsuleShape)
+                    .pointerInput(i) { detectTapGestures { onSelect(i) } },
+                contentAlignment = Alignment.Center,
+            ) { Txt(label, if (sel) style.content else style.secondary, size = 14.sp, weight = if (sel) FontWeight.SemiBold else FontWeight.Normal) }
+        }
+    }
+}
+
+/**
+ * Free colour, iOS "spectrum": hue top to bottom, pale on the left, full in the middle, deep on the
+ * right. Tap or drag to pick.
+ */
+@Composable
+fun ColorSpectrum(color: Int, modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
+    fun at(x: Float, y: Float): Int {
+        val h = y.coerceIn(0f, 1f) * 360f
+        val xx = x.coerceIn(0f, 1f)
+        val hsv = if (xx < 0.5f) floatArrayOf(h, xx * 2f, 1f) else floatArrayOf(h, 1f, 1f - (xx - 0.5f) * 2f)
+        return android.graphics.Color.HSVToColor(hsv)
+    }
+    // where the current colour sits (so the marker shows it even when it came from elsewhere)
+    val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(color, it) }
+    val fx = if (hsv[2] >= 0.995f) hsv[1] / 2f else 0.5f + (1f - hsv[2]) / 2f
+    val fy = hsv[0] / 360f
+    Canvas(
+        modifier
+            .clip(com.kyant.shapes.RoundedRectangle(16.dp))
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val d = awaitFirstDown()
+                    onPick(at(d.position.x / size.width, d.position.y / size.height))
+                    d.consume()
+                    while (true) {
+                        val e = awaitPointerEvent()
+                        val ch = e.changes.firstOrNull { it.id == d.id } ?: break
+                        if (!ch.pressed) break
+                        onPick(at(ch.position.x / size.width, ch.position.y / size.height))
+                        ch.consume()
+                    }
+                }
+            },
+    ) {
+        drawRect(
+            Brush.verticalGradient(
+                listOf(
+                    Color(0xFFFF0000), Color(0xFFFFFF00), Color(0xFF00FF00), Color(0xFF00FFFF),
+                    Color(0xFF0000FF), Color(0xFFFF00FF), Color(0xFFFF0000),
+                ),
+            ),
+        )
+        drawRect(Brush.horizontalGradient(0f to Color.White, 0.5f to Color.Transparent, 1f to Color.Black))
+        val m = Offset(fx * size.width, fy * size.height)
+        drawCircle(Color(color), 11.dp.toPx(), m)
+        drawCircle(Color(0xFF1C1C1E), 11.dp.toPx(), m, style = Stroke(2.5.dp.toPx()))
+    }
+}
+
+/** Red, green, blue sliders (each track shows the colour it would give) and an editable hex code. */
+@Composable
+fun RgbSliders(style: GlassStyle, color: Int, onPick: (Int) -> Unit) {
+    val r = (color shr 16) and 0xFF
+    val g = (color shr 8) and 0xFF
+    val b = color and 0xFF
+    fun argb(rr: Int, gg: Int, bb: Int) = (0xFF shl 24) or (rr shl 16) or (gg shl 8) or bb
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ChannelSlider(style, "红色", r, argb(0, g, b), argb(255, g, b), color) { onPick(argb(it, g, b)) }
+        ChannelSlider(style, "绿色", g, argb(r, 0, b), argb(r, 255, b), color) { onPick(argb(r, it, b)) }
+        ChannelSlider(style, "蓝色", b, argb(r, g, 0), argb(r, g, 255), color) { onPick(argb(r, g, it)) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            Txt("Hex #", Color(0xFF0A84FF), size = 15.sp)
+            Spacer(Modifier.width(10.dp))
+            var text by remember(color) { mutableStateOf("%06X".format(color and 0xFFFFFF)) }
+            androidx.compose.foundation.text.BasicTextField(
+                text,
+                { v ->
+                    val clean = v.uppercase().filter { it in "0123456789ABCDEF" }.take(6)
+                    text = clean
+                    if (clean.length == 6) onPick((0xFF shl 24) or clean.toInt(16))
+                },
+                Modifier
+                    .width(104.dp)
+                    .background(if (style.dark) Color(0x66000000) else Color(0x14000000), CapsuleShape)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                singleLine = true,
+                textStyle = androidx.compose.ui.text.TextStyle(
+                    color = style.content, fontSize = 17.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                ),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFF0A84FF)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChannelSlider(style: GlassStyle, label: String, value: Int, from: Int, to: Int, current: Int, onValue: (Int) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Txt(label, style.secondary, size = 13.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Canvas(
+                Modifier
+                    .weight(1f)
+                    .height(30.dp)
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val d = awaitFirstDown()
+                            fun set(x: Float) = onValue(((x - size.height / 2f) / (size.width - size.height) * 255f).toInt().coerceIn(0, 255))
+                            set(d.position.x)
+                            d.consume()
+                            while (true) {
+                                val e = awaitPointerEvent()
+                                val ch = e.changes.firstOrNull { it.id == d.id } ?: break
+                                if (!ch.pressed) break
+                                set(ch.position.x)
+                                ch.consume()
+                            }
+                        }
+                    },
+            ) {
+                val hh = size.height
+                drawRoundRect(
+                    Brush.horizontalGradient(listOf(Color(from), Color(to))),
+                    cornerRadius = CornerRadius(hh / 2),
+                )
+                val cx = hh / 2 + (size.width - hh) * value / 255f
+                drawCircle(Color(current), hh / 2 - 2.dp.toPx(), Offset(cx, hh / 2))
+                drawCircle(Color.White, hh / 2 - 2.dp.toPx(), Offset(cx, hh / 2), style = Stroke(3.dp.toPx()))
+            }
+            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier
+                    .width(56.dp)
+                    .background(if (style.dark) Color(0x66000000) else Color(0x14000000), CapsuleShape)
+                    .padding(vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) { Txt(value.toString(), style.content, size = 15.sp) }
         }
     }
 }

@@ -201,6 +201,8 @@ class InkSession {
     val sizes = mutableStateMapOf<InkTool, Int>().apply { InkTool.entries.forEach { put(it, 1) } }
     /** Eraser mode: false = whole strokes, true = only what the circle covers. */
     var pixelEraser by mutableStateOf(false)
+    /** Colour panel page: 0 grid, 1 spectrum, 2 sliders. */
+    var colorMode by mutableIntStateOf(0)
 
     /**
      * Strokes drawn over the page renders: unsaved ones, ones loaded back out of the document for
