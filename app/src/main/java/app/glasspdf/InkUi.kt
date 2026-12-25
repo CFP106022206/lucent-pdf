@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
@@ -132,7 +133,8 @@ fun InkPalette(
                 )
                 Row(
                     Modifier
-                        .width(full)
+                        // fixed width while the capsule shrinks: clipped, never squeezed to 0
+                        .requiredWidth(full)
                         .fillMaxHeight()
                         .align(Alignment.Center)
                         .graphicsLayer { alpha = (1f - c * 2.2f).coerceIn(0f, 1f) }
@@ -312,6 +314,7 @@ private fun lerpDp(a: Dp, b: Dp, t: Float) = (a.value + (b.value - a.value) * t)
 private fun DrawScope.drawTool(tool: InkTool, color: Int, style: GlassStyle) {
     val w = size.width
     val h = size.height
+    if (w < 1f || h < 1f) return
     val ink = Color(color)
     val bodyW = w * 0.74f
     val bx = (w - bodyW) / 2
@@ -402,7 +405,7 @@ private fun DrawScope.drawTool(tool: InkTool, color: Int, style: GlassStyle) {
             drawPath(cone, barrel)
             // diagonal grooves on the cone
             clipPath(cone) {
-                val gap = w * 0.17f
+                val gap = (w * 0.17f).coerceAtLeast(1f) // never 0: that would loop forever
                 var x = -h
                 while (x < w + h) {
                     drawLine(Color(0xFF4A4A4F), Offset(x, top), Offset(x + h * 0.5f, 0f), strokeWidth = w * 0.065f)
