@@ -456,9 +456,10 @@ private fun Reader(
                     .padding(horizontal = 12.dp, vertical = BarGap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                GlassToolbar(backdrop, style) {
-                    ToolbarItem(style, Glyphs.Contrast, ::toggleDark, active = dark)
-                }
+                // One item alone gets a round glass button (dark mode lives in the … menu).
+                GlassIconButton(backdrop, style, Glyphs.Markup, {
+                    Toast.makeText(context, "标注功能开发中", Toast.LENGTH_SHORT).show()
+                })
                 Spacer(Modifier.weight(1f))
                 GlassToolbar(backdrop, style) {
                     ToolbarItem(style, Glyphs.Info, { infoOpen = true })

@@ -79,6 +79,16 @@ object Glyphs {
         fill { moveTo(12f, 3.5f); arcTo(8.5f, 8.5f, 0f, false, false, 12f, 20.5f); close() }
     }
 
+    /** Markup (iOS "pencil.tip.crop.circle"): a pen nib pointing up inside a circle. */
+    val Markup = icon("markup") {
+        stroke(1.8f) {
+            circle(12f, 12f, 9.5f)
+            moveTo(9f, 21f); lineTo(9f, 13.2f); lineTo(12f, 6.3f); lineTo(15f, 13.2f); lineTo(15f, 21f)
+            moveTo(9f, 13.2f); lineTo(15f, 13.2f)
+        }
+        fill { moveTo(12f, 6.3f); lineTo(13.4f, 9.5f); lineTo(10.6f, 9.5f); close() }
+    }
+
     /** Open padlock: shackle swung up off the right side. */
     val Unlock = icon("unlock") {
         stroke(1.9f) {
