@@ -1,0 +1,268 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
+package app.glasspdf
+
+import android.content.Intent
+import android.graphics.Color as AColor
+import android.net.Uri
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.LayerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+
+class MainActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AColor.TRANSPARENT),
+        )
+        window.isNavigationBarContrastEnforced = false
+        super.onCreate(savedInstanceState)
+
+        val launchUri = intentUri(intent)
+        setContent {
+            val prefs = remember { Prefs(this) }
+            var current by remember { mutableStateOf(launchUri) }
+            val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
+                if (picked != null) {
+                    runCatching {
+                        contentResolver.takePersistableUriPermission(picked, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    current = picked
+                }
+            }
+            val open = { picker.launch(arrayOf("application/pdf")) }
+            val uri = current
+            if (uri == null) {
+                HomeScreen(prefs, onPick = open, onOpen = { current = it })
+            } else {
+                key(uri) {
+                    ReaderScreen(
+                        uri, prefs,
+                        // Opened from another app: back returns there. Opened in-app: back to the list.
+                        onBack = { if (launchUri != null) finish() else current = null },
+                        onOpenOther = open,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun intentUri(intent: Intent?): Uri? = when (intent?.action) {
+        Intent.ACTION_VIEW -> intent.data
+        Intent.ACTION_SEND -> intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        else -> null
+    }
+}
+
+/** Soft gradient so glass on the non-document screens has something to refract. */
+@Composable
+private fun GlassBackground(backdrop: LayerBackdrop) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .layerBackdrop(backdrop)
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF1B2A4A), Color(0xFF0B0B12), Color(0xFF2A1840)),
+                ),
+            ),
+    )
+}
+
+@Composable
+private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) {
+    val context = LocalContext.current
+    val backdrop = rememberLayerBackdrop()
+    val style = GlassStyle.Dark
+    var recents by remember { mutableStateOf(prefs.recents()) }
+    Box(Modifier.fillMaxSize()) {
+        GlassBackground(backdrop)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 28.dp),
+        ) {
+            Txt("Glass PDF", style.content, size = 34.sp, weight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Txt("轻量 PDF 阅读器", style.secondary, size = 15.sp)
+            Spacer(Modifier.height(28.dp))
+            GlassBox(
+                backdrop, style,
+                Modifier.fillMaxWidth().height(58.dp).clickable(onClick = onPick),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Glyph(Glyphs.Folder, style.content)
+                    Spacer(Modifier.width(10.dp))
+                    Txt("打开 PDF 文件", style.content, size = 17.sp, weight = FontWeight.SemiBold)
+                }
+            }
+            if (recents.isNotEmpty()) {
+                Spacer(Modifier.height(30.dp))
+                Txt("最近打开", style.secondary, Modifier.padding(start = 6.dp), size = 14.sp)
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .glassPanel(backdrop, style, panelShape(24.dp))
+                        .padding(vertical = 4.dp),
+                ) {
+                    recents.forEach { r ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val ok = runCatching {
+                                        context.contentResolver.openFileDescriptor(r.uri, "r")?.close()
+                                    }.isSuccess
+                                    if (ok) onOpen(r.uri) else {
+                                        prefs.removeRecent(r.uri)
+                                        recents = prefs.recents()
+                                        Toast.makeText(context, "文件已不可访问", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Glyph(Glyphs.Document, style.secondary)
+                            Spacer(Modifier.width(12.dp))
+                            Txt(r.name, style.content, size = 16.sp, maxLines = 1)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(30.dp))
+            Txt(
+                "提示：在文件管理器里打开 PDF 时选择 Glass PDF 并设为默认，以后点 PDF 就直接用它打开。",
+                style.secondary, Modifier.padding(horizontal = 6.dp), size = 13.sp,
+            )
+        }
+    }
+}
+
+@Composable
+fun PasswordScreen(name: String, wrong: Boolean, onBack: () -> Unit, onSubmit: (String) -> Unit) {
+    val backdrop = rememberLayerBackdrop()
+    val style = GlassStyle.Dark
+    var text by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Box(Modifier.fillMaxSize()) {
+        GlassBackground(backdrop)
+        Column(
+            Modifier
+                .align(Alignment.Center)
+                .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime))
+                .padding(24.dp)
+                .fillMaxWidth()
+                .glassPanel(backdrop, style, panelShape(30.dp))
+                .padding(22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Txt("需要密码", style.content, size = 19.sp, weight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Txt(if (wrong) "密码不对，请再试一次" else "「$name」受密码保护", if (wrong) Color(0xFFFF6961) else style.secondary, size = 14.sp)
+            Spacer(Modifier.height(18.dp))
+            Box(
+                Modifier.fillMaxWidth().height(48.dp).background(style.separator, CapsuleShape).padding(horizontal = 18.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                BasicTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = style.content, fontSize = 17.sp),
+                    cursorBrush = SolidColor(Color(0xFF0A84FF)),
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onSubmit(text) }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DialogButton("返回", style.content, style.separator, Modifier.weight(1f), onBack)
+                DialogButton("打开", Color.White, Color(0xFF0A84FF), Modifier.weight(1f)) { onSubmit(text) }
+            }
+        }
+    }
+}
+
+@Composable
+fun MessageScreen(title: String, message: String, onBack: () -> Unit) {
+    val backdrop = rememberLayerBackdrop()
+    val style = GlassStyle.Dark
+    Box(Modifier.fillMaxSize()) {
+        GlassBackground(backdrop)
+        Column(
+            Modifier
+                .align(Alignment.Center)
+                .padding(24.dp)
+                .fillMaxWidth()
+                .glassPanel(backdrop, style, panelShape(30.dp))
+                .padding(22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Txt(title, style.content, size = 19.sp, weight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Txt(message, style.secondary, size = 14.sp)
+            Spacer(Modifier.height(18.dp))
+            DialogButton("返回", Color.White, Color(0xFF0A84FF), Modifier.fillMaxWidth(), onBack)
+        }
+    }
+}

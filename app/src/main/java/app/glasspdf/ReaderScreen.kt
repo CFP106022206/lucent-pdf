@@ -1,0 +1,723 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
+package app.glasspdf
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.view.WindowInsetsController
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.LayerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+
+private val BarHeight = 50.dp
+private val BarGap = 10.dp
+
+@Composable
+fun Txt(
+    text: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    size: TextUnit = 16.sp,
+    weight: FontWeight = FontWeight.Normal,
+    maxLines: Int = Int.MAX_VALUE,
+) = BasicText(
+    text, modifier,
+    style = TextStyle(color = color, fontSize = size, fontWeight = weight),
+    maxLines = maxLines,
+    overflow = TextOverflow.Ellipsis,
+)
+
+private sealed interface Load {
+    data object Loading : Load
+    data class NeedPassword(val wrong: Boolean) : Load
+    data class Failed(val message: String) : Load
+    class Ready(val doc: PdfDoc, val w0: Float, val h0: Float) : Load
+}
+
+@Composable
+fun ReaderScreen(uri: Uri, prefs: Prefs, onBack: () -> Unit, onOpenOther: () -> Unit) {
+    val context = LocalContext.current
+    var password by remember(uri) { mutableStateOf<String?>(null) }
+    var load by remember(uri) { mutableStateOf<Load>(Load.Loading) }
+    val basics = remember(uri) { FileInfo.basics(context, uri) }
+
+    LaunchedEffect(uri, password) {
+        load = Load.Loading
+        load = try {
+            val doc = PdfDoc.open(context, uri, password)
+            if (doc.pageCount == 0) {
+                doc.close()
+                Load.Failed("这个 PDF 没有页面")
+            } else {
+                val s = doc.pageSizes(0, 1)
+                Load.Ready(doc, s[0], s[1])
+            }
+        } catch (e: PasswordRequiredException) {
+            Load.NeedPassword(wrong = password != null)
+        } catch (e: Exception) {
+            Load.Failed(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    when (val l = load) {
+        is Load.Ready -> {
+            DisposableEffect(l.doc) { onDispose { l.doc.close() } }
+            LaunchedEffect(l.doc) {
+                val persisted = uri.scheme == "file" ||
+                    context.contentResolver.persistedUriPermissions.any { it.uri == uri }
+                if (persisted) prefs.addRecent(uri, basics.name)
+            }
+            Reader(l.doc, l.w0, l.h0, uri, basics, prefs, onBack, onOpenOther)
+        }
+        is Load.NeedPassword -> PasswordScreen(basics.name, l.wrong, onBack) { password = it }
+        is Load.Failed -> MessageScreen("打不开这个文件", l.message, onBack)
+        Load.Loading -> Box(Modifier.fillMaxSize().background(if (prefs.dark) Color.Black else Color(0xFFDCDCE0)))
+    }
+}
+
+@Stable
+private class SearchController(private val doc: PdfDoc, private val scope: CoroutineScope) {
+    var query by mutableStateOf("")
+    val matches = mutableStateListOf<SearchMatch>()
+    var current by mutableIntStateOf(-1)
+    var running by mutableStateOf(false)
+    private var job: Job? = null
+
+    fun run(q: String, fromPage: Int, onSelect: (SearchMatch) -> Unit) {
+        job?.cancel()
+        matches.clear()
+        current = -1
+        if (q.isBlank()) {
+            running = false
+            return
+        }
+        running = true
+        job = scope.launch {
+            for (i in 0 until doc.pageCount) {
+                val found = doc.search(i, q)
+                if (found.isEmpty()) continue
+                val start = matches.size
+                matches.addAll(found.map { SearchMatch(i, it) })
+                if (current < 0 && i >= fromPage) {
+                    current = start
+                    onSelect(matches[start])
+                }
+            }
+            if (current < 0 && matches.isNotEmpty()) {
+                current = 0
+                onSelect(matches[0])
+            }
+            running = false
+        }
+    }
+
+    fun step(d: Int): SearchMatch? {
+        if (matches.isEmpty()) return null
+        current = ((current + d) % matches.size + matches.size) % matches.size
+        return matches[current]
+    }
+
+    fun clear() {
+        job?.cancel()
+        query = ""
+        matches.clear()
+        current = -1
+        running = false
+    }
+}
+
+@Composable
+private fun Reader(
+    doc: PdfDoc,
+    w0: Float,
+    h0: Float,
+    uri: Uri,
+    basics: FileBasics,
+    prefs: Prefs,
+    onBack: () -> Unit,
+    onOpenOther: () -> Unit,
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val state = remember(doc) { ViewerState(doc.pageCount, w0, h0) }
+    val search = remember(doc) { SearchController(doc, scope) }
+    val backdrop = rememberLayerBackdrop()
+
+    var dark by remember { mutableStateOf(prefs.dark) }
+    val style = if (dark) GlassStyle.Dark else GlassStyle.Light
+    var chrome by remember { mutableStateOf(true) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var infoOpen by remember { mutableStateOf(false) }
+    var gotoOpen by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(false) }
+
+    // Real page sizes, in chunks, without blocking the first frame.
+    LaunchedEffect(doc) {
+        var i = 1
+        while (i < doc.pageCount) {
+            val to = minOf(doc.pageCount, i + 64)
+            state.updateSizes(i, doc.pageSizes(i, to))
+            i = to
+        }
+    }
+
+    // Viewport + paddings that keep the first/last page clear of the floating bars.
+    val bars = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+    val topInset = bars.getTop(density)
+    val bottomInset = bars.getBottom(density)
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    LaunchedEffect(size, topInset, bottomInset) {
+        if (size.width == 0) return@LaunchedEffect
+        with(density) {
+            val wasReady = state.isReady
+            state.setViewport(
+                size.width.toFloat(), size.height.toFloat(),
+                topInset + (8.dp + BarHeight + BarGap).toPx(),
+                bottomInset + (BarGap + BarHeight + BarGap).toPx(),
+                4.dp.toPx(), 8.dp.toPx(),
+            )
+            if (!wasReady) prefs.position(basics.name, basics.size)?.let { state.restoreAnchor(it) }
+        }
+    }
+
+    // Remember where we were.
+    LaunchedEffect(state) {
+        snapshotFlow { state.currentPage }.collectLatest {
+            delay(800)
+            if (state.isReady) prefs.savePosition(basics.name, basics.size, state.anchor())
+        }
+    }
+    DisposableEffect(state) {
+        onDispose { if (state.isReady) prefs.savePosition(basics.name, basics.size, state.anchor()) }
+    }
+
+    // Hide the system bars together with our own for a full-screen page.
+    LaunchedEffect(chrome, searchOpen) {
+        val ctl = (view.context as? Activity)?.window?.insetsController ?: return@LaunchedEffect
+        ctl.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (chrome || searchOpen) ctl.show(android.view.WindowInsets.Type.systemBars())
+        else ctl.hide(android.view.WindowInsets.Type.systemBars())
+    }
+    LaunchedEffect(dark) {
+        val ctl = (view.context as? Activity)?.window?.insetsController ?: return@LaunchedEffect
+        val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        ctl.setSystemBarsAppearance(if (dark) 0 else mask, mask)
+    }
+
+    fun jumpTo(m: SearchMatch) {
+        val r = m.rects.firstOrNull() ?: return
+        val target = state.offsetForRect(m.page, r)
+        val sx = state.offX
+        val sy = state.offY
+        scope.launch {
+            animate(0f, 1f, animationSpec = tween(280)) { v, _ ->
+                state.setOffsets(sx + (target.x - sx) * v, sy + (target.y - sy) * v)
+            }
+        }
+    }
+
+    fun scrollToPage(page: Int) {
+        val sy = state.offY
+        val ty = state.offsetForPage(page)
+        scope.launch {
+            animate(0f, 1f, animationSpec = tween(320)) { v, _ -> state.setOffsetY(sy + (ty - sy) * v) }
+        }
+    }
+
+    fun share() {
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("application/pdf")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching { context.startActivity(Intent.createChooser(send, basics.name)) }
+            .onFailure { Toast.makeText(context, "无法分享", Toast.LENGTH_SHORT).show() }
+    }
+
+    fun toggleDark() {
+        dark = !dark
+        prefs.dark = dark
+    }
+
+    LaunchedEffect(search) {
+        snapshotFlow { search.query }.collectLatest { q ->
+            delay(300)
+            search.run(q, state.currentPage) { jumpTo(it) }
+        }
+    }
+
+    BackHandler(enabled = menuOpen || infoOpen || gotoOpen || searchOpen) {
+        when {
+            menuOpen -> menuOpen = false
+            infoOpen -> infoOpen = false
+            gotoOpen -> gotoOpen = false
+            searchOpen -> { searchOpen = false; search.clear() }
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        PdfViewer(
+            doc = doc,
+            state = state,
+            dark = dark,
+            matches = { search.matches },
+            currentMatch = { search.current },
+            onTap = { if (!searchOpen) chrome = !chrome },
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { size = it }
+                .layerBackdrop(backdrop),
+        )
+
+        Scrubber(state, backdrop, style, onTap = { if (!searchOpen) chrome = !chrome })
+
+        // ---- top bar ----
+        AnimatedVisibility(
+            visible = chrome || searchOpen,
+            modifier = Modifier.align(Alignment.TopCenter),
+            enter = fadeIn(tween(180)) + slideInVertically { -it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically { -it / 2 },
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(bars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .padding(start = 12.dp, end = 12.dp, top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GlassIconButton(backdrop, style, Glyphs.Back, onBack)
+                Spacer(Modifier.width(10.dp))
+                GlassBox(
+                    backdrop, style,
+                    Modifier
+                        .weight(1f, fill = false)
+                        .height(BarHeight)
+                        .clickable { infoOpen = true },
+                ) {
+                    Txt(
+                        basics.name.removeSuffix(".pdf").removeSuffix(".PDF"),
+                        style.content,
+                        Modifier.padding(horizontal = 18.dp),
+                        size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1,
+                    )
+                }
+                Spacer(Modifier.weight(1f).widthIn(min = 10.dp))
+                GlassIconButton(backdrop, style, Glyphs.More, { menuOpen = true })
+            }
+        }
+
+        // ---- bottom toolbars ----
+        AnimatedVisibility(
+            visible = chrome && !searchOpen,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically { it / 2 },
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(horizontal = 12.dp, vertical = BarGap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GlassToolbar(backdrop, style) {
+                    ToolbarItem(style, Glyphs.Contrast, ::toggleDark, active = dark)
+                    ToolbarItem(style, Glyphs.GoTo, { gotoOpen = true })
+                }
+                Spacer(Modifier.weight(1f))
+                GlassToolbar(backdrop, style) {
+                    ToolbarItem(style, Glyphs.Info, { infoOpen = true })
+                    ToolbarItem(style, Glyphs.Share, ::share)
+                    ToolbarItem(style, Glyphs.Search, { searchOpen = true; chrome = true })
+                }
+            }
+        }
+
+        // ---- search bar ----
+        AnimatedVisibility(
+            visible = searchOpen,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically { it / 2 },
+        ) {
+            SearchBar(
+                backdrop, style, search,
+                onPrev = { search.step(-1)?.let(::jumpTo) },
+                onNext = { search.step(1)?.let(::jumpTo) },
+                onClose = { searchOpen = false; search.clear() },
+                modifier = Modifier
+                    .windowInsetsPadding(WindowInsets.ime.union(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)))
+                    .padding(horizontal = 12.dp, vertical = BarGap),
+            )
+        }
+
+        // ---- "…" menu ----
+        Overlay(menuOpen, { menuOpen = false }, dim = false) { p ->
+            Column(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .windowInsetsPadding(bars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .padding(top = 8.dp + BarHeight + 8.dp, end = 12.dp)
+                    .width(260.dp)
+                    .glassPanel(backdrop, style, panelShape(26.dp)) {
+                        val v = p().coerceIn(0f, 1f)
+                        alpha = v
+                        scaleX = 0.6f + 0.4f * p()
+                        scaleY = 0.6f + 0.4f * p()
+                        transformOrigin = TransformOrigin(0.92f, 0f)
+                    }
+                    .swallowTaps()
+                    .padding(vertical = 8.dp),
+            ) {
+                MenuRow(style, Glyphs.Contrast, "深色背景", checked = dark) { toggleDark() }
+                MenuDivider(style)
+                MenuRow(style, Glyphs.GoTo, "前往页面…") { menuOpen = false; gotoOpen = true }
+                MenuRow(style, Glyphs.Search, "搜索") { menuOpen = false; searchOpen = true }
+                MenuDivider(style)
+                MenuRow(style, Glyphs.Info, "文件信息") { menuOpen = false; infoOpen = true }
+                MenuRow(style, Glyphs.Share, "分享") { menuOpen = false; share() }
+                MenuRow(style, Glyphs.Folder, "打开其他文件…") { menuOpen = false; onOpenOther() }
+            }
+        }
+
+        // ---- file info ----
+        Overlay(infoOpen, { infoOpen = false }) { p ->
+            InfoSheet(
+                backdrop, style, doc, state, uri, basics, p,
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(horizontal = 12.dp, vertical = BarGap),
+                onClose = { infoOpen = false },
+            )
+        }
+
+        // ---- go to page ----
+        Overlay(gotoOpen, { gotoOpen = false }) { p ->
+            GoToDialog(
+                backdrop, style, state.pageCount, state.currentPage, p,
+                Modifier
+                    .align(Alignment.Center)
+                    .windowInsetsPadding(WindowInsets.ime),
+                onGo = { gotoOpen = false; scrollToPage(it) },
+                onCancel = { gotoOpen = false },
+            )
+        }
+    }
+}
+
+/** Full-screen layer: tap outside the content to dismiss; keeps content composed while it animates out. */
+@Composable
+private fun Overlay(open: Boolean, onDismiss: () -> Unit, dim: Boolean = true, content: @Composable BoxScope.(() -> Float) -> Unit) {
+    val p by animateFloatAsState(if (open) 1f else 0f, spring(dampingRatio = 0.78f, stiffness = 520f), label = "overlay")
+    if (!open && p <= 0.001f) return
+    Box(
+        Modifier
+            .fillMaxSize()
+            .then(if (dim) Modifier.background(Color.Black.copy(alpha = 0.18f * p.coerceIn(0f, 1f))) else Modifier)
+            .then(if (open) Modifier.pointerInput(Unit) { detectTapGestures { onDismiss() } } else Modifier),
+    ) { content { p } }
+}
+
+private fun Modifier.swallowTaps() = pointerInput(Unit) { detectTapGestures { } }
+
+@Composable
+private fun MenuRow(style: GlassStyle, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, checked: Boolean? = null, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(26.dp)) {
+            if (checked == true) Glyph(Glyphs.Check, style.content, size = 18.dp)
+        }
+        Glyph(icon, style.content)
+        Spacer(Modifier.width(14.dp))
+        Txt(label, style.content, size = 17.sp)
+    }
+}
+
+@Composable
+private fun MenuDivider(style: GlassStyle) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 4.dp)
+            .height(0.7.dp)
+            .background(style.separator),
+    )
+}
+
+@Composable
+private fun SearchBar(
+    backdrop: LayerBackdrop,
+    style: GlassStyle,
+    search: SearchController,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        GlassBox(backdrop, style, Modifier.weight(1f).height(BarHeight)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Glyph(Glyphs.Search, style.secondary, size = 19.dp)
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f)) {
+                    if (search.query.isEmpty()) Txt("在文档中搜索", style.secondary, size = 17.sp, maxLines = 1)
+                    BasicTextField(
+                        value = search.query,
+                        onValueChange = { search.query = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = style.content, fontSize = 17.sp),
+                        cursorBrush = SolidColor(Color(0xFF0A84FF)),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); onNext() }),
+                        modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    )
+                }
+                val n = search.matches.size
+                val label = when {
+                    search.query.isBlank() -> ""
+                    n == 0 && search.running -> "搜索中…"
+                    n == 0 -> "无结果"
+                    else -> "${search.current + 1}/$n" + if (search.running) "+" else ""
+                }
+                if (label.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                    Txt(label, style.secondary, size = 14.sp, maxLines = 1)
+                }
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        GlassToolbar(backdrop, style) {
+            ToolbarItem(style, Glyphs.Up, onPrev)
+            ToolbarItem(style, Glyphs.Down, onNext)
+        }
+        Spacer(Modifier.width(8.dp))
+        GlassIconButton(backdrop, style, Glyphs.Close, onClose)
+    }
+}
+
+@Composable
+private fun InfoSheet(
+    backdrop: LayerBackdrop,
+    style: GlassStyle,
+    doc: PdfDoc,
+    state: ViewerState,
+    uri: Uri,
+    basics: FileBasics,
+    p: () -> Float,
+    modifier: Modifier,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val meta by produceState(emptyList<Pair<String, String>>(), uri) {
+        value = PdfMeta.read(context, uri, basics.size)
+    }
+    val page = state.currentPage
+    val rows = buildList {
+        add("名称" to basics.name)
+        add("大小" to FileInfo.formatSize(basics.size))
+        add("页数" to "${doc.pageCount} 页")
+        add("页面尺寸" to FileInfo.formatPageSize(state.ptsW(page), state.ptsH(page)) + if (doc.pageCount > 1) "（第 ${page + 1} 页）" else "")
+        basics.modified?.let { add("文件修改" to FileInfo.formatTime(it)) }
+        addAll(meta)
+        add("位置" to basics.location)
+    }
+    Column(
+        modifier
+            .fillMaxWidth()
+            .heightIn(max = 560.dp)
+            .glassPanel(backdrop, style, panelShape(30.dp)) {
+                val v = p()
+                alpha = v.coerceIn(0f, 1f)
+                translationY = (1f - v) * 80.dp.toPx()
+            }
+            .swallowTaps()
+            .padding(top = 6.dp, bottom = 14.dp),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Txt("文件信息", style.content, Modifier.weight(1f), size = 19.sp, weight = FontWeight.SemiBold)
+            Box(Modifier.size(44.dp).clickable(onClick = onClose), contentAlignment = Alignment.Center) {
+                Glyph(Glyphs.Close, style.secondary, size = 18.dp)
+            }
+        }
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 22.dp)) {
+            rows.forEachIndexed { i, (k, v) ->
+                if (i > 0) Box(Modifier.fillMaxWidth().height(0.7.dp).background(style.separator))
+                Row(Modifier.fillMaxWidth().padding(vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Txt(k, style.secondary, Modifier.width(76.dp), size = 15.sp)
+                    Txt(v, style.content, Modifier.weight(1f), size = 15.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GoToDialog(
+    backdrop: LayerBackdrop,
+    style: GlassStyle,
+    pageCount: Int,
+    current: Int,
+    p: () -> Float,
+    modifier: Modifier,
+    onGo: (Int) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    fun submit() {
+        val n = text.trim().toIntOrNull() ?: return
+        onGo((n - 1).coerceIn(0, pageCount - 1))
+    }
+    Column(
+        modifier
+            .width(300.dp)
+            .glassPanel(backdrop, style, panelShape(30.dp)) {
+                val v = p()
+                alpha = v.coerceIn(0f, 1f)
+                scaleX = 0.85f + 0.15f * v
+                scaleY = 0.85f + 0.15f * v
+            }
+            .swallowTaps()
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Txt("前往页面", style.content, size = 18.sp, weight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Txt("当前第 ${current + 1} 页，共 $pageCount 页", style.secondary, size = 14.sp)
+        Spacer(Modifier.height(16.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .background(style.separator, CapsuleShape)
+                .padding(horizontal = 18.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (text.isEmpty()) Txt("1 – $pageCount", style.secondary, size = 18.sp)
+            BasicTextField(
+                value = text,
+                onValueChange = { v -> text = v.filter { it.isDigit() }.take(6) },
+                singleLine = true,
+                textStyle = TextStyle(color = style.content, fontSize = 18.sp),
+                cursorBrush = SolidColor(Color(0xFF0A84FF)),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { submit() }),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DialogButton("取消", style.content, style.separator, Modifier.weight(1f), onCancel)
+            DialogButton("前往", Color.White, Color(0xFF0A84FF), Modifier.weight(1f)) { submit() }
+        }
+    }
+}
+
+@Composable
+fun DialogButton(label: String, fg: Color, bg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .height(46.dp)
+            .background(bg, CapsuleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Txt(label, fg, size = 16.sp, weight = FontWeight.Medium)
+    }
+}

@@ -1,0 +1,388 @@
+package app.glasspdf
+
+import android.graphics.Matrix
+import android.graphics.RectF
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.splineBasedDecay
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.draw.drawBehind
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+@Immutable
+data class SearchMatch(val page: Int, val rects: List<RectF>)
+
+/** A sharper render of the visible part of one page, made after zooming settles. */
+private class DetailTile(
+    val page: Int,
+    val docLeft: Float, val docTop: Float, val docRight: Float, val docBottom: Float,
+    val image: ImageBitmap,
+)
+
+private const val CACHE_BUDGET_BYTES = 160L * 1024 * 1024
+private const val DETAIL_MIN_ZOOM = 1.15f
+
+/** Inverts lightness but keeps hues (invert, then rotate hue 180°), slightly softened. */
+val DarkPageFilter: ColorFilter = run {
+    val invert = floatArrayOf(
+        -1f, 0f, 0f, 0f, 255f,
+        0f, -1f, 0f, 0f, 255f,
+        0f, 0f, -1f, 0f, 255f,
+        0f, 0f, 0f, 1f, 0f,
+    )
+    val hue180 = floatArrayOf(
+        -0.574f, 1.430f, 0.144f, 0f, 0f,
+        0.426f, 0.430f, 0.144f, 0f, 0f,
+        0.426f, 1.430f, -0.856f, 0f, 0f,
+        0f, 0f, 0f, 1f, 0f,
+    )
+    val soften = 0.9f
+    val m = FloatArray(20)
+    for (r in 0 until 4) {
+        for (c in 0 until 5) {
+            var v = 0f
+            for (k in 0 until 4) v += hue180[r * 5 + k] * invert[k * 5 + c]
+            if (c == 4) v += hue180[r * 5 + 4]
+            m[r * 5 + c] = if (r < 3) v * soften else v
+        }
+    }
+    ColorFilter.colorMatrix(ColorMatrix(m))
+}
+
+@Composable
+fun PdfViewer(
+    doc: PdfDoc,
+    state: ViewerState,
+    dark: Boolean,
+    matches: () -> List<SearchMatch>,
+    currentMatch: () -> Int,
+    onTap: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val cache = remember(doc) { mutableStateMapOf<Int, ImageBitmap>() }
+    var tiles by remember(doc) { mutableStateOf<List<DetailTile>>(emptyList()) }
+    val fling = remember { FlingController(scope) }
+
+    // Base renders: one screen-width bitmap per page, visible pages first, then 2 either side.
+    LaunchedEffect(doc, state) {
+        snapshotFlow { if (state.isReady) state.visibleRange() to state.layoutVersion else null }
+            .distinctUntilChanged()
+            .collectLatest { key ->
+                val range = key?.first ?: return@collectLatest
+                if (range.isEmpty()) return@collectLatest
+                val w = state.pageW.roundToInt().coerceIn(1, 2400)
+                // Drop renders whose aspect no longer matches (real page size arrived, rotation).
+                cache.keys.toList().forEach { i ->
+                    val b = cache[i] ?: return@forEach
+                    val h = (state.heights[i] * w / state.pageW).roundToInt()
+                    if (b.width != w || abs(b.height - h) > 2) cache.remove(i)
+                }
+                val order = buildList {
+                    addAll(range)
+                    for (d in 1..2) {
+                        if (range.last + d < state.pageCount) add(range.last + d)
+                        if (range.first - d >= 0) add(range.first - d)
+                    }
+                }
+                for (i in order) {
+                    if (cache[i] != null) continue
+                    val h = (state.heights[i] * w / state.pageW).roundToInt().coerceIn(1, 8000)
+                    val bmp = withContext(NonCancellable) { doc.renderFull(i, w, h) }
+                    cache[i] = bmp.asImageBitmap()
+                    evict(cache, range)
+                    ensureActive()
+                }
+            }
+    }
+
+    // Detail tiles: after the transform has been still for a moment, re-render what is on screen
+    // at screen resolution, so text stays sharp at any zoom without huge bitmaps.
+    LaunchedEffect(doc, state) {
+        snapshotFlow {
+            if (!state.isReady) null
+            else listOf(state.zoom, state.offX, state.offY, state.layoutVersion.toFloat())
+        }.collectLatest { key ->
+            if (key == null) return@collectLatest
+            val z = state.zoom
+            if (z < DETAIL_MIN_ZOOM) {
+                if (tiles.isNotEmpty()) tiles = emptyList()
+                return@collectLatest
+            }
+            delay(130)
+            val ox = state.offX
+            val oy = state.offY
+            val out = ArrayList<DetailTile>(2)
+            for (i in state.visibleRange()) {
+                val left = state.margin * z - ox
+                val top = state.tops[i] * z - oy
+                val w = state.pageW * z
+                val h = state.heights[i] * z
+                val cl = max(0f, left).toInt()
+                val ct = max(0f, top).toInt()
+                val cr = min(state.viewportW, left + w).roundToInt()
+                val cb = min(state.viewportH, top + h).roundToInt()
+                if (cr - cl < 2 || cb - ct < 2) continue
+                val s = w / state.ptsW(i)
+                val m = Matrix().apply {
+                    setScale(s, h / state.ptsH(i))
+                    postTranslate(left - cl, top - ct)
+                }
+                val bmp = doc.renderRegion(i, cr - cl, cb - ct, m)
+                ensureActive()
+                out += DetailTile(
+                    i,
+                    (cl + ox) / z, (ct + oy) / z, (cr + ox) / z, (cb + oy) / z,
+                    bmp.asImageBitmap(),
+                )
+            }
+            tiles = out
+        }
+    }
+
+    val bg = if (dark) Color.Black else Color(0xFFDCDCE0)
+    val blankPage = if (dark) Color(0xFF161616) else Color.White
+    val hl = if (dark) Color(0x66FFD60A) else Color(0x66FFCC00)
+    val hlCurrent = if (dark) Color(0xAAFF9F0A) else Color(0x99FF9500)
+    val filter = if (dark) DarkPageFilter else null
+
+    Spacer(
+        modifier
+            .pointerInput(state) {
+                detectTapGestures(
+                    onTap = { onTap() },
+                    onDoubleTap = { p ->
+                        fling.stop()
+                        scope.launch {
+                            val target = if (state.zoom > 1.05f) 1f else 2.5f
+                            animate(state.zoom, target, animationSpec = tween(260)) { v, _ ->
+                                state.zoomTo(v, p)
+                            }
+                        }
+                    },
+                )
+            }
+            .pointerInput(state) { transformGestures(state, fling, density.density) }
+            .drawBehind {
+                drawRect(bg)
+                if (!state.isReady) return@drawBehind
+                state.layoutVersion
+                val z = state.zoom
+                val ox = state.offX
+                val oy = state.offY
+                val range = state.visibleRange()
+                val tileList = tiles
+                for (i in range) {
+                    val left = state.margin * z - ox
+                    val top = state.tops[i] * z - oy
+                    val w = state.pageW * z
+                    val h = state.heights[i] * z
+                    val dstOff = IntOffset(left.roundToInt(), top.roundToInt())
+                    val dstSize = IntSize(w.roundToInt(), h.roundToInt())
+                    val img = cache[i]
+                    if (img != null) {
+                        drawImage(
+                            img,
+                            dstOffset = dstOff,
+                            dstSize = dstSize,
+                            filterQuality = FilterQuality.Low,
+                            colorFilter = filter,
+                        )
+                    } else {
+                        drawRect(blankPage, Offset(left, top), Size(w, h))
+                    }
+                    for (t in tileList) {
+                        if (t.page != i) continue
+                        val l = t.docLeft * z - ox
+                        val tp = t.docTop * z - oy
+                        drawImage(
+                            t.image,
+                            dstOffset = IntOffset(l.roundToInt(), tp.roundToInt()),
+                            dstSize = IntSize(
+                                ((t.docRight - t.docLeft) * z).roundToInt(),
+                                ((t.docBottom - t.docTop) * z).roundToInt(),
+                            ),
+                            filterQuality = FilterQuality.Low,
+                            colorFilter = filter,
+                        )
+                    }
+                }
+                val ms = matches()
+                if (ms.isNotEmpty() && !range.isEmpty()) {
+                    val cur = currentMatch()
+                    ms.forEachIndexed { idx, m ->
+                        if (m.page !in range) return@forEachIndexed
+                        val sx = state.pageW / state.ptsW(m.page) * z
+                        val sy = state.heights[m.page] / state.ptsH(m.page) * z
+                        val left = state.margin * z - ox
+                        val top = state.tops[m.page] * z - oy
+                        for (r in m.rects) {
+                            drawRect(
+                                if (idx == cur) hlCurrent else hl,
+                                Offset(left + r.left * sx, top + r.top * sy),
+                                Size(r.width() * sx, r.height() * sy),
+                            )
+                        }
+                    }
+                }
+            },
+    )
+}
+
+private fun evict(cache: MutableMap<Int, ImageBitmap>, keep: IntRange) {
+    var total = cache.values.sumOf { it.width.toLong() * it.height * 4 }
+    if (total <= CACHE_BUDGET_BYTES) return
+    val center = (keep.first + keep.last) / 2
+    val victims = cache.keys.filter { it !in keep }.sortedByDescending { abs(it - center) }
+    for (v in victims) {
+        val b = cache.remove(v) ?: continue
+        total -= b.width.toLong() * b.height * 4
+        if (total <= CACHE_BUDGET_BYTES) break
+    }
+}
+
+class FlingController(private val scope: CoroutineScope) {
+    private var job: Job? = null
+
+    fun stop() {
+        job?.cancel()
+        job = null
+    }
+
+    fun fling(state: ViewerState, vx: Float, vy: Float, density: Float) {
+        stop()
+        job = scope.launch {
+            val decay = splineBasedDecay<Float>(androidx.compose.ui.unit.Density(density))
+            coroutineScope {
+                if (abs(vx) > 50f) launch {
+                    var prev = 0f
+                    AnimationState(0f, vx).animateDecay(decay) {
+                        val d = value - prev
+                        prev = value
+                        if (abs(state.scrollX(d) - d) > 0.5f) cancelAnimation()
+                    }
+                }
+                if (abs(vy) > 50f) launch {
+                    var prev = 0f
+                    AnimationState(0f, vy).animateDecay(decay) {
+                        val d = value - prev
+                        prev = value
+                        if (abs(state.scrollY(d) - d) > 0.5f) cancelAnimation()
+                    }
+                }
+            }
+        }
+    }
+
+    fun settleZoom(state: ViewerState, focus: Offset) {
+        if (state.zoom >= state.minZoom) return
+        stop()
+        job = scope.launch {
+            animate(state.zoom, state.minZoom, animationSpec = tween(200)) { v, _ ->
+                state.zoomTo(v, focus)
+            }
+        }
+    }
+}
+
+/** Pan + pinch + fling for the document. Moves are consumed only past touch slop, so taps still work. */
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.transformGestures(
+    state: ViewerState,
+    fling: FlingController,
+    density: Float,
+) {
+    val tracker = VelocityTracker()
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        fling.stop()
+        tracker.resetTracking()
+        var virtual = Offset.Zero
+        tracker.addPosition(down.uptimeMillis, virtual)
+        var pastSlop = false
+        var accPan = Offset.Zero
+        var accZoom = 1f
+        var lastCentroid = down.position
+        val slop = viewConfiguration.touchSlop
+        while (true) {
+            val event = awaitPointerEvent()
+            if (event.changes.any { it.isConsumed }) break
+            val zoomChange = event.calculateZoom()
+            val pan = event.calculatePan()
+            val centroid = event.calculateCentroid(useCurrent = false)
+            if (centroid != Offset.Unspecified) lastCentroid = centroid
+            if (!pastSlop) {
+                accPan += pan
+                accZoom *= zoomChange
+                val zoomMotion = abs(1 - accZoom) * lastCentroid.getDistance().coerceAtLeast(1f)
+                if (accPan.getDistance() > slop || (event.changes.size > 1 && abs(1 - accZoom) > 0.02f) || zoomMotion > slop * 4) {
+                    pastSlop = true
+                }
+            }
+            if (pastSlop) {
+                if (zoomChange != 1f || pan != Offset.Zero) {
+                    state.transform(lastCentroid, pan, zoomChange)
+                }
+                event.changes.forEach { if (it.positionChanged()) it.consume() }
+            }
+            virtual += pan
+            val t = event.changes.firstOrNull()?.uptimeMillis ?: 0L
+            tracker.addPosition(t, virtual)
+            if (event.changes.none { it.pressed }) break
+        }
+        if (pastSlop) {
+            if (state.zoom < state.minZoom) {
+                fling.settleZoom(state, lastCentroid)
+            } else {
+                val v = tracker.calculateVelocity()
+                fling.fling(state, -v.x, -v.y, density)
+            }
+        }
+    }
+}

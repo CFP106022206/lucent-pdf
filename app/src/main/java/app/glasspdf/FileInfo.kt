@@ -1,0 +1,190 @@
+package app.glasspdf
+
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class FileBasics(val name: String, val size: Long, val modified: Long?, val location: String)
+
+object FileInfo {
+
+    fun basics(context: Context, uri: Uri): FileBasics {
+        var name: String? = null
+        var size = -1L
+        var modified: Long? = null
+        runCatching {
+            context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { name = c.getString(it) }
+                    c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !c.isNull(it) }?.let { size = c.getLong(it) }
+                    c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                        .takeIf { it >= 0 && !c.isNull(it) }?.let { modified = c.getLong(it).takeIf { v -> v > 0 } }
+                }
+            }
+        }
+        if (uri.scheme == "file") {
+            uri.path?.let { java.io.File(it) }?.let { f ->
+                if (name == null) name = f.name
+                if (size < 0) size = f.length()
+                if (modified == null) modified = f.lastModified()
+            }
+        }
+        if (size < 0) {
+            size = runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull() ?: -1L
+        }
+        return FileBasics(
+            name = name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "PDF",
+            size = size,
+            modified = modified,
+            location = location(context, uri),
+        )
+    }
+
+    private fun location(context: Context, uri: Uri): String {
+        if (uri.scheme == "file") return uri.path ?: uri.toString()
+        if (DocumentsContract.isDocumentUri(context, uri)) {
+            val id = DocumentsContract.getDocumentId(uri)
+            if (uri.authority == "com.android.externalstorage.documents") {
+                val vol = id.substringBefore(':')
+                val path = id.substringAfter(':', "")
+                return (if (vol == "primary") "内部存储" else vol) + "/" + path
+            }
+            if (id.startsWith("raw:")) return id.removePrefix("raw:")
+        }
+        val path = Uri.decode(uri.encodedPath ?: "")
+        return "${uri.authority ?: ""}$path"
+    }
+
+    fun formatSize(bytes: Long): String = when {
+        bytes < 0 -> "未知"
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024 * 1024 -> String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0)
+        else -> String.format(Locale.ROOT, "%.2f MB", bytes / 1024.0 / 1024.0)
+    }
+
+    fun formatTime(ms: Long): String = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(Date(ms))
+
+    /** Page size in points → "210 × 297 mm (A4)". */
+    fun formatPageSize(wPt: Float, hPt: Float): String {
+        val w = wPt * 25.4f / 72f
+        val h = hPt * 25.4f / 72f
+        val name = PAPER.firstOrNull { (_, pw, ph) ->
+            (kotlin.math.abs(w - pw) < 3 && kotlin.math.abs(h - ph) < 3) || (kotlin.math.abs(w - ph) < 3 && kotlin.math.abs(h - pw) < 3)
+        }?.first
+        val base = "${w.toInt()} × ${h.toInt()} mm"
+        return if (name != null) "$base（$name）" else base
+    }
+
+    private val PAPER = listOf(
+        Triple("A3", 297f, 420f), Triple("A4", 210f, 297f), Triple("A5", 148f, 210f),
+        Triple("B4", 250f, 353f), Triple("B5", 176f, 250f), Triple("B5 (JIS)", 182f, 257f),
+        Triple("Letter", 215.9f, 279.4f), Triple("Legal", 215.9f, 355.6f),
+    )
+}
+
+/**
+ * Best-effort read of the PDF header version and the trailer's /Info dictionary (title, author,
+ * producer, dates). The platform renderer exposes none of this. Gives up quietly on encrypted
+ * files or when /Info lives in a compressed object stream.
+ */
+object PdfMeta {
+    private const val MAX_BYTES = 32L * 1024 * 1024
+    private val KEYS = linkedMapOf(
+        "Title" to "标题", "Author" to "作者", "Subject" to "主题", "Keywords" to "关键词",
+        "Creator" to "创建工具", "Producer" to "生成器", "CreationDate" to "创建时间", "ModDate" to "修改时间",
+    )
+
+    suspend fun read(context: Context, uri: Uri, size: Long): List<Pair<String, String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val out = ArrayList<Pair<String, String>>()
+            val bytes = context.contentResolver.openInputStream(uri)!!.use { input ->
+                if (size in 1..MAX_BYTES) input.readBytes() else input.readNBytes(1024)
+            }
+            val text = String(bytes, Charsets.ISO_8859_1)
+            Regex("%PDF-(\\d\\.\\d)").find(text.take(1024))?.let { out += "PDF 版本" to it.groupValues[1] }
+            if (bytes.size < 2048 || text.contains("/Encrypt")) return@runCatching out
+            val info = Regex("/Info\\s+(\\d+)\\s+(\\d+)\\s+R").findAll(text).lastOrNull() ?: return@runCatching out
+            val (num, gen) = info.destructured
+            val obj = Regex("(?<![0-9])$num\\s+$gen\\s+obj").findAll(text).lastOrNull() ?: return@runCatching out
+            val endObj = text.indexOf("endobj", obj.range.last).let { if (it < 0) text.length else it }
+            val dict = text.substring(obj.range.last + 1, endObj)
+            for ((key, label) in KEYS) {
+                val raw = valueOf(dict, key) ?: continue
+                val decoded = decode(raw).trim().trimEnd('\u0000')
+                if (decoded.isEmpty()) continue
+                out += label to (if (key.endsWith("Date")) formatDate(decoded) else decoded)
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    /** Raw bytes of a literal (…) or hex <…> string value for /key. */
+    private fun valueOf(dict: String, key: String): ByteArray? {
+        val m = Regex("/$key(?![A-Za-z])\\s*").find(dict) ?: return null
+        var i = m.range.last + 1
+        if (i >= dict.length) return null
+        return when (dict[i]) {
+            '(' -> {
+                val buf = java.io.ByteArrayOutputStream()
+                var depth = 1
+                i++
+                while (i < dict.length && depth > 0) {
+                    val ch = dict[i]
+                    when {
+                        ch == '\\' && i + 1 < dict.length -> {
+                            i++
+                            when (val e = dict[i]) {
+                                'n' -> buf.write('\n'.code)
+                                'r' -> buf.write('\r'.code)
+                                't' -> buf.write('\t'.code)
+                                'b' -> buf.write(8)
+                                'f' -> buf.write(12)
+                                '\r', '\n' -> { if (e == '\r' && i + 1 < dict.length && dict[i + 1] == '\n') i++ }
+                                in '0'..'7' -> {
+                                    var v = e - '0'
+                                    var n = 1
+                                    while (n < 3 && i + 1 < dict.length && dict[i + 1] in '0'..'7') { i++; v = v * 8 + (dict[i] - '0'); n++ }
+                                    buf.write(v and 0xFF)
+                                }
+                                else -> buf.write(e.code and 0xFF)
+                            }
+                        }
+                        ch == '(' -> { depth++; buf.write(ch.code) }
+                        ch == ')' -> { depth--; if (depth > 0) buf.write(ch.code) }
+                        else -> buf.write(ch.code and 0xFF)
+                    }
+                    i++
+                }
+                buf.toByteArray()
+            }
+            '<' -> {
+                val end = dict.indexOf('>', i)
+                if (end < 0) return null
+                val hex = dict.substring(i + 1, end).filter { it.isLetterOrDigit() }.let { if (it.length % 2 == 1) it + "0" else it }
+                ByteArray(hex.length / 2) { k -> hex.substring(k * 2, k * 2 + 2).toInt(16).toByte() }
+            }
+            else -> null
+        }
+    }
+
+    private fun decode(b: ByteArray): String = when {
+        b.size >= 2 && b[0] == 0xFE.toByte() && b[1] == 0xFF.toByte() -> String(b, 2, b.size - 2, Charsets.UTF_16BE)
+        b.size >= 2 && b[0] == 0xFF.toByte() && b[1] == 0xFE.toByte() -> String(b, 2, b.size - 2, Charsets.UTF_16LE)
+        b.size >= 3 && b[0] == 0xEF.toByte() && b[1] == 0xBB.toByte() && b[2] == 0xBF.toByte() -> String(b, 3, b.size - 3, Charsets.UTF_8)
+        else -> String(b, Charsets.ISO_8859_1)
+    }
+
+    /** "D:20260511103000+08'00'" → "2026-05-11 10:30". */
+    private fun formatDate(s: String): String {
+        val m = Regex("D?:?(\\d{4})(\\d{2})?(\\d{2})?(\\d{2})?(\\d{2})?").find(s) ?: return s
+        val g = m.groupValues
+        val date = listOfNotNull(g[1], g[2].ifEmpty { null }, g[3].ifEmpty { null }).joinToString("-")
+        return if (g[4].isNotEmpty()) "$date ${g[4]}:${g[5].ifEmpty { "00" }}" else date
+    }
+}
