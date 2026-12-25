@@ -26,6 +26,7 @@ enum class InkTool(val label: String, val defaultColor: Int, val widths: FloatAr
     Fineliner("细笔", 0xFF0A84FF.toInt(), floatArrayOf(0.6f, 1.0f, 1.6f), 255),
     Highlighter("荧光笔", 0xFFFFD60A.toInt(), floatArrayOf(8f, 13f, 19f), 96),
     Eraser("橡皮擦", 0xFFFF8FA3.toInt(), floatArrayOf(16f, 28f, 46f), 255),
+    Lasso("框选", 0xFF0A84FF.toInt(), floatArrayOf(1f, 1f, 1f), 255),
 }
 
 /** One stroke on one page; points are page coordinates in PDF points, origin top-left. */
@@ -39,6 +40,18 @@ class InkStroke(val page: Int, val tool: InkTool, val color: Int, val width: Flo
         var i = 2
         while (i < pts.size) { r.union(pts[i], pts[i + 1]); i += 2 }
         r.inset(-width / 2 - 1f, -width / 2 - 1f)
+    }
+
+    fun moved(dx: Float, dy: Float) =
+        InkStroke(page, tool, color, width, FloatArray(pts.size) { if (it % 2 == 0) pts[it] + dx else pts[it] + dy })
+
+    /** This stroke under [m] (move/scale); the line gets thicker or thinner with the scale. */
+    fun transformed(m: android.graphics.Matrix): InkStroke {
+        val out = pts.copyOf()
+        m.mapPoints(out)
+        val v = FloatArray(9).also { m.getValues(it) }
+        val k = kotlin.math.sqrt(kotlin.math.abs(v[android.graphics.Matrix.MSCALE_X] * v[android.graphics.Matrix.MSCALE_Y]))
+        return InkStroke(page, tool, color, width * k, out)
     }
 
     /** Colour with the tool's transparency applied (as written into the PDF). */
@@ -98,6 +111,20 @@ private class FloatList {
     }
     fun clear() { size = 0 }
     fun toArray() = a.copyOf(size)
+}
+
+/** Even-odd ray casting; [poly] is x, y pairs, implicitly closed. */
+private fun inPolygon(poly: FloatArray, x: Float, y: Float): Boolean {
+    var c = false
+    val n = poly.size / 2
+    var j = n - 1
+    for (i in 0 until n) {
+        val xi = poly[i * 2]; val yi = poly[i * 2 + 1]
+        val xj = poly[j * 2]; val yj = poly[j * 2 + 1]
+        if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c
+        j = i
+    }
+    return c
 }
 
 private fun segDist(px: Float, py: Float, ax: Float, ay: Float, bx: Float, by: Float): Float {
@@ -160,15 +187,82 @@ class InkSession {
     var straight = false; private set
     /** Pixel eraser circle on screen while a finger is down (screen px), null otherwise. */
     var eraserAt by mutableStateOf<Offset?>(null)
+    /** Lasso selection (strokes on one page) and the move/scale being applied to it by a drag. */
+    var selection by mutableStateOf<List<InkStroke>>(emptyList()); private set
+    val xform = android.graphics.Matrix()
+    var xformVersion by mutableIntStateOf(0); private set
+    var moving = false; private set
+    private var moveX = 0f
+    private var moveY = 0f
+    /** Scaling from a corner: the opposite corner stays put. NaN when moving. */
+    private var anchorX = Float.NaN
+    private var anchorY = 0f
+    private var cornerX = 0f
+    private var cornerY = 0f
     private var gestureRemoved = ArrayList<InkStroke>()
     private var gestureAdded = ArrayList<InkStroke>()
 
     fun color(t: InkTool = tool) = colors[t] ?: t.defaultColor
     fun width(t: InkTool = tool) = t.widths[sizes[t] ?: 1]
 
-    fun begin(page: Int, x: Float, y: Float, eraseR: Float) {
+    fun selectionBounds(): RectF? {
+        val sel = selection
+        if (sel.isEmpty()) return null
+        return RectF(sel[0].bounds).also { r -> sel.forEach { r.union(it.bounds) } }
+    }
+
+    fun clearSelection() {
+        selection = emptyList()
+        moving = false
+        xform.reset()
+        xformVersion++
+    }
+
+    /** Duplicate of the selection, nudged down-right, becomes the selection. */
+    fun copySelection() {
+        val sel = selection
+        if (sel.isEmpty()) return
+        val dup = sel.map { it.moved(12f, 12f) }
+        strokes.addAll(dup)
+        push(InkChange(emptyList(), dup))
+        selection = dup
+    }
+
+    fun deleteSelection() {
+        val sel = selection
+        if (sel.isEmpty()) return
+        strokes.removeAll(sel)
+        clearSelection()
+        push(InkChange(sel, emptyList()))
+    }
+
+    /** [touchR]: how close (points) a touch must be to a selection corner to grab it. */
+    fun begin(page: Int, x: Float, y: Float, eraseR: Float, touchR: Float = 8f) {
         livePage = page
         straight = false
+        if (tool == InkTool.Lasso) {
+            val b = selectionBounds()
+            if (b != null && selection[0].page == page) {
+                val corners = listOf(b.left to b.top, b.right to b.top, b.left to b.bottom, b.right to b.bottom)
+                val grab = corners.indexOfFirst { (cx, cy) -> hypot(x - cx, y - cy) <= touchR }
+                val inside = x in b.left - touchR / 2..b.right + touchR / 2 && y in b.top - touchR / 2..b.bottom + touchR / 2
+                if (grab >= 0 || inside) {
+                    moving = true
+                    moveX = x; moveY = y
+                    if (grab >= 0) {
+                        val (cx, cy) = corners[grab]
+                        val (ax, ay) = corners[3 - grab]
+                        cornerX = cx; cornerY = cy; anchorX = ax; anchorY = ay
+                    } else {
+                        anchorX = Float.NaN
+                    }
+                    xform.reset()
+                    xformVersion++
+                    return
+                }
+            }
+            clearSelection()
+        }
         if (tool == InkTool.Eraser) {
             gestureRemoved = ArrayList()
             gestureAdded = ArrayList()
@@ -186,6 +280,17 @@ class InkSession {
     fun extend(x: Float, y: Float, minStep: Float, eraseR: Float) {
         if (livePage < 0) return
         if (tool == InkTool.Eraser) { erase(x, y, eraseR); return }
+        if (moving) {
+            if (anchorX.isNaN()) {
+                xform.setTranslate(x - moveX, y - moveY)
+            } else {
+                fun k(cur: Float, a: Float, c: Float) =
+                    if (kotlin.math.abs(c - a) < 0.5f) 1f else ((cur - a) / (c - a)).coerceAtLeast(0.1f)
+                xform.setScale(k(x, anchorX, cornerX), k(y, anchorY, cornerY), anchorX, anchorY)
+            }
+            xformVersion++
+            return
+        }
         if (straight) {
             live[2] = x; live[3] = y
             livePath.reset(); livePath.moveTo(live[0], live[1]); livePath.lineTo(x, y)
@@ -208,7 +313,7 @@ class InkSession {
 
     /** Turn the live stroke into a straight line from its start to [x], [y]. */
     fun straighten(x: Float, y: Float) {
-        if (livePage < 0 || tool == InkTool.Eraser || straight) return
+        if (livePage < 0 || tool == InkTool.Eraser || tool == InkTool.Lasso || straight) return
         straight = true
         liveN = 4
         live[2] = x; live[3] = y
@@ -220,6 +325,24 @@ class InkSession {
         if (livePage < 0) return
         if (tool == InkTool.Eraser) {
             if (gestureRemoved.isNotEmpty() || gestureAdded.isNotEmpty()) push(InkChange(gestureRemoved, gestureAdded))
+        } else if (tool == InkTool.Lasso) {
+            if (moving) {
+                val sel = selection
+                if (!xform.isIdentity) {
+                    val moved = sel.map { it.transformed(xform) }
+                    sel.forEachIndexed { k, st ->
+                        val i = strokes.indexOf(st)
+                        if (i >= 0) strokes[i] = moved[k]
+                    }
+                    push(InkChange(sel, moved))
+                    selection = moved
+                }
+                moving = false
+                xform.reset()
+                xformVersion++
+            } else {
+                selection = select(livePage, live.copyOf(liveN))
+            }
         } else {
             val s = InkStroke(livePage, tool, color(), width(), live.copyOf(liveN))
             strokes += s
@@ -237,6 +360,18 @@ class InkSession {
         gestureAdded = ArrayList()
         livePath.reset()
         liveVersion++
+    }
+
+    /** Strokes on [page] with at least half their points inside the lasso polygon. */
+    private fun select(page: Int, poly: FloatArray): List<InkStroke> {
+        if (poly.size < 6) return emptyList()
+        return strokes.filter { st ->
+            if (st.page != page || st.savedGen != 0) return@filter false
+            var inside = 0
+            var i = 0
+            while (i < st.pts.size) { if (inPolygon(poly, st.pts[i], st.pts[i + 1])) inside++; i += 2 }
+            inside * 2 >= st.pts.size / 2
+        }
     }
 
     private fun erase(x: Float, y: Float, r: Float) {
@@ -268,6 +403,7 @@ class InkSession {
 
     fun undo() {
         val op = undoStack.removeLastOrNull() ?: return
+        clearSelection()
         strokes.removeAll(op.added)
         strokes.addAll(op.removed)
         redoStack += op
@@ -277,6 +413,7 @@ class InkSession {
 
     fun redo() {
         val op = redoStack.removeLastOrNull() ?: return
+        clearSelection()
         strokes.removeAll(op.removed)
         strokes.addAll(op.added)
         undoStack += op
@@ -300,6 +437,7 @@ class InkSession {
 
     /** The strokes are in the document again as of render generation [gen]: history ends here. */
     fun markSaved(list: List<InkStroke>, gen: Int) {
+        clearSelection()
         list.forEach { it.savedGen = gen }
         undoStack.clear()
         redoStack.clear()
@@ -326,6 +464,25 @@ class InkPainter {
 
     fun setDark(matrix: FloatArray?) {
         darkFilter = matrix?.let { ColorMatrixColorFilter(it) }
+    }
+
+    private val dash = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    /** Dashed outline (lasso path or selection box); [unit] is one screen dp in page points. */
+    fun drawDashed(canvas: Canvas, path: Path, color: Int, unit: Float) {
+        dash.color = color
+        dash.strokeWidth = 1.6f * unit
+        dash.pathEffect = android.graphics.DashPathEffect(floatArrayOf(5f * unit, 4f * unit), 0f)
+        canvas.drawPath(path, dash)
+    }
+
+    private val handleFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
+    private val handleRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF0A84FF.toInt() }
+
+    fun drawHandle(canvas: Canvas, x: Float, y: Float, unit: Float) {
+        canvas.drawCircle(x, y, 6f * unit, handleFill)
+        handleRing.strokeWidth = 1.8f * unit
+        canvas.drawCircle(x, y, 6f * unit, handleRing)
     }
 
     fun draw(canvas: Canvas, path: Path, tool: InkTool, color: Int, width: Float, dark: Boolean) {

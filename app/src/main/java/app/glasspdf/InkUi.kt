@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -135,21 +136,21 @@ fun InkPalette(
                                 .fillMaxHeight()
                                 .pointerInput(t) {
                                     detectTapGestures {
-                                        if (ink.tool == t) onColor() else ink.tool = t
+                                        if (ink.tool == t) { if (t != InkTool.Lasso) onColor() } else { ink.tool = t; ink.clearSelection() }
                                     }
                                 },
                             contentAlignment = Alignment.BottomCenter,
                         ) {
                             Canvas(
                                 Modifier
-                                    .size(width = 26.dp, height = 60.dp)
-                                    .offset(y = (14 - 10 * lift).dp),
+                                    .size(width = 28.dp, height = 64.dp)
+                                    .offset(y = (16 - 10 * lift).dp),
                             ) { drawTool(t, ink.color(t), style) }
                         }
                     }
                     Spacer(Modifier.weight(1f))
                     Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-                        ColorRing(ink.color(), ink.tool != InkTool.Eraser, Modifier.pressable(style.press, onClick = onColor))
+                        ColorRing(ink.color(), ink.tool != InkTool.Eraser && ink.tool != InkTool.Lasso, Modifier.pressable(style.press) { if (ink.tool != InkTool.Lasso) onColor() })
                         Spacer(Modifier.width(8.dp))
                         Box(
                             Modifier
@@ -298,57 +299,110 @@ fun InkColorPanel(
 
 private fun lerpDp(a: Dp, b: Dp, t: Float) = (a.value + (b.value - a.value) * t).dp
 
-/** A pen standing up, its tip at the top: white body, tool-specific tip, colour band. */
+/**
+ * A tool standing up, tip at the top, in the iOS 26 markup look: matte black barrel, the tip and a
+ * band in the tool's current colour.
+ */
 private fun DrawScope.drawTool(tool: InkTool, color: Int, style: GlassStyle) {
     val w = size.width
     val h = size.height
     val ink = Color(color)
-    val body = Color(0xFFF7F7F9)
-    val edge = Color(0x33000000)
-    val bodyTop = h * 0.34f
-    val bodyW = w * 0.80f
+    val bodyW = w * 0.74f
     val bx = (w - bodyW) / 2
-    fun bodyRect(top: Float, color: Color = body) {
-        drawRoundRect(color, Offset(bx, top), Size(bodyW, h - top + 8f), CornerRadius(w * 0.18f))
-        drawRoundRect(edge, Offset(bx, top), Size(bodyW, h - top + 8f), CornerRadius(w * 0.18f), style = Stroke(1f))
-    }
+    val br = bx + bodyW
+    val cx = w / 2
+    // cylinder shading: dark edges, soft highlight a third of the way across
+    val barrel = Brush.horizontalGradient(
+        0f to Color(0xFF151517), 0.30f to Color(0xFF3A3A3E), 0.55f to Color(0xFF242427), 1f to Color(0xFF111113),
+        startX = bx, endX = br,
+    )
+    fun body(top: Float) = drawRect(barrel, Offset(bx, top), Size(bodyW, h - top + 2f))
+    fun band(y: Float, hh: Float, c: Color = ink) = drawRect(c, Offset(bx, y), Size(bodyW, hh))
     when (tool) {
         InkTool.Pen -> {
-            bodyRect(bodyTop)
+            val top = h * 0.42f
+            body(top)
+            val nw = w * 0.13f
             val cone = Path().apply {
-                moveTo(bx + 1f, bodyTop + 1f); lineTo(w / 2 - w * 0.10f, h * 0.10f)
-                lineTo(w / 2 + w * 0.10f, h * 0.10f); lineTo(bx + bodyW - 1f, bodyTop + 1f); close()
+                moveTo(bx, top)
+                cubicTo(bx, h * 0.30f, cx - nw * 1.2f, h * 0.20f, cx - nw, h * 0.14f)
+                lineTo(cx + nw, h * 0.14f)
+                cubicTo(cx + nw * 1.2f, h * 0.20f, br, h * 0.30f, br, top)
+                close()
             }
-            drawPath(cone, body); drawPath(cone, edge, style = Stroke(1f))
+            drawPath(cone, barrel)
             val tip = Path().apply {
-                moveTo(w / 2 - w * 0.13f, h * 0.17f); lineTo(w / 2, h * 0.02f); lineTo(w / 2 + w * 0.13f, h * 0.17f); close()
+                moveTo(cx - nw, h * 0.145f)
+                quadTo(cx - nw * 0.6f, h * 0.03f, cx, h * 0.02f)
+                quadTo(cx + nw * 0.6f, h * 0.03f, cx + nw, h * 0.145f)
+                close()
             }
             drawPath(tip, ink)
-            drawRect(ink, Offset(bx, h * 0.52f), Size(bodyW, h * 0.07f))
+            band(h * 0.70f, h * 0.045f)
         }
         InkTool.Fineliner -> {
-            bodyRect(bodyTop)
-            val cone = Path().apply {
-                moveTo(bx + 1f, bodyTop + 1f); lineTo(w / 2 - w * 0.12f, h * 0.16f)
-                lineTo(w / 2 + w * 0.12f, h * 0.16f); lineTo(bx + bodyW - 1f, bodyTop + 1f); close()
-            }
-            drawPath(cone, body); drawPath(cone, edge, style = Stroke(1f))
-            drawRect(Color(0xFF8E8E93), Offset(w / 2 - w * 0.035f, h * 0.03f), Size(w * 0.07f, h * 0.14f))
-            drawRect(ink, Offset(bx, h * 0.52f), Size(bodyW, h * 0.07f))
+            val top = h * 0.50f
+            body(top)
+            val s1 = bodyW * 0.62f
+            drawRoundRect(barrel, Offset(cx - s1 / 2, h * 0.33f), Size(s1, top - h * 0.33f + 2f), CornerRadius(w * 0.06f))
+            val s2 = bodyW * 0.36f
+            drawRoundRect(barrel, Offset(cx - s2 / 2, h * 0.21f), Size(s2, h * 0.12f + 2f), CornerRadius(w * 0.04f))
+            drawRect(Color(0xFF2C2C2E), Offset(cx - w * 0.045f, h * 0.12f), Size(w * 0.09f, h * 0.09f + 1f))
+            drawRoundRect(ink, Offset(cx - w * 0.05f, h * 0.035f), Size(w * 0.10f, h * 0.09f), CornerRadius(w * 0.05f))
+            band(h * 0.80f, h * 0.04f)
         }
         InkTool.Highlighter -> {
-            bodyRect(bodyTop)
+            val top = h * 0.46f
+            body(top)
+            val nw = bodyW * 0.70f
+            val neck = Path().apply {
+                moveTo(bx, top + 1f)
+                cubicTo(bx, h * 0.38f, cx - nw / 2, h * 0.37f, cx - nw / 2, h * 0.31f)
+                lineTo(cx - nw / 2, h * 0.23f)
+                lineTo(cx + nw / 2, h * 0.23f)
+                lineTo(cx + nw / 2, h * 0.31f)
+                cubicTo(cx + nw / 2, h * 0.37f, br, h * 0.38f, br, top + 1f)
+                close()
+            }
+            drawPath(neck, barrel)
             val chisel = Path().apply {
-                moveTo(bx + 2f, bodyTop + 1f); lineTo(bx + 3f, h * 0.10f); lineTo(bx + bodyW - 3f, h * 0.02f)
-                lineTo(bx + bodyW - 2f, bodyTop + 1f); close()
+                moveTo(cx - nw / 2, h * 0.235f)
+                lineTo(cx - nw / 2, h * 0.13f)
+                quadTo(cx - nw / 2, h * 0.11f, cx - nw / 2 + w * 0.05f, h * 0.105f)
+                lineTo(cx + nw / 2, h * 0.05f)
+                lineTo(cx + nw / 2, h * 0.235f)
+                close()
             }
             drawPath(chisel, ink)
-            drawRect(ink.copy(alpha = 0.85f), Offset(bx, h * 0.52f), Size(bodyW, h * 0.07f))
+            band(h * 0.66f, h * 0.075f)
         }
         InkTool.Eraser -> {
-            bodyRect(h * 0.30f)
-            drawRoundRect(ink, Offset(bx, h * 0.06f), Size(bodyW, h * 0.30f), CornerRadius(w * 0.22f))
-            drawRoundRect(edge, Offset(bx, h * 0.06f), Size(bodyW, h * 0.30f), CornerRadius(w * 0.22f), style = Stroke(1f))
+            val top = h * 0.36f
+            body(top)
+            drawRoundRect(Color(0xFFE79A9A), Offset(bx, h * 0.12f), Size(bodyW, top - h * 0.12f + w * 0.2f), CornerRadius(w * 0.2f))
+            body(top)
+            drawRect(Color(0x33000000), Offset(bx, top), Size(bodyW, h * 0.012f))
+        }
+        InkTool.Lasso -> {
+            val top = h * 0.36f
+            body(top)
+            val cone = Path().apply {
+                moveTo(bx, top + 1f)
+                quadTo(bx + bodyW * 0.08f, h * 0.20f, cx - w * 0.03f, h * 0.03f)
+                quadTo(cx, h * 0.015f, cx + w * 0.03f, h * 0.03f)
+                quadTo(br - bodyW * 0.08f, h * 0.20f, br, top + 1f)
+                close()
+            }
+            drawPath(cone, barrel)
+            // diagonal grooves on the cone
+            clipPath(cone) {
+                val gap = w * 0.17f
+                var x = -h
+                while (x < w + h) {
+                    drawLine(Color(0xFF4A4A4F), Offset(x, top), Offset(x + h * 0.5f, 0f), strokeWidth = w * 0.065f)
+                    x += gap
+                }
+            }
         }
     }
 }

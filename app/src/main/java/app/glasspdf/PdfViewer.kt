@@ -284,10 +284,13 @@ fun PdfViewer(
                     }
                     if (ink != null) {
                         ink.liveVersion
+                        ink.xformVersion
                         val strokes = ink.strokes
+                        val sel = ink.selection
                         val live = ink.livePage == i
                         if (live || strokes.any { it.page == i }) {
                             val nc = drawContext.canvas.nativeCanvas
+                            val unit = density.density / (w / state.ptsW(i)) // one dp in points
                             nc.save()
                             nc.clipRect(left, top, left + w, top + h)
                             nc.translate(left, top)
@@ -295,10 +298,27 @@ fun PdfViewer(
                             val g = cacheGen[i] ?: 0
                             for (st in strokes) {
                                 if (st.page != i || (st.savedGen != 0 && g >= st.savedGen)) continue
-                                painter.draw(nc, st.path, st.tool, st.color, st.width, dark)
+                                if (ink.moving && st in sel) {
+                                    nc.save(); nc.concat(ink.xform)
+                                    painter.draw(nc, st.path, st.tool, st.color, st.width, dark)
+                                    nc.restore()
+                                } else {
+                                    painter.draw(nc, st.path, st.tool, st.color, st.width, dark)
+                                }
                             }
-                            if (live && ink.tool != InkTool.Eraser) {
+                            if (live && ink.tool == InkTool.Lasso && !ink.moving) {
+                                painter.drawDashed(nc, ink.livePath, 0xFF8E8E93.toInt(), unit)
+                            } else if (live && ink.tool != InkTool.Eraser && ink.tool != InkTool.Lasso) {
                                 painter.draw(nc, ink.livePath, ink.tool, ink.color(), ink.width(), dark)
+                            }
+                            // selection: dashed box with corner handles (scale from a corner)
+                            ink.selectionBounds()?.takeIf { sel[0].page == i }?.let { b ->
+                                val r = android.graphics.RectF(b).apply { inset(-3f * unit, -3f * unit) }
+                                if (ink.moving) ink.xform.mapRect(r)
+                                painter.drawDashed(nc, android.graphics.Path().apply { addRect(r, android.graphics.Path.Direction.CW) }, 0xFF0A84FF.toInt(), unit)
+                                for ((cx, cy) in listOf(r.left to r.top, r.right to r.top, r.left to r.bottom, r.right to r.bottom)) {
+                                    painter.drawHandle(nc, cx, cy, unit)
+                                }
                             }
                             nc.restore()
                         }
@@ -497,7 +517,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
                 page = p
                 val pt = toPage(down.position, p)
                 if (pixel) ink.eraserAt = down.position
-                ink.begin(p, pt.x, pt.y, eraseR(p))
+                ink.begin(p, pt.x, pt.y, eraseR(p), touchR = 22f * density / scaleOf(p))
                 drawing = true
                 down.consume()
             }
@@ -505,7 +525,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
 
         while (true) {
             // While drawing, wake up when the finger has rested long enough to snap the line.
-            val canSnap = drawing && !navigating && !ink.straight && ink.tool != InkTool.Eraser
+            val canSnap = drawing && !navigating && !ink.straight && ink.tool != InkTool.Eraser && ink.tool != InkTool.Lasso
             val wait = holdMs - (android.os.SystemClock.uptimeMillis() - anchorTime)
             val event = if (canSnap) withTimeoutOrNull(wait.coerceAtLeast(1L)) { awaitPointerEvent() } else awaitPointerEvent()
             if (event == null) {

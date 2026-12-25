@@ -692,6 +692,34 @@ private fun Reader(
             }
         }
 
+        // ---- lasso selection actions ----
+        AnimatedVisibility(
+            visible = ink.active && ink.selection.isNotEmpty() && !paletteCollapsed,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                .padding(bottom = BarGap * 2 + 76.dp),
+            enter = fadeIn(tween(160)) + androidx.compose.animation.scaleIn(initialScale = 0.85f),
+            exit = fadeOut(tween(120)) + androidx.compose.animation.scaleOut(targetScale = 0.85f),
+        ) {
+            GlassBox(backdrop, style, Modifier.height(46.dp)) {
+                Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    listOf("拷贝" to ink::copySelection, "删除" to ink::deleteSelection, "取消选择" to ink::clearSelection)
+                        .forEach { (label, action) ->
+                            Box(
+                                Modifier
+                                    .height(46.dp)
+                                    .pressable(style.press, insetY = 4.dp) { action() }
+                                    .padding(horizontal = 16.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Txt(label, if (label == "删除") Color(0xFFFF453A) else style.content, size = 15.sp, weight = FontWeight.Medium)
+                            }
+                        }
+                }
+            }
+        }
+
         // ---- markup: colour/size and "+" ----
         Overlay(colorOpen, { colorOpen = false }, dim = false) { p ->
             InkColorPanel(
