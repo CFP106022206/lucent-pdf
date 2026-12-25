@@ -117,7 +117,7 @@ img = over(img, (1.0, 0.86, 0.72), blur(rim, W * 0.006) * 0.35)
 
 
 # text lines (frosted bars) — they run under the lens so the refraction shows
-for i, (y, w) in enumerate([(cy + 0.050, 0.230), (cy + 0.096, 0.230), (cy + 0.142, 0.230), (cy + 0.188, 0.160)]):
+for i, (y, w) in enumerate([(cy + 0.050, 0.230), (cy + 0.096, 0.230), (cy + 0.142, 0.230), (cy + 0.188, 0.200)]):
     bar = sd_round_rect(left + 0.050 + w / 2, y, w / 2, 0.0095, 0.0095)
     img = over(img, (0.99, 0.91, 0.82), aa(bar) * 0.30)
 
