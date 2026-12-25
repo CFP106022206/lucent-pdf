@@ -36,6 +36,12 @@ def sd_round_rect(cx, cy, hx, hy, r):
     return outside + inside - r
 
 
+def smax(a, b, k):
+    """Smooth maximum (rounded intersection of two distance fields)."""
+    h = np.clip(0.5 + 0.5 * (b - a) / k, 0, 1)
+    return a * (1 - h) + b * h + k * h * (1 - h)
+
+
 def over(dst, rgb, alpha):
     """Alpha-composite a colour (or image) with per-pixel alpha onto dst (H,W,3)."""
     a = alpha[..., None]
@@ -55,24 +61,24 @@ def blur(arr, sigma):
 
 
 # ---------------------------------------------------------------- background
-top = np.array([0.105, 0.125, 0.170])
-bottom = np.array([0.040, 0.047, 0.068])
+top = np.array([0.080, 0.083, 0.094])
+bottom = np.array([0.030, 0.031, 0.036])
 img = top * (1 - yy[..., None]) + bottom * yy[..., None]
 # cool halo behind the page, like the soft light around the object in the reference
-halo = np.exp(-(((xx - 0.47) / 0.30) ** 2 + ((yy - 0.47) / 0.34) ** 2))
-img = over(img, (0.55, 0.65, 0.85), halo * 0.10)
+halo = np.exp(-(((xx - 0.50) / 0.30) ** 2 + ((yy - 0.50) / 0.34) ** 2))
+img = over(img, (0.70, 0.73, 0.80), halo * 0.08)
 # faint frosted tile rim where launchers usually cut the icon (soft, so any mask shape is fine)
 tile = sd_round_rect(0.5, 0.5, 0.335, 0.335, 0.11)
 img = over(img, (1, 1, 1), np.exp(-np.maximum(-tile, 0) / 0.018) * (tile < 0) * 0.07)
 
 # ---------------------------------------------------------------- glass PDF page
-cx, cy, hx, hy, rr = 0.455, 0.465, 0.150, 0.195, 0.030
+cx, cy, hx, hy, rr = 0.500, 0.500, 0.140, 0.185, 0.030
 left, right, topy = cx - hx, cx + hx, cy - hy
 ear = 0.070
 page = sd_round_rect(cx, cy, hx, hy, rr)
 # dog-ear: cut the triangle above the diagonal (right-ear, top) → (right, top+ear)
 diag = ((xx - (right - ear)) - (yy - topy)) / np.sqrt(2)  # >0 above the diagonal
-page = np.maximum(page, diag)
+page = smax(page, diag, 0.030)  # rounded cut: no sharp points where the fold meets the edges
 cover = aa(page)
 
 # shadow under the page
@@ -85,23 +91,22 @@ inside = np.maximum(-page, 0)
 body = 0.10 + 0.08 * (1 - (yy - topy) / (2 * hy)).clip(0, 1) + 0.22 * np.exp(-inside / 0.014)
 img = over(img, (0.86, 0.89, 0.95), cover * body)
 # folded corner
-# the flap: triangle below the diagonal inside the ear box, lit from above
-fold = aa(np.maximum(np.maximum(diag, (right - ear) - xx), yy - (topy + ear)))
-flap_light = 0.30 + 0.25 * ((xx - (right - ear)) / ear).clip(0, 1)
-img = over(img, (0, 0, 0), blur(fold, W * 0.006) * 0.25 * (1 - fold))  # flap casts a little shadow
+# the flap: a soft rounded curl below the diagonal, brightest along the crease (it rolls toward us)
+flap_sd = smax(smax(diag, (right - ear) - xx, 0.022), yy - (topy + ear), 0.022) + 0.004
+fold = aa(flap_sd)
+curl = np.clip(-diag / (ear * 0.72), 0, 1)              # 0 at the crease → 1 at the flap's far corner
+flap_light = 0.48 - 0.26 * curl ** 0.8
+img = over(img, (0, 0, 0), blur(fold, W * 0.007) * 0.28 * (1 - fold))  # flap casts a little shadow
 img = over(img, (0.94, 0.96, 1.0), fold * flap_light)
-flap_edge = np.exp(-np.abs(np.maximum((right - ear) - xx, yy - (topy + ear))) * W / 2.0) * (diag < 0) \
-    * (xx > right - ear - 0.003) * (yy < topy + ear + 0.003)
-img = over(img, (1, 1, 1), flap_edge * 0.35)
+img = over(img, (1, 1, 1), np.exp(-np.abs(flap_sd) * W / 2.2) * 0.40)
 # crisp rim + glow
 rim = np.exp(-np.abs(page) * W / 2.2)
 img = over(img, (1, 1, 1), rim * 0.55)
 img = over(img, (0.80, 0.86, 1.0), blur(rim, W * 0.006) * 0.35)
-crease = np.exp(-np.abs(diag) * W / 2.0) * (xx > right - ear - 0.004) * (yy < topy + ear + 0.004)
-img = over(img, (1, 1, 1), crease * 0.45)
+
 
 # text lines (frosted bars) — they run under the lens so the refraction shows
-for i, (y, w) in enumerate([(0.515, 0.215), (0.555, 0.215), (0.595, 0.215), (0.635, 0.150)]):
+for i, (y, w) in enumerate([(cy + 0.045, 0.200), (cy + 0.085, 0.200), (cy + 0.125, 0.200), (cy + 0.165, 0.140)]):
     bar = sd_round_rect(left + 0.045 + w / 2, y, w / 2, 0.0085, 0.0085)
     img = over(img, (0.93, 0.95, 1.0), aa(bar) * 0.30)
 
@@ -125,12 +130,12 @@ text = "PDF"
 tb = d.textbbox((0, 0), text, font=font)
 d.text((cx * W - (tb[2] - tb[0]) / 2 - tb[0], (cy - 0.105) * W - (tb[3] - tb[1]) / 2 - tb[1]), text, fill=255, font=font)
 m = np.asarray(mark, np.float32) / 255
-accent = np.array([1.0, 0.36, 0.33])
+accent = np.array([0.20, 0.90, 1.0])  # cyan
 img = over(img, accent, blur(m, W * 0.012) * 0.55)
 img = over(img, accent * 0.6 + 0.4, m * 0.95)
 
 # ---------------------------------------------------------------- liquid-glass lens
-lx, ly, R = 0.610, 0.628, 0.120
+lx, ly, R = 0.630, 0.640, 0.110
 dx, dy = xx - lx, yy - ly
 r = np.hypot(dx, dy) / R
 inside_lens = r < 1.0
@@ -159,10 +164,9 @@ for c, k in enumerate([1.025, 1.0, 0.975]):  # tiny dispersion: channels bend di
     fx = sx - x0; fy = sy - y0
     out[..., c] = (ch[y0, x0] * (1 - fx) * (1 - fy) + ch[y0, x1] * fx * (1 - fy)
                    + ch[y1, x0] * (1 - fx) * fy + ch[y1, x1] * fx * fy)
-out = blur(out, W * 0.0018)  # very light frost
-out = out * 1.06 + 0.035     # glass lifts the light a little (vibrancy)
+out = out * 1.02 + 0.008     # clear glass: no frost, barely any lift
 img = img * (1 - disc[..., None]) + out * disc[..., None]
-img = over(img, (1, 1, 1), disc * 0.05)
+img = over(img, (1, 1, 1), disc * 0.012)
 
 # rim highlights on the top and bottom edges (light from above), sides stay dim
 edge = np.exp(-np.abs(np.hypot(dx, dy) - R) * W / 2.6)
@@ -171,7 +175,7 @@ img = over(img, (1, 1, 1), edge * (0.18 + 0.62 * np.abs(ny) ** 2.2))
 inner = np.exp(-np.maximum(R - np.hypot(dx, dy), 0) * W / 18) * disc
 nx = np.where(r > 1e-6, dx / np.maximum(np.hypot(dx, dy), 1e-6), 0)
 img = over(img, (1, 1, 1), inner * 0.16 * np.abs(ny) ** 1.5)       # glow along top/bottom rims
-img = over(img, (0, 0, 0), inner * 0.14 * np.abs(nx) ** 2)         # thickness: sides a bit darker
+img = over(img, (0, 0, 0), inner * 0.10 * np.abs(nx) ** 2)         # thickness: sides a bit darker
 spec = np.exp(-(((xx - (lx - 0.035)) / 0.030) ** 2 + ((yy - (ly - 0.080)) / 0.012) ** 2)) * disc
 img = over(img, (1, 1, 1), spec * 0.22)                            # soft specular near the top
 
