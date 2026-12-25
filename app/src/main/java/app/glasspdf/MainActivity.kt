@@ -131,7 +131,11 @@ class MainActivity : ComponentActivity() {
                 val sel = TextSelector(doc, scope)
                 val lines: List<android.graphics.RectF> = if (name == "scan.pdf") {
                     doc.ocr[0]!!.lines.take(4).map { l -> android.graphics.RectF(l.words.first().box).also { r -> l.words.forEach { r.union(it.box) } } }
-                } else doc.withPage(0) { p -> p.textContents.flatMap { it.bounds }.take(5) }
+                } else listOf(
+                    android.graphics.RectF(43f, 45f, 219f, 54f), android.graphics.RectF(43f, 67f, 241f, 89f),
+                    android.graphics.RectF(43f, 101f, 407f, 113f), android.graphics.RectF(43f, 119f, 417f, 130f),
+                    android.graphics.RectF(56f, 162f, 389f, 173f),
+                )
                 L("== $name lines=${lines.size}")
                 for (r in lines) {
                     for (fr in floatArrayOf(0.05f, 0.3f, 0.55f, 0.8f)) {
