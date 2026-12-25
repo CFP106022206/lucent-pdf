@@ -88,7 +88,7 @@ img = over(img, (0, 0, 0), shadow * 0.45)
 
 # frosted body: brighter towards the rim (light scattering in the glass), a touch brighter on top
 inside = np.maximum(-page, 0)
-body = 0.10 + 0.08 * (1 - (yy - topy) / (2 * hy)).clip(0, 1) + 0.22 * np.exp(-inside / 0.014)
+body = 0.17 + 0.10 * (1 - (yy - topy) / (2 * hy)).clip(0, 1) + 0.26 * np.exp(-inside / 0.016)
 img = over(img, (0.97, 0.87, 0.76), cover * body)  # paper: a faint warm orange
 # folded corner
 # the flap: the corner folded over along the diagonal (like the photo): its two outer edges are now
@@ -112,14 +112,14 @@ img = over(img, (1, 1, 1), np.exp(-np.abs(diag + 0.004) * W / 3.0) * fold * 0.18
 
 # crisp rim + glow
 rim = np.exp(-np.abs(page) * W / 2.2)
-img = over(img, (1, 1, 1), rim * 0.55)
-img = over(img, (1.0, 0.86, 0.72), blur(rim, W * 0.006) * 0.35)
+img = over(img, (1, 1, 1), rim * 0.70)
+img = over(img, (1.0, 0.86, 0.72), blur(rim, W * 0.007) * 0.50)
 
 
 # text lines (frosted bars) — they run under the lens so the refraction shows
 for i, (y, w) in enumerate([(cy + 0.050, 0.230), (cy + 0.096, 0.230), (cy + 0.142, 0.230), (cy + 0.188, 0.200)]):
     bar = sd_round_rect(left + 0.050 + w / 2, y, w / 2, 0.0095, 0.0095)
-    img = over(img, (0.99, 0.91, 0.82), aa(bar) * 0.30)
+    img = over(img, (0.99, 0.92, 0.84), aa(bar) * 0.40)
 
 # glowing "PDF" mark (the accent colour, like the green logo in the reference)
 mark = Image.new("L", (W, W), 0)

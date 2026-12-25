@@ -107,7 +107,7 @@ fun BoxScope.Scrubber(
         Modifier
             .align(Alignment.TopEnd)
             .fillMaxHeight()
-            .width(30.dp)
+            .width(44.dp)
             .alpha(alpha)
             .pointerInput(state) {
                 val slop = viewConfiguration.touchSlop
@@ -115,7 +115,7 @@ fun BoxScope.Scrubber(
                     val down = awaitFirstDown()
                     down.consume()
                     val y0 = thumbY()
-                    val onThumb = down.position.y in (y0 - 24.dp.toPx())..(y0 + thumbH + 24.dp.toPx())
+                    val onThumb = down.position.y in (y0 - 36.dp.toPx())..(y0 + thumbH + 36.dp.toPx())
                     var outcome = if (onThumb) PENDING else NOT_THUMB
                     if (onThumb) {
                         // Member withTimeoutOrNull of AwaitPointerEventScope.

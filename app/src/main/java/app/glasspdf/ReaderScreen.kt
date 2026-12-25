@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -251,10 +252,13 @@ private fun Reader(
     val menuAnim = remember { Animatable(0f) }
     var menuSize by remember { mutableStateOf(IntSize(1, 1)) }
     LaunchedEffect(menuOpen) {
-        menuAnim.animateTo(
-            if (menuOpen) 1f else 0f,
-            if (menuOpen) spring(dampingRatio = 0.55f, stiffness = 300f) else spring(dampingRatio = 1f, stiffness = 650f),
-        )
+        if (menuOpen) {
+            // Grow a little past full size, then settle back once: exactly one bounce.
+            menuAnim.animateTo(1.06f, tween(230, easing = FastOutSlowInEasing))
+            menuAnim.animateTo(1f, spring(dampingRatio = 1f, stiffness = 420f))
+        } else {
+            menuAnim.animateTo(0f, spring(dampingRatio = 1f, stiffness = 650f))
+        }
     }
     val menuVisible by remember { derivedStateOf { menuOpen || menuAnim.value > 0.001f } }
 
