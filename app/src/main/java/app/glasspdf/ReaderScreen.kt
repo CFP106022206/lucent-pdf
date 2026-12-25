@@ -440,7 +440,6 @@ private fun Reader(
             ) {
                 GlassToolbar(backdrop, style) {
                     ToolbarItem(style, Glyphs.Contrast, ::toggleDark, active = dark)
-                    ToolbarItem(style, Glyphs.GoTo, { gotoOpen = true })
                 }
                 Spacer(Modifier.weight(1f))
                 GlassToolbar(backdrop, style) {

@@ -61,20 +61,20 @@ def blur(arr, sigma):
 
 
 # ---------------------------------------------------------------- background
-top = np.array([0.050, 0.051, 0.056])
-bottom = np.array([0.016, 0.016, 0.018])
+top = np.array([0.112, 0.094, 0.140])     # low-saturation deep purple
+bottom = np.array([0.040, 0.032, 0.054])
 img = top * (1 - yy[..., None]) + bottom * yy[..., None]
 # cool halo behind the page, like the soft light around the object in the reference
 halo = np.exp(-(((xx - 0.50) / 0.30) ** 2 + ((yy - 0.50) / 0.34) ** 2))
-img = over(img, (0.78, 0.76, 0.74), halo * 0.07)
+img = over(img, (0.80, 0.74, 0.90), halo * 0.08)
 # faint frosted tile rim where launchers usually cut the icon (soft, so any mask shape is fine)
 tile = sd_round_rect(0.5, 0.5, 0.335, 0.335, 0.11)
 img = over(img, (1, 1, 1), np.exp(-np.maximum(-tile, 0) / 0.018) * (tile < 0) * 0.07)
 
 # ---------------------------------------------------------------- glass PDF page
-cx, cy, hx, hy, rr = 0.500, 0.500, 0.160, 0.210, 0.034
+cx, cy, hx, hy, rr = 0.500, 0.500, 0.175, 0.230, 0.036
 left, right, topy = cx - hx, cx + hx, cy - hy
-ear = 0.093
+ear = 0.100
 page = sd_round_rect(cx, cy, hx, hy, rr)
 # dog-ear: cut the triangle above the diagonal (right-ear, top) → (right, top+ear)
 diag = ((xx - (right - ear)) - (yy - topy)) / np.sqrt(2)  # >0 above the diagonal
@@ -88,7 +88,7 @@ img = over(img, (0, 0, 0), shadow * 0.45)
 
 # frosted body: brighter towards the rim (light scattering in the glass), a touch brighter on top
 inside = np.maximum(-page, 0)
-body = 0.17 + 0.10 * (1 - (yy - topy) / (2 * hy)).clip(0, 1) + 0.26 * np.exp(-inside / 0.016)
+body = 0.25 + 0.12 * (1 - (yy - topy) / (2 * hy)).clip(0, 1) + 0.28 * np.exp(-inside / 0.018)
 img = over(img, (0.97, 0.87, 0.76), cover * body)  # paper: a faint warm orange
 # folded corner
 # the flap: the corner folded over along the diagonal (like the photo): its two outer edges are now
@@ -112,14 +112,14 @@ img = over(img, (1, 1, 1), np.exp(-np.abs(diag + 0.004) * W / 3.0) * fold * 0.18
 
 # crisp rim + glow
 rim = np.exp(-np.abs(page) * W / 2.2)
-img = over(img, (1, 1, 1), rim * 0.70)
+img = over(img, (1, 1, 1), rim * 0.80)
 img = over(img, (1.0, 0.86, 0.72), blur(rim, W * 0.007) * 0.50)
 
 
 # text lines (frosted bars) — they run under the lens so the refraction shows
-for i, (y, w) in enumerate([(cy + 0.050, 0.230), (cy + 0.096, 0.230), (cy + 0.142, 0.230), (cy + 0.188, 0.200)]):
-    bar = sd_round_rect(left + 0.050 + w / 2, y, w / 2, 0.0095, 0.0095)
-    img = over(img, (0.99, 0.92, 0.84), aa(bar) * 0.40)
+for i, (y, w) in enumerate([(cy + 0.056, 0.250), (cy + 0.106, 0.250), (cy + 0.156, 0.250), (cy + 0.206, 0.215)]):
+    bar = sd_round_rect(left + 0.055 + w / 2, y, w / 2, 0.0100, 0.0100)
+    img = over(img, (1.0, 0.95, 0.88), aa(bar) * 0.50)
 
 # glowing "PDF" mark (the accent colour, like the green logo in the reference)
 mark = Image.new("L", (W, W), 0)
@@ -128,7 +128,7 @@ for path in ["/System/Library/Fonts/SFNSRounded.ttf", "/System/Library/Fonts/SFN
              "/System/Library/Fonts/Helvetica.ttc", "/Library/Fonts/Arial Bold.ttf"]:
     if os.path.exists(path):
         try:
-            font = ImageFont.truetype(path, int(W * 0.078))
+            font = ImageFont.truetype(path, int(W * 0.086))
             try:
                 font.set_variation_by_name("Bold")
             except Exception:
@@ -139,14 +139,14 @@ for path in ["/System/Library/Fonts/SFNSRounded.ttf", "/System/Library/Fonts/SFN
 d = ImageDraw.Draw(mark)
 text = "PDF"
 tb = d.textbbox((0, 0), text, font=font)
-d.text((cx * W - (tb[2] - tb[0]) / 2 - tb[0], (cy - 0.072) * W - (tb[3] - tb[1]) / 2 - tb[1]), text, fill=255, font=font)
+d.text((cx * W - (tb[2] - tb[0]) / 2 - tb[0], (cy - 0.078) * W - (tb[3] - tb[1]) / 2 - tb[1]), text, fill=255, font=font)
 m = np.asarray(mark, np.float32) / 255
 accent = np.array([0.14, 0.95, 0.74])  # green-cyan
 img = over(img, accent, blur(m, W * 0.012) * 0.55)
 img = over(img, accent * 0.6 + 0.4, m * 0.95)
 
 # ---------------------------------------------------------------- liquid-glass lens
-lx, ly, R = 0.642, 0.652, 0.114
+lx, ly, R = 0.650, 0.662, 0.114
 dx, dy = xx - lx, yy - ly
 r = np.hypot(dx, dy) / R
 inside_lens = r < 1.0
