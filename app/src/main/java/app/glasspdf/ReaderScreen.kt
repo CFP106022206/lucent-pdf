@@ -444,8 +444,9 @@ private fun Reader(
     fun runOcr() {
         if (ocrJob?.isActive == true) return
         ocrJob = scope.launch {
-            val client = Ocr.client()
+            var client: com.google.mlkit.vision.text.TextRecognizer? = null
             try {
+                client = Ocr.client()
                 val start = state.currentPage
                 val order = (0 until doc.pageCount).map { (start + it) % doc.pageCount }
                 val todo = order.filter { doc.ocr[it] == null && doc.pageText(it).length < 8 }
@@ -460,7 +461,7 @@ private fun Reader(
                     val sz = doc.pageSizes(i, i + 1)
                     val k = Ocr.scaleFor(sz[0], sz[1])
                     val bmp = doc.renderFull(i, (sz[0] * k).roundToInt().coerceAtLeast(1), (sz[1] * k).roundToInt().coerceAtLeast(1))
-                    val page = try { Ocr.recognize(client, bmp, k) { ocrWaiting = it } } finally { bmp.recycle() }
+                    val page = try { Ocr.recognize(client!!, bmp, k) { ocrWaiting = it } } finally { bmp.recycle() }
                     doc.ocr = doc.ocr + (i to page)
                     ocrDone++
                     if (++unsaved >= 5) { Ocr.save(context, basics.name, basics.size, doc.ocr); unsaved = 0 }
@@ -470,10 +471,11 @@ private fun Reader(
                 if (search.query.isNotBlank()) search.run(search.query, state.currentPage) { jumpTo(it) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                android.util.Log.e("GlassPDF", "OCR failed", e)
                 Toast.makeText(context, "识别失败：" + (e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
             } finally {
-                client.close()
+                runCatching { client?.close() }
                 ocrWaiting = false
                 withContext(kotlinx.coroutines.NonCancellable) {
                     if (doc.ocr.isNotEmpty()) runCatching { Ocr.save(context, basics.name, basics.size, doc.ocr) }
