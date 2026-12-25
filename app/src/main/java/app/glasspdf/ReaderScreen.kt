@@ -9,6 +9,7 @@ import android.view.WindowInsetsController
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -54,6 +55,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -70,6 +72,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.lerp
+import com.kyant.shapes.RoundedRectangle
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -96,6 +101,9 @@ import kotlinx.coroutines.launch
 
 private val BarHeight = 50.dp
 private val BarGap = 10.dp
+private val MenuGap = 8.dp
+
+private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
 
 @Composable
 fun Txt(
@@ -238,6 +246,17 @@ private fun Reader(
     var infoOpen by remember { mutableStateOf(false) }
     var gotoOpen by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
+
+    // Menu morph: springy on the way out of the button, quick and calm on the way back.
+    val menuAnim = remember { Animatable(0f) }
+    var menuSize by remember { mutableStateOf(IntSize(1, 1)) }
+    LaunchedEffect(menuOpen) {
+        menuAnim.animateTo(
+            if (menuOpen) 1f else 0f,
+            if (menuOpen) spring(dampingRatio = 0.7f, stiffness = 340f) else spring(dampingRatio = 1f, stiffness = 650f),
+        )
+    }
+    val menuVisible by remember { derivedStateOf { menuOpen || menuAnim.value > 0.001f } }
 
     // Real page sizes, in chunks, without blocking the first frame.
     LaunchedEffect(doc) {
@@ -393,7 +412,11 @@ private fun Reader(
                     }
                 }
                 Spacer(Modifier.width(10.dp))
-                GlassIconButton(backdrop, style, Glyphs.More, { menuOpen = true })
+                GlassIconButton(
+                    backdrop, style, Glyphs.More, { menuOpen = true },
+                    // Hands over to the menu that grows out of it.
+                    Modifier.graphicsLayer { alpha = 1f - (menuAnim.value * 5f).coerceIn(0f, 1f) },
+                )
             }
         }
 
@@ -443,31 +466,51 @@ private fun Reader(
         }
 
         // ---- "…" menu ----
-        Overlay(menuOpen, { menuOpen = false }, dim = false) { p ->
-            Column(
+        if (menuVisible) {
+            Box(
                 Modifier
-                    .align(Alignment.TopEnd)
-                    .windowInsetsPadding(bars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                    .padding(top = 8.dp + BarHeight + 8.dp, end = 12.dp)
-                    .width(260.dp)
-                    .glassPanel(backdrop, style, panelShape(26.dp)) {
-                        val v = p().coerceIn(0f, 1f)
-                        alpha = v
-                        scaleX = 0.6f + 0.4f * p()
-                        scaleY = 0.6f + 0.4f * p()
-                        transformOrigin = TransformOrigin(0.92f, 0f)
-                    }
-                    .swallowTaps()
-                    .padding(vertical = 8.dp),
+                    .fillMaxSize()
+                    .then(if (menuOpen) Modifier.pointerInput(Unit) { detectTapGestures { menuOpen = false } } else Modifier),
             ) {
-                MenuRow(style, Glyphs.Contrast, "深色背景", checked = dark) { toggleDark() }
-                MenuDivider(style)
-                MenuRow(style, Glyphs.GoTo, "前往页面…") { menuOpen = false; gotoOpen = true }
-                MenuRow(style, Glyphs.Search, "搜索") { menuOpen = false; searchOpen = true }
-                MenuDivider(style)
-                MenuRow(style, Glyphs.Info, "文件信息") { menuOpen = false; infoOpen = true }
-                MenuRow(style, Glyphs.Share, "分享") { menuOpen = false; share() }
-                MenuRow(style, Glyphs.Folder, "打开其他文件…") { menuOpen = false; onOpenOther() }
+                Column(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .windowInsetsPadding(bars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                        .padding(top = 8.dp + BarHeight + MenuGap, end = 12.dp)
+                        .width(250.dp)
+                        .onSizeChanged { menuSize = it }
+                        // iOS 26 style: the "…" button itself swells into the menu (and shrinks back).
+                        .glassPanel(
+                            backdrop, style,
+                            shape = {
+                                val v = menuAnim.value.coerceIn(0f, 1f)
+                                val full = with(density) { (minOf(menuSize.width, menuSize.height) / 2f).toDp() }
+                                RoundedRectangle(lerp(full, 26.dp, v))
+                            },
+                        ) {
+                            val v = menuAnim.value
+                            val button = BarHeight.toPx()
+                            val w = size.width.coerceAtLeast(1f)
+                            val h = size.height.coerceAtLeast(1f)
+                            transformOrigin = TransformOrigin(1f, 0f)
+                            scaleX = lerp(button / w, 1f, v)
+                            scaleY = lerp(button / h, 1f, v)
+                            translationY = -(BarHeight + MenuGap).toPx() * (1f - v)
+                            alpha = (v * 4f).coerceIn(0f, 1f)
+                        }
+                        .swallowTaps()
+                        .graphicsLayer { alpha = ((menuAnim.value - 0.45f) / 0.4f).coerceIn(0f, 1f) }
+                        .padding(vertical = 6.dp),
+                ) {
+                    MenuRow(style, Glyphs.Contrast, "深色背景", checked = dark) { toggleDark() }
+                    MenuDivider(style)
+                    MenuRow(style, Glyphs.GoTo, "前往页面…") { menuOpen = false; gotoOpen = true }
+                    MenuRow(style, Glyphs.Search, "搜索") { menuOpen = false; searchOpen = true }
+                    MenuDivider(style)
+                    MenuRow(style, Glyphs.Info, "文件信息") { menuOpen = false; infoOpen = true }
+                    MenuRow(style, Glyphs.Share, "分享") { menuOpen = false; share() }
+                    MenuRow(style, Glyphs.Folder, "打开其他文件…") { menuOpen = false; onOpenOther() }
+                }
             }
         }
 
@@ -518,17 +561,17 @@ private fun MenuRow(style: GlassStyle, icon: androidx.compose.ui.graphics.vector
     Row(
         Modifier
             .fillMaxWidth()
-            .height(50.dp)
+            .height(46.dp)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(26.dp)) {
-            if (checked == true) Glyph(Glyphs.Check, style.content, size = 18.dp)
+        Box(Modifier.width(24.dp)) {
+            if (checked == true) Glyph(Glyphs.Check, style.content, size = 16.dp)
         }
-        Glyph(icon, style.content)
-        Spacer(Modifier.width(14.dp))
-        Txt(label, style.content, size = 17.sp)
+        Glyph(icon, style.content, size = 21.dp)
+        Spacer(Modifier.width(12.dp))
+        Txt(label, style.content, size = 15.sp)
     }
 }
 

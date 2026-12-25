@@ -54,11 +54,20 @@ object Glyphs {
         stroke(2f) { circle(10.5f, 10.5f, 6.5f); moveTo(15.3f, 15.3f); lineTo(20.5f, 20.5f) }
     }
 
+    /** iOS "square.and.arrow.up": rounded box open at the top, arrow rising out of it. */
     val Share = icon("share") {
-        stroke(1.9f) {
-            moveTo(8.5f, 9f); lineTo(6.5f, 9f); lineTo(6.5f, 20.5f); lineTo(17.5f, 20.5f); lineTo(17.5f, 9f); lineTo(15.5f, 9f)
-            moveTo(12f, 3f); lineTo(12f, 14f)
-            moveTo(8.5f, 6.5f); lineTo(12f, 3f); lineTo(15.5f, 6.5f)
+        stroke(1.8f) {
+            moveTo(9f, 9.5f); lineTo(8.2f, 9.5f)
+            arcTo(2.2f, 2.2f, 0f, false, false, 6f, 11.7f)
+            lineTo(6f, 19.3f)
+            arcTo(2.2f, 2.2f, 0f, false, false, 8.2f, 21.5f)
+            lineTo(15.8f, 21.5f)
+            arcTo(2.2f, 2.2f, 0f, false, false, 18f, 19.3f)
+            lineTo(18f, 11.7f)
+            arcTo(2.2f, 2.2f, 0f, false, false, 15.8f, 9.5f)
+            lineTo(15f, 9.5f)
+            moveTo(12f, 2.6f); lineTo(12f, 14.6f)
+            moveTo(8.7f, 5.9f); lineTo(12f, 2.6f); lineTo(15.3f, 5.9f)
         }
     }
 
@@ -106,7 +115,7 @@ object Glyphs {
 }
 
 @Composable
-fun Glyph(icon: ImageVector, tint: Color, modifier: Modifier = Modifier, size: Dp = 22.dp) {
+fun Glyph(icon: ImageVector, tint: Color, modifier: Modifier = Modifier, size: Dp = 25.dp) {
     Image(
         painter = rememberVectorPainter(icon),
         contentDescription = null,

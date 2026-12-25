@@ -16,6 +16,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,7 +56,7 @@ data class GlassStyle(
         val Light = GlassStyle(
             dark = false,
             tint = Color(0x26F4F4F8),
-            panelTint = Color(0xA6F2F2F6),
+            panelTint = Color(0x8CF2F2F6),
             content = Color(0xFF111114),
             secondary = Color(0x99111114),
             separator = Color(0x22000000),
@@ -60,7 +64,7 @@ data class GlassStyle(
         val Dark = GlassStyle(
             dark = true,
             tint = Color(0x262A2A2E),
-            panelTint = Color(0x9E1E1E22),
+            panelTint = Color(0x851E1E22),
             content = Color(0xFFF5F5F7),
             secondary = Color(0x99F5F5F7),
             separator = Color(0x26FFFFFF),
@@ -82,7 +86,21 @@ private val RimHighlight = Highlight(
 )
 private val PanelHighlight = RimHighlight.copy(width = 0.7.dp)
 
-private class Bounds { var rect: Rect = Rect.Zero }
+private class GlassBits {
+    var rect: Rect = Rect.Zero
+    /** 0 = no film, 1 = dark film (over white), 2 = light film (over black). */
+    var level by mutableIntStateOf(0)
+}
+
+/**
+ * Picks the film from the brightness underneath with wide hysteresis, so normal text/blank changes
+ * while scrolling never flip it; it only changes when the backdrop really goes white↔black.
+ */
+private fun nextFilmLevel(level: Int, lum: Float): Int = when (level) {
+    1 -> if (lum < 0.12f) 2 else if (lum < 0.55f) 0 else 1
+    2 -> if (lum > 0.80f) 1 else if (lum > 0.35f) 0 else 2
+    else -> if (lum > 0.72f) 1 else if (lum < 0.18f) 2 else 0
+}
 
 /**
  * Small floating glass: wide refracting rim (with a hint of dispersion), almost no blur, and a film
@@ -95,10 +113,19 @@ fun Modifier.glass(
     shape: Shape = CapsuleShape,
     scale: () -> Float = { 1f },
 ): Modifier {
-    val bounds = remember { Bounds() }
+    val bits = remember { GlassBits() }
     val sampler = LocalContentSampler.current
+    val film by animateColorAsState(
+        when (bits.level) {
+            1 -> Color.Black.copy(alpha = 0.11f)
+            2 -> Color.White.copy(alpha = 0.06f)
+            else -> Color.Transparent
+        },
+        tween(400),
+        label = "film",
+    )
     return this
-        .onGloballyPositioned { bounds.rect = it.boundsInRoot() }
+        .onGloballyPositioned { bits.rect = it.boundsInRoot() }
         .drawBackdrop(
             backdrop = backdrop,
             shape = { shape },
@@ -122,13 +149,11 @@ fun Modifier.glass(
             },
             onDrawSurface = {
                 drawRect(style.tint)
-                val lum = sampler?.luminance(bounds.rect)
-                if (lum != null) {
-                    val darkFilm = smoothstep(0.70f, 0.97f, lum) * 0.13f
-                    if (darkFilm > 0.004f) drawRect(Color.Black.copy(alpha = darkFilm))
-                    val lightFilm = (1f - smoothstep(0.04f, 0.20f, lum)) * 0.07f
-                    if (lightFilm > 0.004f) drawRect(Color.White.copy(alpha = lightFilm))
+                sampler?.luminance(bits.rect)?.let { lum ->
+                    val next = nextFilmLevel(bits.level, lum)
+                    if (next != bits.level) bits.level = next
                 }
+                if (film.alpha > 0f) drawRect(film)
             },
         )
 }
@@ -139,9 +164,17 @@ fun Modifier.glassPanel(
     style: GlassStyle,
     shape: Shape,
     layer: (androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit)? = null,
+): Modifier = glassPanel(backdrop, style, { shape }, layer)
+
+/** Same, with a shape that may change every frame (used by the morphing menu). */
+fun Modifier.glassPanel(
+    backdrop: LayerBackdrop,
+    style: GlassStyle,
+    shape: () -> Shape,
+    layer: (androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit)? = null,
 ): Modifier = drawBackdrop(
     backdrop = backdrop,
-    shape = { shape },
+    shape = shape,
     effects = {
         vibrancy()
         blur(12.dp.toPx())
