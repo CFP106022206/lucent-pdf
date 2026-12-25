@@ -28,7 +28,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import kotlinx.coroutines.launch
@@ -50,6 +49,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -90,8 +90,11 @@ fun InkPalette(
         spring(dampingRatio = 0.78f, stiffness = 420f),
         label = "palette",
     )
-    // Where the collapsed ball has been dragged to (from its bottom-centre home).
-    val ball = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    // Where the collapsed ball sits, from the palette's bottom-centre spot. One animatable per axis:
+    // a glide that hits the bottom edge keeps sliding sideways (and vice versa) instead of stopping.
+    val ballX = remember { Animatable(0f) }
+    var ballPlaced by remember { mutableStateOf(false) }
+    val ballY = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     // Fills the screen (without catching touches) so the ball can be dragged anywhere and still be hit.
     BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
@@ -100,10 +103,16 @@ fun InkPalette(
         val h = lerpDp(PaletteH, BallSize, c)
         val maxX = with(LocalDensity.current) { ((maxWidth - BallSize) / 2).toPx() }
         val maxUp = with(LocalDensity.current) { (maxHeight - BallSize - 70.dp).coerceAtLeast(0.dp).toPx() }
-        LaunchedEffect(maxX, maxUp) { ball.updateBounds(Offset(-maxX, -maxUp), Offset(maxX, 0f)) }
+        LaunchedEffect(maxX, maxUp) {
+            if (!ballPlaced) { ballX.snapTo(-maxX); ballPlaced = true } // first time: bottom-left corner
+            ballX.updateBounds(-maxX, maxX)
+            ballY.updateBounds(-maxUp, 0f)
+        }
         Box(
             Modifier
-                .offset { IntOffset((ball.value.x * c).roundToInt(), (ball.value.y * c).roundToInt()) }
+                .offset {
+                    IntOffset((ballX.value * c).roundToInt(), (ballY.value * c).roundToInt())
+                }
                 .width(w)
                 .height(h)
                 .glass(backdrop, style, CapsuleShape)
@@ -192,17 +201,21 @@ fun InkPalette(
                                 onDragStart = {
                                     tracker.resetTracking()
                                     acc = Offset.Zero
-                                    scope.launch { ball.stop() }
+                                    scope.launch { ballX.stop() }
+                                    scope.launch { ballY.stop() }
                                 },
                                 onDrag = { ch, d ->
                                     ch.consume()
                                     acc += d
                                     tracker.addPosition(ch.uptimeMillis, acc)
-                                    scope.launch { ball.snapTo(ball.value + d) }
+                                    scope.launch { ballX.snapTo(ballX.value + d.x) }
+                                    scope.launch { ballY.snapTo(ballY.value + d.y) }
                                 },
                                 onDragEnd = {
                                     val v = tracker.calculateVelocity()
-                                    scope.launch { ball.animateDecay(Offset(v.x, v.y), exponentialDecay(frictionMultiplier = 2.2f)) }
+                                    val decay = exponentialDecay<Float>(frictionMultiplier = 2.2f)
+                                    scope.launch { ballX.animateDecay(v.x, decay) }
+                                    scope.launch { ballY.animateDecay(v.y, decay) }
                                 },
                             )
                         },
@@ -283,25 +296,79 @@ fun InkColorPanel(
             }
             }
         }
+        val t = ink.tool
+        val cur = ink.width(t)
+        val dot = if (t == InkTool.Eraser) style.secondary else Color(ink.color())
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             for (i in 0..2) {
-                val sel = (ink.sizes[ink.tool] ?: 1) == i
+                val sel = kotlin.math.abs(cur - t.widths[i]) < 1e-3f
                 Box(
                     Modifier
                         .size(48.dp)
                         .background(if (sel) style.press else Color.Transparent, CapsuleShape)
-                        .pointerInput(i) { detectTapGestures { ink.sizes[ink.tool] = i } },
+                        .pointerInput(t, i) { detectTapGestures { ink.widthOf[t] = t.widths[i] } },
                     contentAlignment = Alignment.Center,
                 ) {
-                    val d = (6 + i * 7).dp
-                    Box(
-                        Modifier
-                            .size(d)
-                            .background(if (ink.tool == InkTool.Eraser) style.secondary else Color(ink.color()), CapsuleShape),
-                    )
+                    Box(Modifier.size((6 + i * 7).dp).background(dot, CapsuleShape))
                 }
             }
         }
+        WidthSlider(style, t, cur, dot) { ink.widthOf[t] = it }
+    }
+}
+
+/**
+ * Stepless width: logarithmic, so the thin end (where a tenth of a point shows) gets as much
+ * travel as the thick end. The dot on the left previews the width.
+ */
+@Composable
+private fun WidthSlider(style: GlassStyle, tool: InkTool, value: Float, dot: Color, onChange: (Float) -> Unit) {
+    val lo = tool.minW
+    val hi = tool.maxW
+    fun frac(w: Float) = (kotlin.math.ln(w / lo) / kotlin.math.ln(hi / lo)).coerceIn(0f, 1f)
+    fun width(f: Float) = lo * Math.pow((hi / lo).toDouble(), f.toDouble()).toFloat()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size((4f + 22f * frac(value)).dp).background(dot, CapsuleShape))
+        }
+        Spacer(Modifier.width(8.dp))
+        Canvas(
+            Modifier
+                .weight(1f)
+                .height(36.dp)
+                .pointerInput(tool) {
+                    awaitEachGesture {
+                        val d = awaitFirstDown()
+                        val knob = size.height * 0.36f
+                        fun set(x: Float) {
+                            val w = width(((x - knob) / (size.width - 2 * knob)).coerceIn(0f, 1f))
+                            onChange(if (w < 2f) (w * 20).roundToInt() / 20f else (w * 4).roundToInt() / 4f)
+                        }
+                        set(d.position.x)
+                        d.consume()
+                        while (true) {
+                            val e = awaitPointerEvent()
+                            val ch = e.changes.firstOrNull { it.id == d.id } ?: break
+                            if (!ch.pressed) break
+                            set(ch.position.x)
+                            ch.consume()
+                        }
+                    }
+                },
+        ) {
+            val knob = size.height * 0.36f
+            val y = size.height / 2
+            val x = knob + (size.width - 2 * knob) * frac(value)
+            drawLine(style.separator, Offset(knob, y), Offset(size.width - knob, y), 4.dp.toPx(), StrokeCap.Round)
+            drawLine(Color(0xFF0A84FF), Offset(knob, y), Offset(x, y), 4.dp.toPx(), StrokeCap.Round)
+            drawCircle(Color.White, knob, Offset(x, y))
+            drawCircle(Color(0x22000000), knob, Offset(x, y), style = Stroke(0.8.dp.toPx()))
+        }
+        Spacer(Modifier.width(8.dp))
+        Txt(
+            if (value < 10f) "%.1f".format(value) else "%.0f".format(value),
+            style.secondary, Modifier.width(32.dp), size = 13.sp, center = true,
+        )
     }
 }
 

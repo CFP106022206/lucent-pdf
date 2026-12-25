@@ -21,12 +21,16 @@ import kotlin.math.hypot
  * Markup tools, left to right as on the palette. Widths are in PDF points, except the eraser's,
  * which are screen diameters in dp (an eraser should feel the same size at any zoom).
  */
-enum class InkTool(val label: String, val defaultColor: Int, val widths: FloatArray, val alpha: Int) {
-    Pen("钢笔", 0xFF1C1C1E.toInt(), floatArrayOf(1.2f, 2.2f, 3.6f), 255),
-    Fineliner("细笔", 0xFF0A84FF.toInt(), floatArrayOf(0.6f, 1.0f, 1.6f), 255),
-    Highlighter("荧光笔", 0xFFFFD60A.toInt(), floatArrayOf(8f, 13f, 19f), 96),
-    Eraser("橡皮擦", 0xFFFF8FA3.toInt(), floatArrayOf(16f, 28f, 46f), 255),
-    Lasso("框选", 0xFF0A84FF.toInt(), floatArrayOf(1f, 1f, 1f), 255),
+enum class InkTool(
+    val label: String, val defaultColor: Int, val widths: FloatArray, val alpha: Int,
+    /** Range of the stepless width slider. */
+    val minW: Float, val maxW: Float,
+) {
+    Pen("钢笔", 0xFF1C1C1E.toInt(), floatArrayOf(1.2f, 2.2f, 3.6f), 255, 0.5f, 10f),
+    Fineliner("细笔", 0xFF0A84FF.toInt(), floatArrayOf(0.6f, 1.0f, 1.6f), 255, 0.3f, 3.5f),
+    Highlighter("荧光笔", 0xFFFFD60A.toInt(), floatArrayOf(8f, 13f, 19f), 96, 4f, 40f),
+    Eraser("橡皮擦", 0xFFFF8FA3.toInt(), floatArrayOf(16f, 28f, 46f), 255, 10f, 90f),
+    Lasso("框选", 0xFF0A84FF.toInt(), floatArrayOf(1f, 1f, 1f), 255, 1f, 1f),
 }
 
 /**
@@ -236,7 +240,8 @@ class InkSession {
     var active by mutableStateOf(false)
     var tool by mutableStateOf(InkTool.Pen)
     val colors = mutableStateMapOf<InkTool, Int>().apply { InkTool.entries.forEach { put(it, it.defaultColor) } }
-    val sizes = mutableStateMapOf<InkTool, Int>().apply { InkTool.entries.forEach { put(it, 1) } }
+    /** Current width per tool (see [InkTool.widths] for units); presets or anything the slider sets. */
+    val widthOf = mutableStateMapOf<InkTool, Float>().apply { InkTool.entries.forEach { put(it, it.widths[1]) } }
     /** Eraser mode: false = whole strokes, true = only what the circle covers. */
     var pixelEraser by mutableStateOf(false)
     /** Colour panel page: 0 grid, 1 spectrum, 2 sliders. */
@@ -283,7 +288,7 @@ class InkSession {
     private var gestureAdded = ArrayList<InkStroke>()
 
     fun color(t: InkTool = tool) = colors[t] ?: t.defaultColor
-    fun width(t: InkTool = tool) = t.widths[sizes[t] ?: 1]
+    fun width(t: InkTool = tool) = widthOf[t] ?: t.widths[1]
 
     fun selectionBounds(): RectF? {
         val sel = selection
