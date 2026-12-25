@@ -529,9 +529,8 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
             val wait = holdMs - (android.os.SystemClock.uptimeMillis() - anchorTime)
             val event = if (canSnap) withTimeoutOrNull(wait.coerceAtLeast(1L)) { awaitPointerEvent() } else awaitPointerEvent()
             if (event == null) {
-                if (ink.liveLength() * scaleOf(page) > 18f * density) {
-                    val pt = toPage(lastPos, page)
-                    ink.straighten(pt.x, pt.y)
+                val pt = toPage(lastPos, page)
+                if (ink.liveLength() * scaleOf(page) > 18f * density && ink.snap(pt.x, pt.y)) {
                     onSnap()
                 } else {
                     anchorTime = android.os.SystemClock.uptimeMillis()

@@ -289,6 +289,8 @@ class InkSession {
     fun begin(page: Int, x: Float, y: Float, eraseR: Float, touchR: Float = 8f) {
         livePage = page
         straight = false
+        snappedShape = false
+        liveSmooth = true
         if (tool == InkTool.Lasso) {
             val b = selectionBounds()
             if (b != null && selection[0].page == page) {
@@ -340,6 +342,7 @@ class InkSession {
             xformVersion++
             return
         }
+        if (snappedShape) return
         if (straight) {
             live[2] = x; live[3] = y
             livePath.reset(); livePath.moveTo(live[0], live[1]); livePath.lineTo(x, y)
@@ -360,9 +363,36 @@ class InkSession {
         return d
     }
 
+    /** The live stroke was recognised as a shape: it stays put until the finger lifts. */
+    private var snappedShape = false
+    private var liveSmooth = true
+
+    /**
+     * Finger rested: a closed stroke becomes a clean circle/ellipse, triangle or rectangle; an
+     * open one a straight line from its start to [x], [y] (whose end then follows the finger).
+     * False when a closed stroke matches no shape (left as drawn).
+     */
+    fun snap(x: Float, y: Float): Boolean {
+        if (livePage < 0 || tool == InkTool.Eraser || tool == InkTool.Lasso || straight) return false
+        val raw = live.copyOf(liveN)
+        if (ShapeFit.isClosed(raw)) {
+            val shape = ShapeFit.fit(raw) ?: return false
+            if (shape.size > live.size) live = FloatArray(shape.size)
+            shape.copyInto(live)
+            liveN = shape.size
+            straight = true
+            snappedShape = true
+            liveSmooth = false
+            livePath.set(polyPath(shape))
+            liveVersion++
+            return true
+        }
+        straighten(x, y)
+        return true
+    }
+
     /** Turn the live stroke into a straight line from its start to [x], [y]. */
-    fun straighten(x: Float, y: Float) {
-        if (livePage < 0 || tool == InkTool.Eraser || tool == InkTool.Lasso || straight) return
+    private fun straighten(x: Float, y: Float) {
         straight = true
         liveN = 4
         live[2] = x; live[3] = y
@@ -393,7 +423,7 @@ class InkSession {
                 selection = select(livePage, live.copyOf(liveN))
             }
         } else {
-            val s = InkStroke(livePage, tool, color(), width(), live.copyOf(liveN))
+            val s = InkStroke(livePage, tool, color(), width(), live.copyOf(liveN), smooth = liveSmooth)
             strokes += s
             push(InkChange(emptyList(), listOf(s)))
         }
@@ -404,6 +434,8 @@ class InkSession {
         livePage = -1
         liveN = 0
         straight = false
+        snappedShape = false
+        liveSmooth = true
         eraserAt = null
         gestureRemoved = ArrayList()
         gestureAdded = ArrayList()
