@@ -144,7 +144,7 @@ fun signatureStrokes(sig: Signature, page: Int, cx: Float, cy: Float, widthPt: F
 
 // ------------------------------------------------------------------ UI
 
-private fun Modifier.popIn(p: () -> Float, origin: TransformOrigin) = graphicsLayer {
+internal fun Modifier.popIn(p: () -> Float, origin: TransformOrigin) = graphicsLayer {
     val v = p()
     alpha = v.coerceIn(0f, 1f)
     scaleX = 0.88f + 0.12f * v
@@ -152,7 +152,7 @@ private fun Modifier.popIn(p: () -> Float, origin: TransformOrigin) = graphicsLa
     transformOrigin = origin
 }
 
-private fun Modifier.eatTaps() = pointerInput(Unit) { detectTapGestures { } }
+internal fun Modifier.eatTaps() = pointerInput(Unit) { detectTapGestures { } }
 
 @Composable
 fun ShapePicker(backdrop: LayerBackdrop, style: GlassStyle, p: () -> Float, modifier: Modifier, onPick: (ShapeKind) -> Unit) {

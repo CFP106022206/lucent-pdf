@@ -9,6 +9,7 @@ import android.content.Intent
 import android.provider.MediaStore
 import androidx.activity.result.IntentSenderRequest
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.view.WindowInsetsController
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -260,6 +261,8 @@ private fun Reader(
     var menuOpen by remember { mutableStateOf(false) }
     var infoOpen by remember { mutableStateOf(false) }
     var gotoOpen by remember { mutableStateOf(false) }
+    var protectOpen by remember { mutableStateOf(false) }
+    var protectPw by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
 
     // ---- markup ----
@@ -385,6 +388,37 @@ private fun Reader(
                 out.use { doc.writeUnlocked(it) }
             }.isSuccess
             Toast.makeText(context, if (ok) "已另存无限制副本" else "另存失败", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Save a password-protected copy: pdfium writes a plain copy (with any markup), then
+    // PdfEncryptor rewrites it with AES-256 into the file the user picked.
+    val protectSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { dest ->
+        val pw = protectPw
+        protectPw = ""
+        if (dest == null || pw.isEmpty()) return@rememberLauncherForActivityResult
+        Toast.makeText(context, "正在加密…", Toast.LENGTH_SHORT).show()
+        scope.launch {
+            val tmp = java.io.File(context.cacheDir, "protect.pdf")
+            val err = runCatching {
+                val plain = ParcelFileDescriptor.open(
+                    tmp, ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE or ParcelFileDescriptor.MODE_READ_WRITE,
+                )
+                plain.use { doc.writeUnlocked(it) }
+                withContext(Dispatchers.Default) {
+                    val bytes = tmp.readBytes()
+                    tmp.delete()
+                    val out = context.contentResolver.openOutputStream(dest, "wt") ?: error("无法写入")
+                    out.buffered().use { PdfEncryptor.encrypt(bytes, pw, it) }
+                }
+            }.exceptionOrNull()
+            tmp.delete()
+            if (err != null) runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, dest) }
+            Toast.makeText(
+                context,
+                if (err == null) "已另存加密副本" else "加密失败" + (err.message?.let { "：$it" } ?: ""),
+                Toast.LENGTH_LONG,
+            ).show()
         }
     }
 
@@ -542,8 +576,9 @@ private fun Reader(
         }
     }
 
-    BackHandler(enabled = menuOpen || infoOpen || gotoOpen || searchOpen || colorOpen || plusOpen || ink.active) {
+    BackHandler(enabled = protectOpen || menuOpen || infoOpen || gotoOpen || searchOpen || colorOpen || plusOpen || ink.active) {
         when {
+            protectOpen -> protectOpen = false
             sigPadOpen -> sigPadOpen = false
             sigManageOpen -> sigManageOpen = false
             sigPopOpen -> sigPopOpen = false
@@ -559,7 +594,7 @@ private fun Reader(
         }
     }
     // Back out of the reader: unsaved markup is written first.
-    BackHandler(enabled = ink.dirty && !ink.active && !(menuOpen || infoOpen || gotoOpen || searchOpen)) { leave() }
+    BackHandler(enabled = ink.dirty && !ink.active && !(protectOpen || menuOpen || infoOpen || gotoOpen || searchOpen)) { leave() }
 
     CompositionLocalProvider(LocalContentSampler provides sampler) {
     Box(Modifier.fillMaxSize()) {
@@ -739,6 +774,7 @@ private fun Reader(
                     if (doc.encrypted) {
                         MenuRow(style, Glyphs.Unlock, "解除限制另存…") { menuOpen = false; saveUnlocked() }
                     }
+                    MenuRow(style, Glyphs.Lock, "添加密码另存…") { menuOpen = false; protectOpen = true }
                     MenuRow(style, Glyphs.Folder, "打开其他文件…") { menuOpen = false; onOpenOther() }
                 }
             }
@@ -839,6 +875,20 @@ private fun Reader(
                     .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                     .padding(end = 16.dp, bottom = BarGap * 2 + 76.dp),
             ) { shapeOpen = false; insertShape(it) }
+        }
+        Overlay(protectOpen, { protectOpen = false }) { p ->
+            PasswordDialog(
+                backdrop, style, p,
+                Modifier
+                    .align(Alignment.Center)
+                    .windowInsetsPadding(WindowInsets.ime),
+                onConfirm = { pw ->
+                    protectOpen = false
+                    protectPw = pw
+                    protectSaver.launch(basics.name.removeSuffix(".pdf").removeSuffix(".PDF") + "_加密.pdf")
+                },
+                onCancel = { protectOpen = false },
+            )
         }
         Overlay(textOpen, { textOpen = false }) { p ->
             TextDialog(

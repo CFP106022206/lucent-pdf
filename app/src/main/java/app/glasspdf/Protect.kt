@@ -1,0 +1,113 @@
+package app.glasspdf
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.LayerBackdrop
+
+/** "Add password": the password twice; the protected copy is then saved wherever the user picks. */
+@Composable
+fun PasswordDialog(
+    backdrop: LayerBackdrop,
+    style: GlassStyle,
+    p: () -> Float,
+    modifier: Modifier,
+    onConfirm: (String) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var pw by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    var tried by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    val focus2 = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val mismatch = again.isNotEmpty() && pw != again
+    val ok = pw.isNotEmpty() && pw == again
+    fun submit() {
+        tried = true
+        if (ok) onConfirm(pw)
+    }
+
+    Column(
+        modifier
+            .width(320.dp)
+            .glassPanel(backdrop, style, panelShape(28.dp))
+            .popIn(p, TransformOrigin(0.5f, 0.5f))
+            .eatTaps()
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Txt("添加密码", style.content, size = 17.sp, weight = FontWeight.SemiBold)
+        Txt("另存一份需要密码才能打开的副本（AES-256），原文件不变。", style.secondary, size = 13.sp)
+        @Composable
+        fun field(value: String, onChange: (String) -> Unit, hint: String, fr: FocusRequester, last: Boolean) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .background(style.press, CapsuleShape)
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (value.isEmpty()) Txt(hint, style.secondary, size = 16.sp)
+                BasicTextField(
+                    value, onChange,
+                    Modifier.fillMaxWidth().focusRequester(fr),
+                    singleLine = true,
+                    textStyle = TextStyle(color = style.content, fontSize = 16.sp),
+                    cursorBrush = SolidColor(Color(0xFF0A84FF)),
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = if (last) ImeAction.Done else ImeAction.Next,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { runCatching { focus2.requestFocus() } },
+                        onDone = { submit() },
+                    ),
+                )
+            }
+        }
+        field(pw, { pw = it.take(127) }, "密码", focus, last = false)
+        field(again, { again = it.take(127) }, "再次输入", focus2, last = true)
+        val note = when {
+            mismatch -> "两次输入的密码不一致"
+            tried && pw.isEmpty() -> "请输入密码"
+            else -> "请记住密码：忘记后无法找回。"
+        }
+        Txt(note, if (mismatch || (tried && pw.isEmpty())) Color(0xFFFF453A) else style.secondary, size = 13.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DialogButton("取消", style.content, style.separator, Modifier.weight(1f), onCancel)
+            DialogButton("另存…", Color.White, if (ok) Color(0xFF0A84FF) else Color(0x660A84FF), Modifier.weight(1f)) { submit() }
+        }
+    }
+}

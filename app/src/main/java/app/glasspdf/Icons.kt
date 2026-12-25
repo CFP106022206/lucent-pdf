@@ -191,6 +191,20 @@ object Glyphs {
         fill { circle(12f, 15.5f, 1.3f) }
     }
 
+    /** Closed padlock. */
+    val Lock = icon("lock") {
+        stroke(1.9f) {
+            moveTo(7.5f, 10.5f); lineTo(16.5f, 10.5f)
+            arcTo(2.5f, 2.5f, 0f, false, true, 19f, 13f); lineTo(19f, 18f)
+            arcTo(2.5f, 2.5f, 0f, false, true, 16.5f, 20.5f); lineTo(7.5f, 20.5f)
+            arcTo(2.5f, 2.5f, 0f, false, true, 5f, 18f); lineTo(5f, 13f)
+            arcTo(2.5f, 2.5f, 0f, false, true, 7.5f, 10.5f); close()
+            moveTo(8.2f, 10.5f); lineTo(8.2f, 7.3f)
+            arcTo(3.8f, 3.8f, 0f, false, true, 15.8f, 7.3f); lineTo(15.8f, 10.5f)
+        }
+        fill { circle(12f, 15.5f, 1.3f) }
+    }
+
     val More = icon("more") {
         fill { circle(5.5f, 12f, 1.8f); circle(12f, 12f, 1.8f); circle(18.5f, 12f, 1.8f) }
     }
