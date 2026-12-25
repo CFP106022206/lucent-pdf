@@ -14,7 +14,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -144,7 +143,8 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
             Spacer(Modifier.height(28.dp))
             GlassBox(
                 backdrop, style,
-                Modifier.fillMaxWidth().height(58.dp).clickable(onClick = onPick),
+                Modifier.fillMaxWidth().height(58.dp),
+                onClick = onPick,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Glyph(Glyphs.Folder, style.content)
@@ -166,7 +166,7 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clickable {
+                                .pressable(style.press, insetX = 6.dp, insetY = 1.dp) {
                                     val ok = runCatching {
                                         context.contentResolver.openFileDescriptor(r.uri, "r")?.close()
                                     }.isSuccess

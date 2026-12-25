@@ -4,6 +4,11 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -52,6 +57,9 @@ data class GlassStyle(
     val secondary: Color,
     val separator: Color,
 ) {
+    /** Fill shown under a pressed row or button. */
+    val press: Color get() = if (dark) Color(0x26FFFFFF) else Color(0x16000000)
+
     companion object {
         val Light = GlassStyle(
             dark = false,
@@ -263,7 +271,56 @@ fun GlassBox(
     style: GlassStyle,
     modifier: Modifier = Modifier,
     shape: Shape = CapsuleShape,
+    onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    Box(modifier.glass(backdrop, style, shape), contentAlignment = Alignment.Center, content = content)
+    if (onClick == null) {
+        Box(modifier.glass(backdrop, style, shape), contentAlignment = Alignment.Center, content = content)
+        return
+    }
+    // Same feel as GlassIconButton: the glass itself swells a little, no flat overlay.
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        if (pressed) 1.05f else 1f,
+        spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
+        label = "boxPress",
+    )
+    Box(
+        modifier
+            .glass(backdrop, style, shape) { scale }
+            .clickable(interaction, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+        content = content,
+    )
+}
+
+/**
+ * Clickable with an iOS-style press highlight: a soft fill in [shape] (a capsule by default),
+ * inset from the bounds, instead of Compose's flat rectangle.
+ */
+@Composable
+fun Modifier.pressable(
+    tint: Color,
+    shape: Shape = CapsuleShape,
+    insetX: Dp = 0.dp,
+    insetY: Dp = 0.dp,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+): Modifier {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val a by animateFloatAsState(if (pressed) 1f else 0f, tween(if (pressed) 70 else 260), label = "pressFill")
+    return this
+        .drawBehind {
+            if (a > 0f) {
+                val ix = insetX.toPx()
+                val iy = insetY.toPx()
+                val sz = Size(size.width - 2 * ix, size.height - 2 * iy)
+                translate(ix, iy) {
+                    drawOutline(shape.createOutline(sz, layoutDirection, this), tint.copy(alpha = tint.alpha * a))
+                }
+            }
+        }
+        .combinedClickable(interaction, indication = null, onLongClick = onLongClick, onClick = onClick)
 }

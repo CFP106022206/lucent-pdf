@@ -3,6 +3,8 @@
 package app.glasspdf
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.view.WindowInsetsController
@@ -22,7 +24,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -423,12 +424,7 @@ private fun Reader(
                 Spacer(Modifier.width(10.dp))
                 // Title takes all the room between the two buttons, but only as wide as it needs.
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    GlassBox(
-                        backdrop, style,
-                        Modifier
-                            .height(BarHeight)
-                            .clickable { infoOpen = true },
-                    ) {
+                    GlassBox(backdrop, style, Modifier.height(BarHeight), onClick = { infoOpen = true }) {
                         Txt(
                             basics.name.removeSuffix(".pdf").removeSuffix(".PDF"),
                             style.content,
@@ -590,7 +586,7 @@ private fun MenuRow(style: GlassStyle, icon: androidx.compose.ui.graphics.vector
         Modifier
             .fillMaxWidth()
             .height(46.dp)
-            .clickable(onClick = onClick)
+            .pressable(style.press, insetX = 6.dp, insetY = 1.dp, onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -684,6 +680,11 @@ private fun InfoSheet(
     val meta by produceState(emptyList<Pair<String, String>>(), uri) {
         value = PdfMeta.read(context, uri, basics.size)
     }
+    fun copy(label: String, value: String) {
+        context.getSystemService(ClipboardManager::class.java)
+            ?.setPrimaryClip(ClipData.newPlainText(label, value))
+        Toast.makeText(context, "已复制$label", Toast.LENGTH_SHORT).show()
+    }
     val page = state.currentPage
     val rows = buildList {
         add("名称" to basics.name)
@@ -709,14 +710,21 @@ private fun InfoSheet(
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Txt("文件信息", style.content, Modifier.weight(1f), size = 19.sp, weight = FontWeight.SemiBold)
-            Box(Modifier.size(44.dp).clickable(onClick = onClose), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(44.dp).pressable(style.press, onClick = onClose), contentAlignment = Alignment.Center) {
                 Glyph(Glyphs.Close, style.secondary, size = 18.dp)
             }
         }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 22.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
             rows.forEachIndexed { i, (k, v) ->
-                if (i > 0) Box(Modifier.fillMaxWidth().height(0.7.dp).background(style.separator))
-                Row(Modifier.fillMaxWidth().padding(vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (i > 0) Box(Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(0.7.dp).background(style.separator))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        // Long press copies just the value, not the field name.
+                        .pressable(style.press, RoundedRectangle(14.dp), insetY = 2.dp, onLongClick = { copy(k, v) }) {}
+                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
                     Txt(k, style.secondary, Modifier.width(76.dp), size = 15.sp)
                     Txt(v, style.content, Modifier.weight(1f), size = 15.sp)
                 }
@@ -794,7 +802,7 @@ fun DialogButton(label: String, fg: Color, bg: Color, modifier: Modifier = Modif
         modifier
             .height(46.dp)
             .background(bg, CapsuleShape)
-            .clickable(onClick = onClick),
+            .pressable(Color(0x1F000000), onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Txt(label, fg, size = 16.sp, weight = FontWeight.Medium)
