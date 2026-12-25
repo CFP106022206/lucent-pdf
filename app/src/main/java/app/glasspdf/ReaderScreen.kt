@@ -8,6 +8,8 @@ import android.net.Uri
 import android.view.WindowInsetsController
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -95,10 +97,12 @@ import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val BarHeight = 50.dp
 private val BarGap = 10.dp
@@ -344,6 +348,24 @@ private fun Reader(
             .onFailure { Toast.makeText(context, "无法分享", Toast.LENGTH_SHORT).show() }
     }
 
+    // Save an unrestricted copy (no open password, no permission flags) wherever the user picks.
+    val unlockSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { dest ->
+        if (dest == null) return@rememberLauncherForActivityResult
+        Toast.makeText(context, "正在另存…", Toast.LENGTH_SHORT).show()
+        scope.launch {
+            val ok = runCatching {
+                val out = withContext(Dispatchers.IO) { context.contentResolver.openFileDescriptor(dest, "wt") }
+                    ?: error("无法写入")
+                out.use { doc.writeUnlocked(it) }
+            }.isSuccess
+            Toast.makeText(context, if (ok) "已另存无限制副本" else "另存失败", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun saveUnlocked() {
+        unlockSaver.launch(basics.name.removeSuffix(".pdf").removeSuffix(".PDF") + "_unlocked.pdf")
+    }
+
     fun toggleDark() {
         dark = !dark
         prefs.dark = dark
@@ -512,6 +534,9 @@ private fun Reader(
                     MenuDivider(style)
                     MenuRow(style, Glyphs.Info, "文件信息") { menuOpen = false; infoOpen = true }
                     MenuRow(style, Glyphs.Share, "分享") { menuOpen = false; share() }
+                    if (doc.encrypted) {
+                        MenuRow(style, Glyphs.Unlock, "解除限制另存…") { menuOpen = false; saveUnlocked() }
+                    }
                     MenuRow(style, Glyphs.Folder, "打开其他文件…") { menuOpen = false; onOpenOther() }
                 }
             }
@@ -667,6 +692,7 @@ private fun InfoSheet(
         add("页面尺寸" to FileInfo.formatPageSize(state.ptsW(page), state.ptsH(page)) + if (doc.pageCount > 1) "（第 ${page + 1} 页）" else "")
         basics.modified?.let { add("文件修改" to FileInfo.formatTime(it)) }
         addAll(meta)
+        add("加密" to if (doc.encrypted) "已加密（可在 … 菜单解除限制另存）" else "无")
         add("位置" to basics.location)
     }
     Column(

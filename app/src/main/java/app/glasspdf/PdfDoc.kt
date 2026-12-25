@@ -30,6 +30,8 @@ class PasswordRequiredException : Exception()
 class PdfDoc private constructor(
     private val pfd: ParcelFileDescriptor,
     private val renderer: PdfRenderer,
+    /** The file carries an /Encrypt dictionary: an open password and/or permission restrictions. */
+    val encrypted: Boolean,
 ) : Closeable {
 
     private val executor = Executors.newSingleThreadExecutor { r ->
@@ -83,6 +85,16 @@ class PdfDoc private constructor(
         page.searchText(query).map { it.bounds }
     }
 
+    /**
+     * Writes the whole document to [out] with encryption and permission flags stripped (pdfium
+     * save-as-copy: objects are copied as they are, nothing is re-rendered). Same idea as saving
+     * with PDF_ENCRYPT_NONE in PyMuPDF.
+     */
+    suspend fun writeUnlocked(out: ParcelFileDescriptor) = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        renderer.write(out, true)
+    }
+
     override fun close() {
         if (closed) return
         closed = true
@@ -120,8 +132,26 @@ class PdfDoc private constructor(
                     runCatching { pfd.close() }
                     throw e
                 }
-                PdfDoc(pfd, renderer)
+                PdfDoc(pfd, renderer, password != null || hasEncryptDict(pfd))
             }
+
+        /**
+         * Looks for /Encrypt in the trailer without reading the file: the last trailer (or xref
+         * stream dictionary) sits in the tail, a linearized file's first one in the head.
+         */
+        private fun hasEncryptDict(pfd: ParcelFileDescriptor): Boolean = runCatching {
+            val fd = pfd.fileDescriptor
+            val size = Os.fstat(fd).st_size
+            fun chunk(offset: Long, n: Int): String {
+                val buf = ByteArray(n)
+                val got = Os.pread(fd, buf, 0, n, offset)
+                return String(buf, 0, maxOf(got, 0), Charsets.ISO_8859_1)
+            }
+            val head = 4096
+            val tail = 32768
+            chunk(0, minOf(size, head.toLong()).toInt()).contains("/Encrypt") ||
+                (size > head && chunk(maxOf(size - tail, 0), minOf(size, tail.toLong()).toInt()).contains("/Encrypt"))
+        }.getOrDefault(false)
 
         private fun isSeekable(pfd: ParcelFileDescriptor): Boolean = try {
             Os.lseek(pfd.fileDescriptor, 0, OsConstants.SEEK_SET)
