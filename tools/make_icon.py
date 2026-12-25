@@ -61,12 +61,12 @@ def blur(arr, sigma):
 
 
 # ---------------------------------------------------------------- background
-top = np.array([0.205, 0.172, 0.262])     # low-saturation muted purple
-bottom = np.array([0.092, 0.076, 0.124])
+top = np.array([0.600, 0.556, 0.720])     # soft lavender, low saturation
+bottom = np.array([0.500, 0.458, 0.628])
 img = top * (1 - yy[..., None]) + bottom * yy[..., None]
 # cool halo behind the page, like the soft light around the object in the reference
 halo = np.exp(-(((xx - 0.50) / 0.30) ** 2 + ((yy - 0.50) / 0.34) ** 2))
-img = over(img, (0.80, 0.74, 0.90), halo * 0.08)
+img = over(img, (0.80, 0.76, 0.92), halo * 0.10)
 # faint frosted tile rim where launchers usually cut the icon (soft, so any mask shape is fine)
 tile = sd_round_rect(0.5, 0.5, 0.335, 0.335, 0.11)
 img = over(img, (1, 1, 1), np.exp(-np.maximum(-tile, 0) / 0.018) * (tile < 0) * 0.07)
@@ -84,12 +84,12 @@ cover = aa(page)
 # shadow under the page
 shadow = blur(aa(page + 0.0) * 1.0, W * 0.025)
 shadow = np.roll(shadow, int(W * 0.018), axis=0)
-img = over(img, (0, 0, 0), shadow * 0.45)
+img = over(img, (0.10, 0.06, 0.18), shadow * 0.40)
 
 # frosted body: brighter towards the rim (light scattering in the glass), a touch brighter on top
 inside = np.maximum(-page, 0)
-body = 0.25 + 0.12 * (1 - (yy - topy) / (2 * hy)).clip(0, 1) + 0.28 * np.exp(-inside / 0.018)
-img = over(img, (0.97, 0.87, 0.76), cover * body)  # paper: a faint warm orange
+body = (0.80 + 0.08 * (1 - (yy - topy) / (2 * hy)).clip(0, 1) + 0.12 * np.exp(-inside / 0.018)).clip(0, 1)
+img = over(img, (0.99, 0.95, 0.90), cover * body)  # paper: bright, a faint warm orange
 # folded corner
 # the flap: the corner folded over along the diagonal (like the photo): its two outer edges are now
 # vertical (from the top edge) and horizontal (from the right edge), meeting in a softly rounded tip
@@ -119,7 +119,7 @@ img = over(img, (1.0, 0.86, 0.72), blur(rim, W * 0.007) * 0.50)
 # text lines (frosted bars) — they run under the lens so the refraction shows
 for i, (y, w) in enumerate([(cy + 0.056, 0.250), (cy + 0.106, 0.250), (cy + 0.156, 0.250), (cy + 0.206, 0.215)]):
     bar = sd_round_rect(left + 0.055 + w / 2, y, w / 2, 0.0100, 0.0100)
-    img = over(img, (1.0, 0.95, 0.88), aa(bar) * 0.50)
+    img = over(img, (0.50, 0.45, 0.42), aa(bar) * 0.45)
 
 # glowing "PDF" mark (the accent colour, like the green logo in the reference)
 mark = Image.new("L", (W, W), 0)
@@ -141,9 +141,9 @@ text = "PDF"
 tb = d.textbbox((0, 0), text, font=font)
 d.text((cx * W - (tb[2] - tb[0]) / 2 - tb[0], (cy - 0.078) * W - (tb[3] - tb[1]) / 2 - tb[1]), text, fill=255, font=font)
 m = np.asarray(mark, np.float32) / 255
-accent = np.array([0.14, 0.95, 0.74])  # green-cyan
-img = over(img, accent, blur(m, W * 0.012) * 0.55)
-img = over(img, accent * 0.6 + 0.4, m * 0.95)
+accent = np.array([0.02, 0.66, 0.48])  # green-cyan, deep enough to read on the light paper
+img = over(img, accent, blur(m, W * 0.012) * 0.25)
+img = over(img, accent, m * 0.97)
 
 # ---------------------------------------------------------------- liquid-glass lens
 lx, ly, R = 0.650, 0.662, 0.114
