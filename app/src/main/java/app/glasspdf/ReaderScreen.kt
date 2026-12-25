@@ -50,6 +50,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -228,6 +229,7 @@ private fun Reader(
     val state = remember(doc) { ViewerState(doc.pageCount, w0, h0) }
     val search = remember(doc) { SearchController(doc, scope) }
     val backdrop = rememberLayerBackdrop()
+    val sampler = remember(doc) { ContentSampler() }
 
     var dark by remember { mutableStateOf(prefs.dark) }
     val style = if (dark) GlassStyle.Dark else GlassStyle.Light
@@ -340,6 +342,7 @@ private fun Reader(
         }
     }
 
+    CompositionLocalProvider(LocalContentSampler provides sampler) {
     Box(Modifier.fillMaxSize()) {
         PdfViewer(
             doc = doc,
@@ -348,6 +351,7 @@ private fun Reader(
             matches = { search.matches },
             currentMatch = { search.current },
             onTap = { if (!searchOpen) chrome = !chrome },
+            sampler = sampler,
             modifier = Modifier
                 .fillMaxSize()
                 .onSizeChanged { size = it }
@@ -491,6 +495,7 @@ private fun Reader(
             )
         }
     }
+}
 }
 
 /** Full-screen layer: tap outside the content to dismiss; keeps content composed while it animates out. */
