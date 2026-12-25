@@ -44,6 +44,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
@@ -138,7 +139,7 @@ fun PdfViewer(
                     val bmp = withContext(NonCancellable) { doc.renderFull(i, w, h) }
                     cache[i] = bmp.asImageBitmap()
                     evict(cache, range)
-                    ensureActive()
+                    currentCoroutineContext().ensureActive()
                 }
             }
     }
@@ -176,7 +177,7 @@ fun PdfViewer(
                     postTranslate(left - cl, top - ct)
                 }
                 val bmp = doc.renderRegion(i, cr - cl, cb - ct, m)
-                ensureActive()
+                currentCoroutineContext().ensureActive()
                 out += DetailTile(
                     i,
                     (cl + ox) / z, (ct + oy) / z, (cr + ox) / z, (cb + oy) / z,

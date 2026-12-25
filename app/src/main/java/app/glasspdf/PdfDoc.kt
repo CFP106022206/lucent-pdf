@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.RectF
+import android.graphics.pdf.LoadParams
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -110,7 +111,7 @@ class PdfDoc private constructor(
                     if (password == null) {
                         PdfRenderer(pfd)
                     } else {
-                        PdfRenderer(pfd, PdfRenderer.LoadParams.Builder().setPassword(password).build())
+                        PdfRenderer(pfd, LoadParams.Builder().setPassword(password).build())
                     }
                 } catch (e: SecurityException) {
                     runCatching { pfd.close() }

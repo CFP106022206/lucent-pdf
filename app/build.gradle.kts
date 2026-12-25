@@ -15,7 +15,12 @@ val hasReleaseKey = keystoreProps.getProperty("keyBase64") != null
 
 android {
     namespace = "app.glasspdf"
-    compileSdk = 37
+    // Compose 1.13 / backdrop 2.0.2 need the 37.2 platform (Android 17 QPR2).
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "app.glasspdf"
