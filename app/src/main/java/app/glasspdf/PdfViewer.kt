@@ -108,6 +108,7 @@ fun PdfViewer(
     currentMatch: () -> Int,
     onTap: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongPress: (Offset) -> Unit = {},
     sampler: ContentSampler? = null,
     ink: InkSession? = null,
     onInkNavigate: () -> Unit = {},
@@ -222,6 +223,7 @@ fun PdfViewer(
                 if (inkOn) return@pointerInput
                 detectTapGestures(
                     onTap = { onTap() },
+                    onLongPress = { p -> onLongPress(p) },
                     onDoubleTap = { p ->
                         fling.stop()
                         scope.launch {

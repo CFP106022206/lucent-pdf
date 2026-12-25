@@ -257,6 +257,7 @@ private fun Reader(
     val scope = rememberCoroutineScope()
     val state = remember(doc) { ViewerState(doc.pageCount, w0, h0) }
     val search = remember(doc) { SearchController(doc, scope) }
+    val selector = remember(doc) { TextSelector(doc, scope) }
     val backdrop = rememberLayerBackdrop()
     val sampler = remember(doc) { ContentSampler() }
 
@@ -569,6 +570,8 @@ private fun Reader(
     }
 
     // In markup mode, saved markup on the pages in view becomes editable (eraser, undo).
+    LaunchedEffect(ink.active, doc.editGen) { selector.clear() }
+
     LaunchedEffect(ink.active) {
         if (!ink.active) return@LaunchedEffect
         snapshotFlow { state.visibleRange() }.collect { range ->
@@ -657,9 +660,10 @@ private fun Reader(
         }
     }
 
-    BackHandler(enabled = protectOpen || menuOpen || infoOpen || gotoOpen || searchOpen || colorOpen || plusOpen || ink.active) {
+    BackHandler(enabled = selector.sel != null || protectOpen || menuOpen || infoOpen || gotoOpen || searchOpen || colorOpen || plusOpen || ink.active) {
         when {
             protectOpen -> protectOpen = false
+            selector.sel != null -> selector.clear()
             sigPadOpen -> sigPadOpen = false
             sigManageOpen -> sigManageOpen = false
             sigPopOpen -> sigPopOpen = false
@@ -675,7 +679,7 @@ private fun Reader(
         }
     }
     // Back out of the reader: unsaved markup is written first.
-    BackHandler(enabled = ink.dirty && !ink.active && !(protectOpen || menuOpen || infoOpen || gotoOpen || searchOpen)) { leave() }
+    BackHandler(enabled = ink.dirty && !ink.active && !(selector.sel != null || protectOpen || menuOpen || infoOpen || gotoOpen || searchOpen)) { leave() }
 
     CompositionLocalProvider(LocalContentSampler provides sampler) {
     Box(Modifier.fillMaxSize()) {
@@ -685,7 +689,23 @@ private fun Reader(
             dark = dark,
             matches = { search.matches },
             currentMatch = { search.current },
-            onTap = { if (!searchOpen && !ink.active) chrome = !chrome },
+            onTap = {
+                if (selector.sel != null) selector.clear()
+                else if (!searchOpen && !ink.active) chrome = !chrome
+            },
+            onLongPress = { pos ->
+                if (!ink.active && state.isReady) scope.launch {
+                    val z = state.zoom
+                    val p = state.pageAtDocY((pos.y + state.offY) / z)
+                    val left = state.margin * z - state.offX
+                    val top = state.tops[p] * z - state.offY
+                    val x = (pos.x - left) / (state.pageW * z / state.ptsW(p))
+                    val y = (pos.y - top) / (state.heights[p] * z / state.ptsH(p))
+                    if (x in 0f..state.ptsW(p) && y in 0f..state.ptsH(p) && selector.selectWord(p, x, y)) {
+                        view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                    }
+                }
+            },
             sampler = sampler,
             ink = ink,
             onInkNavigate = { paletteCollapsed = true; colorOpen = false; plusOpen = false },
@@ -693,6 +713,22 @@ private fun Reader(
                 .fillMaxSize()
                 .onSizeChanged { size = it }
                 .layerBackdrop(backdrop),
+        )
+
+        TextSelectionLayer(
+            selector, state, backdrop, style,
+            topLimit = topInset + with(density) { (8.dp + BarHeight + BarGap).toPx() },
+            bottomLimit = size.height - bottomInset - with(density) { (BarGap * 2 + BarHeight).toPx() },
+            onCopy = { t ->
+                context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(basics.name, t))
+                Toast.makeText(context, "已拷贝", Toast.LENGTH_SHORT).show()
+                selector.clear()
+            },
+            onSearch = { t ->
+                selector.clear()
+                searchOpen = true
+                search.query = t.replace('\n', ' ').take(80)
+            },
         )
 
         Scrubber(state, backdrop, style, onTap = { if (!searchOpen && !ink.active) chrome = !chrome })

@@ -105,6 +105,13 @@ class PdfDoc private constructor(
         return native + o.search(query)
     }
 
+    /** Text between two boundaries of the page's text layer (same point twice: the word there). */
+    suspend fun selectText(
+        index: Int,
+        start: android.graphics.pdf.models.selection.SelectionBoundary,
+        stop: android.graphics.pdf.models.selection.SelectionBoundary,
+    ): android.graphics.pdf.models.selection.PageSelection? = withPage(index) { it.selectContent(start, stop) }
+
     /** The page's own text layer (empty for a scanned page). */
     suspend fun pageText(index: Int): String = withPage(index) { page ->
         page.textContents.joinToString("\n") { it.text ?: "" }.trim()
