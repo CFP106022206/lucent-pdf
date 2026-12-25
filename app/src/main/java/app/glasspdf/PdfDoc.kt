@@ -148,6 +148,59 @@ class PdfDoc private constructor(
         tmp.delete()
     }
 
+    /** Puts strokes taken out by [takeInk] back into the open document, without writing the file. */
+    suspend fun putBackInk(strokes: List<InkStroke>) = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        applyInk(strokes.filter { it !in applied })
+    }
+
+    /**
+     * Takes this app's markup (stamps made only of stroked paths) off [index] in the open document
+     * and returns it as strokes, so it can be edited; the file itself is untouched until a save.
+     */
+    @SuppressLint("NewApi")
+    suspend fun takeInk(index: Int): List<InkStroke> = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        renderer.openPage(index).use { page ->
+            val out = ArrayList<InkStroke>()
+            val remove = ArrayList<Int>()
+            for (pair in page.pageAnnotations) {
+                val a = pair.second as? StampAnnotation ?: continue
+                val objs = a.objects
+                if (objs.isEmpty() || objs.any { it !is PdfPagePathObject }) continue
+                val strokes = objs.mapNotNull { toStroke(index, it as PdfPagePathObject) }
+                if (strokes.size != objs.size) continue
+                out += strokes
+                remove += pair.first
+            }
+            remove.sortedDescending().forEach { page.removePageAnnotation(it) }
+            out
+        }
+    }
+
+    @SuppressLint("NewApi")
+    private fun toStroke(page: Int, o: PdfPagePathObject): InkStroke? {
+        if (o.renderMode != PdfPagePathObject.RENDER_MODE_STROKE) return null
+        val path = o.toPath()
+        o.matrix?.takeIf { it.size == 9 }?.let { v -> path.transform(Matrix().apply { setValues(v) }) }
+        val approx = path.approximate(0.25f) // [fraction, x, y] triples
+        if (approx.size < 3) return null
+        val pts = FloatArray(approx.size / 3 * 2)
+        for (k in 0 until approx.size / 3) {
+            pts[k * 2] = approx[k * 3 + 1]
+            pts[k * 2 + 1] = approx[k * 3 + 2]
+        }
+        val color = o.strokeColor
+        val w = o.strokeWidth
+        val alpha = color ushr 24
+        val tool = when {
+            alpha < 200 -> InkTool.Highlighter
+            w <= 1.7f -> InkTool.Fineliner
+            else -> InkTool.Pen
+        }
+        return InkStroke(page, tool, color or (0xFF shl 24), w, pts)
+    }
+
     @SuppressLint("NewApi")
     private fun applyInk(strokes: List<InkStroke>) {
         for ((index, list) in strokes.groupBy { it.page }) {

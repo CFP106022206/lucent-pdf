@@ -385,6 +385,14 @@ private fun Reader(
     suspend fun saveInk(interactive: Boolean): Boolean {
         val list = ink.pending()
         if (list.isEmpty()) return true
+        if (!ink.dirty) {
+            // Only loaded for editing, nothing changed: put it back in memory, leave the file alone.
+            doc.putBackInk(list)
+            val g = doc.editGen + 1
+            ink.markSaved(list, g)
+            doc.editGen = g
+            return true
+        }
         return try {
             doc.saveInk(context, list, uri, saveTarget)
             val g = doc.editGen + 1
@@ -433,6 +441,21 @@ private fun Reader(
         } else {
             toast("无法写回原文件，请选择保存位置")
             saveAs.launch(basics.name.removeSuffix(".pdf").removeSuffix(".PDF") + "_标注.pdf")
+        }
+    }
+
+    // In markup mode, saved markup on the pages in view becomes editable (eraser, undo).
+    LaunchedEffect(ink.active) {
+        if (!ink.active) return@LaunchedEffect
+        snapshotFlow { state.visibleRange() }.collect { range ->
+            var changed = false
+            for (i in range) {
+                if (i in ink.loadedPages) continue
+                val list = runCatching { doc.takeInk(i) }.getOrDefault(emptyList())
+                ink.loaded(i, list)
+                if (list.isNotEmpty()) changed = true
+            }
+            if (changed) doc.editGen += 1
         }
     }
 
@@ -583,9 +606,9 @@ private fun Reader(
         // ---- markup palette ----
         AnimatedVisibility(
             visible = ink.active,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
-            exit = fadeOut(tween(160)) + slideOutVertically { it / 2 },
+            modifier = Modifier.fillMaxSize(),
+            enter = fadeIn(tween(180)) + slideInVertically { it / 10 },
+            exit = fadeOut(tween(160)) + slideOutVertically { it / 10 },
         ) {
             InkPalette(
                 backdrop, style, ink,

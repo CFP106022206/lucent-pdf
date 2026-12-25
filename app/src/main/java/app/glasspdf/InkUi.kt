@@ -5,6 +5,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -22,6 +24,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,7 +55,7 @@ val InkSwatches = listOf(
     0xFF34C759, 0xFF00C7BE, 0xFF0A84FF, 0xFF5E5CE6, 0xFFFF2D92, 0xFFA2845E,
 ).map { it.toInt() }
 
-private val PaletteH = 72.dp
+private val PaletteH = 76.dp
 private val BallSize = 58.dp
 
 /**
@@ -70,30 +78,45 @@ fun InkPalette(
         spring(dampingRatio = 0.78f, stiffness = 420f),
         label = "palette",
     )
-    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+    // Where the collapsed ball has been dragged to (from its bottom-centre home).
+    var ball by remember { mutableStateOf(Offset.Zero) }
+    // Fills the screen (without catching touches) so the ball can be dragged anywhere and still be hit.
+    BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         val full = min(maxWidth.value, 440f).dp
         val w = lerpDp(full, BallSize, c)
         val h = lerpDp(PaletteH, BallSize, c)
+        val maxX = with(LocalDensity.current) { ((maxWidth - BallSize) / 2).toPx() }
+        val maxUp = with(LocalDensity.current) { (maxHeight - BallSize - 70.dp).coerceAtLeast(0.dp).toPx() }
         Box(
             Modifier
+                .offset { IntOffset((ball.x * c).roundToInt(), (ball.y * c).roundToInt()) }
                 .width(w)
                 .height(h)
                 .glass(backdrop, style, CapsuleShape)
                 .clip(CapsuleShape)
                 .pointerInput(collapsed) {
+                    if (collapsed) return@pointerInput
                     var dy = 0f
                     detectVerticalDragGestures(
                         onDragStart = { dy = 0f },
                         onVerticalDrag = { ch, d -> dy += d; ch.consume() },
                         onDragEnd = {
-                            if (!collapsed && dy > 24.dp.toPx()) onCollapsedChange(true)
-                            if (collapsed && dy < -24.dp.toPx()) onCollapsedChange(false)
+                            if (dy > 24.dp.toPx()) onCollapsedChange(true)
                         },
                     )
                 },
         ) {
             // expanded content
             if (c < 0.6f) {
+                // grabber: hints that the card can be swiped down into a ball
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 6.dp)
+                        .size(width = 36.dp, height = 5.dp)
+                        .graphicsLayer { alpha = (1f - c * 2.5f).coerceIn(0f, 1f) }
+                        .background(style.secondary.copy(alpha = 0.45f), CapsuleShape),
+                )
                 Row(
                     Modifier
                         .width(full)
@@ -145,7 +168,16 @@ fun InkPalette(
                         .size(BallSize)
                         .align(Alignment.Center)
                         .graphicsLayer { alpha = ((c - 0.4f) / 0.5f).coerceIn(0f, 1f) }
-                        .pointerInput(Unit) { detectTapGestures { onCollapsedChange(false) } },
+                        .pointerInput(Unit) { detectTapGestures { onCollapsedChange(false) } }
+                        .pointerInput(maxX, maxUp) {
+                            detectDragGestures { ch, d ->
+                                ch.consume()
+                                ball = Offset(
+                                    (ball.x + d.x).coerceIn(-maxX, maxX),
+                                    (ball.y + d.y).coerceIn(-maxUp, 0f),
+                                )
+                            }
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Canvas(
@@ -204,7 +236,27 @@ fun InkColorPanel(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Txt(ink.tool.label, style.content, size = 15.sp, weight = FontWeight.SemiBold)
-        if (ink.tool != InkTool.Eraser) {
+        if (ink.tool == InkTool.Eraser) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .background(style.press, CapsuleShape)
+                    .padding(3.dp),
+            ) {
+                listOf(false to "笔画橡皮擦", true to "像素橡皮擦").forEach { (px, label) ->
+                    val sel = ink.pixelEraser == px
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(if (sel) (if (style.dark) Color(0x33FFFFFF) else Color.White) else Color.Transparent, CapsuleShape)
+                            .pointerInput(px) { detectTapGestures { ink.pixelEraser = px } },
+                        contentAlignment = Alignment.Center,
+                    ) { Txt(label, if (sel) style.content else style.secondary, size = 14.sp, weight = if (sel) FontWeight.SemiBold else FontWeight.Normal) }
+                }
+            }
+        } else {
             InkSwatches.chunked(6).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     row.forEach { col ->
@@ -297,18 +349,6 @@ private fun DrawScope.drawTool(tool: InkTool, color: Int, style: GlassStyle) {
             bodyRect(h * 0.30f)
             drawRoundRect(ink, Offset(bx, h * 0.06f), Size(bodyW, h * 0.30f), CornerRadius(w * 0.22f))
             drawRoundRect(edge, Offset(bx, h * 0.06f), Size(bodyW, h * 0.30f), CornerRadius(w * 0.22f), style = Stroke(1f))
-        }
-        InkTool.Pencil -> {
-            bodyRect(bodyTop)
-            val wood = Path().apply {
-                moveTo(bx + 1f, bodyTop + 1f); lineTo(w / 2, h * 0.04f); lineTo(bx + bodyW - 1f, bodyTop + 1f); close()
-            }
-            drawPath(wood, Color(0xFFE9C9A0)); drawPath(wood, edge, style = Stroke(1f))
-            val lead = Path().apply {
-                moveTo(w / 2 - w * 0.13f, h * 0.15f); lineTo(w / 2, h * 0.04f); lineTo(w / 2 + w * 0.13f, h * 0.15f); close()
-            }
-            drawPath(lead, ink)
-            drawRect(ink, Offset(bx, h * 0.52f), Size(bodyW, h * 0.07f))
         }
     }
 }

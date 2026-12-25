@@ -113,6 +113,7 @@ fun PdfViewer(
     onInkNavigate: () -> Unit = {},
 ) {
     val inkOn = ink?.active == true
+    val view = androidx.compose.ui.platform.LocalView.current
     val painter = remember { InkPainter().apply { setDark(DarkMatrix) } }
     // Render generation of each cached page bitmap (see PdfDoc.editGen).
     val cacheGen = remember(doc) { HashMap<Int, Int>() }
@@ -233,7 +234,9 @@ fun PdfViewer(
                 )
             }
             .pointerInput(state, inkOn) {
-                if (inkOn && ink != null) inkGestures(state, fling, ink, density.density, onInkNavigate)
+                if (inkOn && ink != null) inkGestures(state, fling, ink, density.density, onInkNavigate) {
+                    view.performHapticFeedback(android.view.HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE)
+                }
                 else transformGestures(state, fling, density.density)
             }
             .drawBehind {
@@ -300,6 +303,12 @@ fun PdfViewer(
                             nc.restore()
                         }
                     }
+                }
+                // Pixel eraser: show its reach under the finger.
+                ink?.eraserAt?.let { c ->
+                    val r = ink.width(InkTool.Eraser) * density.density / 2f
+                    drawCircle(Color(0x33FFFFFF), r, c)
+                    drawCircle(Color(0x99808080), r, c, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5f * density.density))
                 }
                 val ms = matches()
                 if (ms.isNotEmpty() && !range.isEmpty()) {
@@ -437,6 +446,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.transfor
 /**
  * Markup mode: one finger draws (or erases) on the page under it; two fingers pan and zoom.
  * A second finger soon after the first turns the gesture into navigation and drops the stroke.
+ * Holding still mid-stroke snaps it into a straight line whose end then follows the finger.
  */
 private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestures(
     state: ViewerState,
@@ -444,8 +454,11 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
     ink: InkSession,
     density: Float,
     onNavigate: () -> Unit,
+    onSnap: () -> Unit,
 ) {
     val tracker = VelocityTracker()
+    val holdMs = 450L
+    val holdSlop = 5f * density
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         fling.stop()
@@ -457,8 +470,13 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
         var steps = 0
         var page = -1
         var lastCentroid = down.position
+        var anchor = down.position
+        var anchorTime = down.uptimeMillis
+        var lastPos = down.position
+        val pixel = ink.tool == InkTool.Eraser && ink.pixelEraser
 
         fun scaleOf(p: Int) = state.pageW * state.zoom / state.ptsW(p)
+        fun eraseR(p: Int) = ink.width(InkTool.Eraser) * density / 2f / scaleOf(p)
         fun toPage(pos: Offset, p: Int): Offset {
             val z = state.zoom
             val left = state.margin * z - state.offX
@@ -478,14 +496,28 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
             if (inside) {
                 page = p
                 val pt = toPage(down.position, p)
-                ink.begin(p, pt.x, pt.y)
+                if (pixel) ink.eraserAt = down.position
+                ink.begin(p, pt.x, pt.y, eraseR(p))
                 drawing = true
                 down.consume()
             }
         }
 
         while (true) {
-            val event = awaitPointerEvent()
+            // While drawing, wake up when the finger has rested long enough to snap the line.
+            val canSnap = drawing && !navigating && !ink.straight && ink.tool != InkTool.Eraser
+            val wait = holdMs - (android.os.SystemClock.uptimeMillis() - anchorTime)
+            val event = if (canSnap) withTimeoutOrNull(wait.coerceAtLeast(1L)) { awaitPointerEvent() } else awaitPointerEvent()
+            if (event == null) {
+                if (ink.liveLength() * scaleOf(page) > 18f * density) {
+                    val pt = toPage(lastPos, page)
+                    ink.straighten(pt.x, pt.y)
+                    onSnap()
+                } else {
+                    anchorTime = android.os.SystemClock.uptimeMillis()
+                }
+                continue
+            }
             val pressed = event.changes.count { it.pressed }
             if (!navigating && pressed >= 2 && (!drawing || steps < 10 || event.changes[0].uptimeMillis - down.uptimeMillis < 250)) {
                 if (drawing) ink.cancel()
@@ -506,15 +538,24 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
                 val ch = event.changes.firstOrNull { it.id == down.id }
                 if (ch != null && ch.pressed) {
                     val minStep = 1.2f * density / scaleOf(page)
-                    for (h in ch.historical) {
-                        val pt = toPage(h.position, page)
-                        ink.extend(pt.x, pt.y, minStep)
+                    val r = eraseR(page)
+                    if (!ink.straight) {
+                        for (h in ch.historical) {
+                            val pt = toPage(h.position, page)
+                            ink.extend(pt.x, pt.y, minStep, r)
+                        }
                     }
                     val pt = toPage(ch.position, page)
-                    ink.extend(pt.x, pt.y, minStep)
+                    ink.extend(pt.x, pt.y, minStep, r)
+                    if (pixel) ink.eraserAt = ch.position
+                    lastPos = ch.position
+                    if ((ch.position - anchor).getDistance() > holdSlop) {
+                        anchor = ch.position
+                        anchorTime = ch.uptimeMillis
+                    }
                     steps++
                     ch.consume()
-                } else if (ch == null || !ch.pressed) {
+                } else {
                     ink.end()
                     drawing = false
                 }
@@ -522,6 +563,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
             if (event.changes.none { it.pressed }) break
         }
         if (drawing) ink.end()
+        ink.eraserAt = null
         if (navigating) {
             if (state.zoom < state.minZoom) fling.settleZoom(state, lastCentroid)
             else {
