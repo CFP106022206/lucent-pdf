@@ -38,6 +38,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -741,17 +744,44 @@ private fun Reader(
             }
         }
 
-        // ---- lasso selection actions ----
+        // ---- lasso selection actions: float just above (or below) the selected strokes ----
+        var selBarSize by remember { mutableStateOf(IntSize.Zero) }
         AnimatedVisibility(
-            visible = ink.active && ink.selection.isNotEmpty() && !paletteCollapsed,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                .padding(bottom = BarGap * 2 + 76.dp),
-            enter = fadeIn(tween(160)) + androidx.compose.animation.scaleIn(initialScale = 0.85f),
-            exit = fadeOut(tween(120)) + androidx.compose.animation.scaleOut(targetScale = 0.85f),
+            visible = ink.active && ink.selection.isNotEmpty() && !ink.moving && !paletteCollapsed,
+            modifier = Modifier.fillMaxSize(),
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(120)),
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.fillMaxSize()) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .onSizeChanged { selBarSize = it }
+                    .offset {
+                        val r = ink.selectionBounds() ?: return@offset IntOffset.Zero
+                        val p = ink.selection[0].page
+                        val z = state.zoom
+                        val sx = state.pageW * z / state.ptsW(p)
+                        val sy = state.heights[p] * z / state.ptsH(p)
+                        val left = state.margin * z - state.offX
+                        val top = state.tops[p] * z - state.offY
+                        val gap = 14.dp.toPx()
+                        val bw = selBarSize.width.toFloat()
+                        val bh = selBarSize.height.toFloat()
+                        val minY = topInset + (8.dp + BarHeight + BarGap).toPx()
+                        val maxY = size.height - bottomInset - (BarGap * 2 + 76.dp).toPx() - bh
+                        val rTop = top + r.top * sy
+                        val rBottom = top + r.bottom * sy
+                        var y = rTop - gap - bh
+                        if (y < minY) y = rBottom + gap
+                        y = y.coerceIn(minY, maxOf(minY, maxY))
+                        val cx = left + (r.left + r.right) / 2 * sx
+                        val m = 12.dp.toPx()
+                        val x = (cx - bw / 2).coerceIn(m, maxOf(m, size.width - m - bw))
+                        IntOffset(x.roundToInt(), y.roundToInt())
+                    },
+            ) {
             ink.roundSelected?.round?.let { q ->
                 GlassBox(backdrop, style, Modifier.height(48.dp)) {
                     RadiusSlider(
@@ -764,6 +794,7 @@ private fun Reader(
                 ToolbarItem(style, Glyphs.Copy, ink::copySelection)
                 ToolbarItem(style, Glyphs.Trash, ink::deleteSelection, tint = Color(0xFFFF453A))
                 ToolbarItem(style, Glyphs.Close, ink::clearSelection)
+            }
             }
             }
         }

@@ -271,7 +271,7 @@ class InkSession {
     var selection by mutableStateOf<List<InkStroke>>(emptyList()); private set
     val xform = android.graphics.Matrix()
     var xformVersion by mutableIntStateOf(0); private set
-    var moving = false; private set
+    var moving by mutableStateOf(false); private set
     private var moveX = 0f
     private var moveY = 0f
     /** Scaling from a corner: the opposite corner stays put. NaN when moving. */
