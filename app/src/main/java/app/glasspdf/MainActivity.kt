@@ -2,7 +2,9 @@
 
 package app.glasspdf
 
+import android.app.Activity
 import android.content.Intent
+import android.view.WindowInsetsController
 import android.graphics.Color as AColor
 import android.net.Uri
 import android.os.Bundle
@@ -30,6 +32,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -50,6 +53,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -109,27 +113,41 @@ class MainActivity : ComponentActivity() {
 
 /** Soft gradient so glass on the non-document screens has something to refract. */
 @Composable
-private fun GlassBackground(backdrop: LayerBackdrop) {
+private fun GlassBackground(backdrop: LayerBackdrop, dark: Boolean) {
     Box(
         Modifier
             .fillMaxSize()
             .layerBackdrop(backdrop)
             .background(
                 Brush.linearGradient(
-                    listOf(Color(0xFF1B2A4A), Color(0xFF0B0B12), Color(0xFF2A1840)),
+                    if (dark) listOf(Color(0xFF1B2A4A), Color(0xFF0B0B12), Color(0xFF2A1840))
+                    else listOf(Color(0xFFD6E2F7), Color(0xFFF5F5F8), Color(0xFFE6DAF4)),
                 ),
             ),
     )
+}
+
+/** Follows the system light/dark setting: glass style plus status/navigation bar icon colour. */
+@Composable
+private fun systemStyle(): GlassStyle {
+    val dark = isSystemInDarkTheme()
+    val view = LocalView.current
+    LaunchedEffect(dark) {
+        val ctl = (view.context as? Activity)?.window?.insetsController ?: return@LaunchedEffect
+        val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        ctl.setSystemBarsAppearance(if (dark) 0 else mask, mask)
+    }
+    return if (dark) GlassStyle.Dark else GlassStyle.Light
 }
 
 @Composable
 private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) {
     val context = LocalContext.current
     val backdrop = rememberLayerBackdrop()
-    val style = GlassStyle.Dark
+    val style = systemStyle()
     var recents by remember { mutableStateOf(prefs.recents()) }
     Box(Modifier.fillMaxSize()) {
-        GlassBackground(backdrop)
+        GlassBackground(backdrop, style.dark)
         Column(
             Modifier
                 .fillMaxSize()
@@ -198,12 +216,12 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
 @Composable
 fun PasswordScreen(name: String, wrong: Boolean, onBack: () -> Unit, onSubmit: (String) -> Unit) {
     val backdrop = rememberLayerBackdrop()
-    val style = GlassStyle.Dark
+    val style = systemStyle()
     var text by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     Box(Modifier.fillMaxSize()) {
-        GlassBackground(backdrop)
+        GlassBackground(backdrop, style.dark)
         Column(
             Modifier
                 .align(Alignment.Center)
@@ -246,9 +264,9 @@ fun PasswordScreen(name: String, wrong: Boolean, onBack: () -> Unit, onSubmit: (
 @Composable
 fun MessageScreen(title: String, message: String, onBack: () -> Unit) {
     val backdrop = rememberLayerBackdrop()
-    val style = GlassStyle.Dark
+    val style = systemStyle()
     Box(Modifier.fillMaxSize()) {
-        GlassBackground(backdrop)
+        GlassBackground(backdrop, style.dark)
         Column(
             Modifier
                 .align(Alignment.Center)

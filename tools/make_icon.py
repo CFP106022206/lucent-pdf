@@ -61,8 +61,8 @@ def blur(arr, sigma):
 
 
 # ---------------------------------------------------------------- background
-top = np.array([0.400, 0.360, 0.520])     # muted lavender-purple, low saturation
-bottom = np.array([0.270, 0.238, 0.365])
+top = np.array([0.300, 0.215, 0.470])     # purple, moderately saturated
+bottom = np.array([0.170, 0.115, 0.285])
 img = top * (1 - yy[..., None]) + bottom * yy[..., None]
 # cool halo behind the page, like the soft light around the object in the reference
 halo = np.exp(-(((xx - 0.50) / 0.30) ** 2 + ((yy - 0.50) / 0.34) ** 2))
