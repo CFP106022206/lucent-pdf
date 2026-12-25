@@ -72,13 +72,13 @@ tile = sd_round_rect(0.5, 0.5, 0.335, 0.335, 0.11)
 img = over(img, (1, 1, 1), np.exp(-np.maximum(-tile, 0) / 0.018) * (tile < 0) * 0.07)
 
 # ---------------------------------------------------------------- glass PDF page
-cx, cy, hx, hy, rr = 0.500, 0.500, 0.140, 0.185, 0.030
+cx, cy, hx, hy, rr = 0.500, 0.500, 0.160, 0.210, 0.034
 left, right, topy = cx - hx, cx + hx, cy - hy
-ear = 0.070
+ear = 0.093
 page = sd_round_rect(cx, cy, hx, hy, rr)
 # dog-ear: cut the triangle above the diagonal (right-ear, top) → (right, top+ear)
 diag = ((xx - (right - ear)) - (yy - topy)) / np.sqrt(2)  # >0 above the diagonal
-page = smax(page, diag, 0.030)  # rounded cut: no sharp points where the fold meets the edges
+page = smax(page, diag, 0.034)  # the paper rolls over here: round where the fold meets the edges
 cover = aa(page)
 
 # shadow under the page
@@ -91,20 +91,19 @@ inside = np.maximum(-page, 0)
 body = 0.10 + 0.08 * (1 - (yy - topy) / (2 * hy)).clip(0, 1) + 0.22 * np.exp(-inside / 0.014)
 img = over(img, (0.97, 0.87, 0.76), cover * body)  # paper: a faint warm orange
 # folded corner
-# the flap: flat paper curling up — a circular segment between the crease (chord A→B) and an arc
-# that bulges toward the inner corner C. No glass effects on it, just a flat fill and a soft shadow.
-ax_, ay_ = right - ear, topy                 # A: on the top edge
-bx_, by_ = right, topy + ear                 # B: on the right edge
-mx_, my_ = (ax_ + bx_) / 2, (ay_ + by_) / 2  # chord midpoint
-n_x, n_y = -1 / np.sqrt(2), 1 / np.sqrt(2)   # unit normal toward C
-chord = ear * np.sqrt(2)
-sag = 0.78 * ear / np.sqrt(2)                # how far the curl bulges toward C
-rho = (chord ** 2 / 4 + sag ** 2) / (2 * sag)
-ccx, ccy = mx_ - n_x * (rho - sag), my_ - n_y * (rho - sag)
-flap_sd = smax(np.hypot(xx - ccx, yy - ccy) - rho, -((xx - mx_) * n_x + (yy - my_) * n_y), 0.010)
+# the flap: the corner folded over along the diagonal (like the photo): its two outer edges are now
+# vertical (from the top edge) and horizontal (from the right edge), meeting in a softly rounded tip
+# down-left. The fold itself is a roll, not a crease: shaded darker where the paper turns over.
+# Flat paper, no glass effects.
+flap_sd = smax(smax((right - ear) - xx, yy - (topy + ear), 0.012), diag, 0.004)
+flap_sd = np.maximum(flap_sd, page)          # clipped by the rounded roll of the page outline
 fold = aa(flap_sd)
-img = over(img, (0, 0, 0), np.roll(np.roll(blur(fold, W * 0.008), int(W * 0.006), 0), -int(W * 0.004), 1) * 0.35 * (1 - fold))
-img = over(img, (0.90, 0.82, 0.73), fold * 0.80)
+# cast shadow on the page, down-left of the flap
+fshadow = np.roll(np.roll(blur(fold, W * 0.007), int(W * 0.007), 0), -int(W * 0.006), 1)
+img = over(img, (0, 0, 0), fshadow * 0.40 * (1 - fold) * cover)
+roll = smooth(0.0, 0.040, -diag)             # 0 at the fold → 1 towards the tip
+img = over(img, (0.93, 0.86, 0.78) * (0.70 + 0.28 * roll[..., None]), fold * 0.92)
+img = over(img, (1, 1, 1), np.exp(-np.abs(diag + 0.004) * W / 3.0) * fold * 0.18)  # soft sheen on the roll
 
 # crisp rim + glow
 rim = np.exp(-np.abs(page) * W / 2.2)
@@ -113,8 +112,8 @@ img = over(img, (1.0, 0.86, 0.72), blur(rim, W * 0.006) * 0.35)
 
 
 # text lines (frosted bars) — they run under the lens so the refraction shows
-for i, (y, w) in enumerate([(cy + 0.045, 0.200), (cy + 0.085, 0.200), (cy + 0.125, 0.200), (cy + 0.165, 0.140)]):
-    bar = sd_round_rect(left + 0.045 + w / 2, y, w / 2, 0.0085, 0.0085)
+for i, (y, w) in enumerate([(cy + 0.050, 0.230), (cy + 0.096, 0.230), (cy + 0.142, 0.230), (cy + 0.188, 0.160)]):
+    bar = sd_round_rect(left + 0.050 + w / 2, y, w / 2, 0.0095, 0.0095)
     img = over(img, (0.99, 0.91, 0.82), aa(bar) * 0.30)
 
 # glowing "PDF" mark (the accent colour, like the green logo in the reference)
@@ -124,7 +123,7 @@ for path in ["/System/Library/Fonts/SFNSRounded.ttf", "/System/Library/Fonts/SFN
              "/System/Library/Fonts/Helvetica.ttc", "/Library/Fonts/Arial Bold.ttf"]:
     if os.path.exists(path):
         try:
-            font = ImageFont.truetype(path, int(W * 0.068))
+            font = ImageFont.truetype(path, int(W * 0.078))
             try:
                 font.set_variation_by_name("Bold")
             except Exception:
@@ -135,14 +134,14 @@ for path in ["/System/Library/Fonts/SFNSRounded.ttf", "/System/Library/Fonts/SFN
 d = ImageDraw.Draw(mark)
 text = "PDF"
 tb = d.textbbox((0, 0), text, font=font)
-d.text((cx * W - (tb[2] - tb[0]) / 2 - tb[0], (cy - 0.105) * W - (tb[3] - tb[1]) / 2 - tb[1]), text, fill=255, font=font)
+d.text((cx * W - (tb[2] - tb[0]) / 2 - tb[0], (cy - 0.072) * W - (tb[3] - tb[1]) / 2 - tb[1]), text, fill=255, font=font)
 m = np.asarray(mark, np.float32) / 255
-accent = np.array([0.16, 0.94, 0.88])  # cyan, a touch toward green
+accent = np.array([0.14, 0.95, 0.74])  # green-cyan
 img = over(img, accent, blur(m, W * 0.012) * 0.55)
 img = over(img, accent * 0.6 + 0.4, m * 0.95)
 
 # ---------------------------------------------------------------- liquid-glass lens
-lx, ly, R = 0.630, 0.640, 0.110
+lx, ly, R = 0.642, 0.652, 0.114
 dx, dy = xx - lx, yy - ly
 r = np.hypot(dx, dy) / R
 inside_lens = r < 1.0
