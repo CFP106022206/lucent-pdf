@@ -490,8 +490,8 @@ private fun Reader(
                         ) {
                             val v = menuAnim.value
                             val button = BarHeight.toPx()
-                            val w = size.width.coerceAtLeast(1f)
-                            val h = size.height.coerceAtLeast(1f)
+                            val w = this.size.width.coerceAtLeast(1f)
+                            val h = this.size.height.coerceAtLeast(1f)
                             transformOrigin = TransformOrigin(1f, 0f)
                             scaleX = lerp(button / w, 1f, v)
                             scaleY = lerp(button / h, 1f, v)
