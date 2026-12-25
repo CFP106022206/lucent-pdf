@@ -105,12 +105,18 @@ fun PdfViewer(
     currentMatch: () -> Int,
     onTap: () -> Unit,
     modifier: Modifier = Modifier,
+    sampler: ContentSampler? = null,
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val cache = remember(doc) { mutableStateMapOf<Int, ImageBitmap>() }
     var tiles by remember(doc) { mutableStateOf<List<DetailTile>>(emptyList()) }
     val fling = remember { FlingController(scope) }
+    if (sampler != null) {
+        sampler.state = state
+        sampler.cache = cache
+        sampler.dark = dark
+    }
 
     // Base renders: one screen-width bitmap per page, visible pages first, then 2 either side.
     LaunchedEffect(doc, state) {

@@ -21,6 +21,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.LayerBackdrop
@@ -28,6 +32,8 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.highlight.HighlightStyle
 import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
@@ -45,16 +51,16 @@ data class GlassStyle(
     companion object {
         val Light = GlassStyle(
             dark = false,
-            tint = Color(0x40F4F4F8),
-            panelTint = Color(0xB8F2F2F6),
+            tint = Color(0x26F4F4F8),
+            panelTint = Color(0xA6F2F2F6),
             content = Color(0xFF111114),
             secondary = Color(0x99111114),
             separator = Color(0x22000000),
         )
         val Dark = GlassStyle(
             dark = true,
-            tint = Color(0x4D2A2A2E),
-            panelTint = Color(0xB01E1E22),
+            tint = Color(0x262A2A2E),
+            panelTint = Color(0x9E1E1E22),
             content = Color(0xFFF5F5F7),
             secondary = Color(0x99F5F5F7),
             separator = Color(0x26FFFFFF),
@@ -64,30 +70,70 @@ data class GlassStyle(
 
 val CapsuleShape: Shape = Capsule()
 
-/** Small floating glass: refracting lens edge + light blur, like iOS 26 controls. */
+/** Set by the reader so glass can see how bright the page under it is. */
+val LocalContentSampler = staticCompositionLocalOf<ContentSampler?> { null }
+
+/** Edge highlight like iOS 26: light from above, so the top and bottom rims shine, sides stay dim. */
+private val RimHighlight = Highlight(
+    width = 0.8.dp,
+    blurRadius = 0.6.dp,
+    alpha = 0.55f,
+    style = HighlightStyle.Default(color = Color.White.copy(alpha = 0.5f), angle = 90f, falloff = 2f),
+)
+private val PanelHighlight = RimHighlight.copy(width = 0.7.dp)
+
+private class Bounds { var rect: Rect = Rect.Zero }
+
+/**
+ * Small floating glass: wide refracting rim (with a hint of dispersion), almost no blur, and a film
+ * that adapts to what is underneath (darker over white, lighter over black).
+ */
+@Composable
 fun Modifier.glass(
     backdrop: LayerBackdrop,
     style: GlassStyle,
     shape: Shape = CapsuleShape,
     scale: () -> Float = { 1f },
-): Modifier = drawBackdrop(
-    backdrop = backdrop,
-    shape = { shape },
-    effects = {
-        vibrancy()
-        blur(2.dp.toPx())
-        lens(14.dp.toPx(), 28.dp.toPx())
-    },
-    shadow = { Shadow(radius = 16.dp, color = Color.Black.copy(alpha = if (style.dark) 0.35f else 0.12f)) },
-    layerBlock = {
-        val s = scale()
-        scaleX = s
-        scaleY = s
-    },
-    onDrawSurface = { drawRect(style.tint) },
-)
+): Modifier {
+    val bounds = remember { Bounds() }
+    val sampler = LocalContentSampler.current
+    return this
+        .onGloballyPositioned { bounds.rect = it.boundsInRoot() }
+        .drawBackdrop(
+            backdrop = backdrop,
+            shape = { shape },
+            effects = {
+                vibrancy()
+                blur(1.dp.toPx())
+                // iOS bends only a narrow band at the rim; the middle stays flat (no depth effect).
+                lens(
+                    refractionHeight = 11.dp.toPx(),
+                    refractionAmount = 30.dp.toPx(),
+                    depthEffect = false,
+                    chromaticAberration = true,
+                )
+            },
+            highlight = { RimHighlight },
+            shadow = { Shadow(radius = 16.dp, color = Color.Black.copy(alpha = if (style.dark) 0.35f else 0.12f)) },
+            layerBlock = {
+                val s = scale()
+                scaleX = s
+                scaleY = s
+            },
+            onDrawSurface = {
+                drawRect(style.tint)
+                val lum = sampler?.luminance(bounds.rect)
+                if (lum != null) {
+                    val darkFilm = smoothstep(0.70f, 0.97f, lum) * 0.13f
+                    if (darkFilm > 0.004f) drawRect(Color.Black.copy(alpha = darkFilm))
+                    val lightFilm = (1f - smoothstep(0.04f, 0.20f, lum)) * 0.07f
+                    if (lightFilm > 0.004f) drawRect(Color.White.copy(alpha = lightFilm))
+                }
+            },
+        )
+}
 
-/** Large glass for menus / sheets: heavier blur so text on top stays readable. */
+/** Large glass for menus / sheets: more blur than the buttons so text on top stays readable. */
 fun Modifier.glassPanel(
     backdrop: LayerBackdrop,
     style: GlassStyle,
@@ -98,9 +144,10 @@ fun Modifier.glassPanel(
     shape = { shape },
     effects = {
         vibrancy()
-        blur(20.dp.toPx())
-        lens(20.dp.toPx(), 40.dp.toPx())
+        blur(12.dp.toPx())
+        lens(16.dp.toPx(), 36.dp.toPx(), depthEffect = false, chromaticAberration = true)
     },
+    highlight = { PanelHighlight },
     shadow = { Shadow(radius = 28.dp, color = Color.Black.copy(alpha = if (style.dark) 0.45f else 0.18f)) },
     layerBlock = layer,
     onDrawSurface = { drawRect(style.panelTint) },
