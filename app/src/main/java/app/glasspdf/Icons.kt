@@ -57,17 +57,19 @@ object Glyphs {
     /** iOS "square.and.arrow.up": rounded box open at the top, arrow rising out of it. */
     val Share = icon("share") {
         stroke(1.8f) {
-            moveTo(9f, 9.5f); lineTo(8.2f, 9.5f)
-            arcTo(2.2f, 2.2f, 0f, false, false, 6f, 11.7f)
-            lineTo(6f, 19.3f)
-            arcTo(2.2f, 2.2f, 0f, false, false, 8.2f, 21.5f)
-            lineTo(15.8f, 21.5f)
-            arcTo(2.2f, 2.2f, 0f, false, false, 18f, 19.3f)
-            lineTo(18f, 11.7f)
-            arcTo(2.2f, 2.2f, 0f, false, false, 15.8f, 9.5f)
-            lineTo(15f, 9.5f)
-            moveTo(12f, 2.6f); lineTo(12f, 14.6f)
-            moveTo(8.7f, 5.9f); lineTo(12f, 2.6f); lineTo(15.3f, 5.9f)
+            // wide rounded box, open at the top just around the arrow
+            moveTo(9.6f, 9.3f); lineTo(8.6f, 9.3f)
+            arcTo(3f, 3f, 0f, false, false, 5.6f, 12.3f)
+            lineTo(5.6f, 18.5f)
+            arcTo(3f, 3f, 0f, false, false, 8.6f, 21.5f)
+            lineTo(15.4f, 21.5f)
+            arcTo(3f, 3f, 0f, false, false, 18.4f, 18.5f)
+            lineTo(18.4f, 12.3f)
+            arcTo(3f, 3f, 0f, false, false, 15.4f, 9.3f)
+            lineTo(14.4f, 9.3f)
+            // arrow
+            moveTo(12f, 2.7f); lineTo(12f, 14.6f)
+            moveTo(8.3f, 6.4f); lineTo(12f, 2.7f); lineTo(15.7f, 6.4f)
         }
     }
 

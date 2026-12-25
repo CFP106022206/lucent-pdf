@@ -253,7 +253,7 @@ private fun Reader(
     LaunchedEffect(menuOpen) {
         menuAnim.animateTo(
             if (menuOpen) 1f else 0f,
-            if (menuOpen) spring(dampingRatio = 0.7f, stiffness = 340f) else spring(dampingRatio = 1f, stiffness = 650f),
+            if (menuOpen) spring(dampingRatio = 0.55f, stiffness = 300f) else spring(dampingRatio = 1f, stiffness = 650f),
         )
     }
     val menuVisible by remember { derivedStateOf { menuOpen || menuAnim.value > 0.001f } }

@@ -55,7 +55,7 @@ data class GlassStyle(
     companion object {
         val Light = GlassStyle(
             dark = false,
-            tint = Color(0x26F4F4F8),
+            tint = Color(0x1AF4F4F8),
             panelTint = Color(0x8CF2F2F6),
             content = Color(0xFF111114),
             secondary = Color(0x99111114),
@@ -63,7 +63,7 @@ data class GlassStyle(
         )
         val Dark = GlassStyle(
             dark = true,
-            tint = Color(0x262A2A2E),
+            tint = Color(0x1C2A2A2E),
             panelTint = Color(0x851E1E22),
             content = Color(0xFFF5F5F7),
             secondary = Color(0x99F5F5F7),
@@ -131,7 +131,7 @@ fun Modifier.glass(
             shape = { shape },
             effects = {
                 vibrancy()
-                blur(1.dp.toPx())
+                blur(0.5.dp.toPx())
                 // iOS bends only a narrow band at the rim; the middle stays flat (no depth effect).
                 lens(
                     refractionHeight = 11.dp.toPx(),
