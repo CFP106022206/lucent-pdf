@@ -372,21 +372,23 @@ private fun Reader(
             ) {
                 GlassIconButton(backdrop, style, Glyphs.Back, onBack)
                 Spacer(Modifier.width(10.dp))
-                GlassBox(
-                    backdrop, style,
-                    Modifier
-                        .weight(1f, fill = false)
-                        .height(BarHeight)
-                        .clickable { infoOpen = true },
-                ) {
-                    Txt(
-                        basics.name.removeSuffix(".pdf").removeSuffix(".PDF"),
-                        style.content,
-                        Modifier.padding(horizontal = 18.dp),
-                        size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1,
-                    )
+                // Title takes all the room between the two buttons, but only as wide as it needs.
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    GlassBox(
+                        backdrop, style,
+                        Modifier
+                            .height(BarHeight)
+                            .clickable { infoOpen = true },
+                    ) {
+                        Txt(
+                            basics.name.removeSuffix(".pdf").removeSuffix(".PDF"),
+                            style.content,
+                            Modifier.padding(horizontal = 18.dp),
+                            size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1,
+                        )
+                    }
                 }
-                Spacer(Modifier.weight(1f).widthIn(min = 10.dp))
+                Spacer(Modifier.width(10.dp))
                 GlassIconButton(backdrop, style, Glyphs.More, { menuOpen = true })
             }
         }
