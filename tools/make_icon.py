@@ -61,12 +61,12 @@ def blur(arr, sigma):
 
 
 # ---------------------------------------------------------------- background
-top = np.array([0.080, 0.083, 0.094])
-bottom = np.array([0.030, 0.031, 0.036])
+top = np.array([0.050, 0.051, 0.056])
+bottom = np.array([0.016, 0.016, 0.018])
 img = top * (1 - yy[..., None]) + bottom * yy[..., None]
 # cool halo behind the page, like the soft light around the object in the reference
 halo = np.exp(-(((xx - 0.50) / 0.30) ** 2 + ((yy - 0.50) / 0.34) ** 2))
-img = over(img, (0.70, 0.73, 0.80), halo * 0.08)
+img = over(img, (0.78, 0.76, 0.74), halo * 0.07)
 # faint frosted tile rim where launchers usually cut the icon (soft, so any mask shape is fine)
 tile = sd_round_rect(0.5, 0.5, 0.335, 0.335, 0.11)
 img = over(img, (1, 1, 1), np.exp(-np.maximum(-tile, 0) / 0.018) * (tile < 0) * 0.07)
@@ -89,26 +89,33 @@ img = over(img, (0, 0, 0), shadow * 0.45)
 # frosted body: brighter towards the rim (light scattering in the glass), a touch brighter on top
 inside = np.maximum(-page, 0)
 body = 0.10 + 0.08 * (1 - (yy - topy) / (2 * hy)).clip(0, 1) + 0.22 * np.exp(-inside / 0.014)
-img = over(img, (0.86, 0.89, 0.95), cover * body)
+img = over(img, (0.97, 0.87, 0.76), cover * body)  # paper: a faint warm orange
 # folded corner
-# the flap: a soft rounded curl below the diagonal, brightest along the crease (it rolls toward us)
-flap_sd = smax(smax(diag, (right - ear) - xx, 0.022), yy - (topy + ear), 0.022) + 0.004
+# the flap: flat paper curling up — a circular segment between the crease (chord A→B) and an arc
+# that bulges toward the inner corner C. No glass effects on it, just a flat fill and a soft shadow.
+ax_, ay_ = right - ear, topy                 # A: on the top edge
+bx_, by_ = right, topy + ear                 # B: on the right edge
+mx_, my_ = (ax_ + bx_) / 2, (ay_ + by_) / 2  # chord midpoint
+n_x, n_y = -1 / np.sqrt(2), 1 / np.sqrt(2)   # unit normal toward C
+chord = ear * np.sqrt(2)
+sag = 0.78 * ear / np.sqrt(2)                # how far the curl bulges toward C
+rho = (chord ** 2 / 4 + sag ** 2) / (2 * sag)
+ccx, ccy = mx_ - n_x * (rho - sag), my_ - n_y * (rho - sag)
+flap_sd = smax(np.hypot(xx - ccx, yy - ccy) - rho, -((xx - mx_) * n_x + (yy - my_) * n_y), 0.010)
 fold = aa(flap_sd)
-curl = np.clip(-diag / (ear * 0.72), 0, 1)              # 0 at the crease → 1 at the flap's far corner
-flap_light = 0.48 - 0.26 * curl ** 0.8
-img = over(img, (0, 0, 0), blur(fold, W * 0.007) * 0.28 * (1 - fold))  # flap casts a little shadow
-img = over(img, (0.94, 0.96, 1.0), fold * flap_light)
-img = over(img, (1, 1, 1), np.exp(-np.abs(flap_sd) * W / 2.2) * 0.40)
+img = over(img, (0, 0, 0), np.roll(np.roll(blur(fold, W * 0.008), int(W * 0.006), 0), -int(W * 0.004), 1) * 0.35 * (1 - fold))
+img = over(img, (0.90, 0.82, 0.73), fold * 0.80)
+
 # crisp rim + glow
 rim = np.exp(-np.abs(page) * W / 2.2)
 img = over(img, (1, 1, 1), rim * 0.55)
-img = over(img, (0.80, 0.86, 1.0), blur(rim, W * 0.006) * 0.35)
+img = over(img, (1.0, 0.86, 0.72), blur(rim, W * 0.006) * 0.35)
 
 
 # text lines (frosted bars) — they run under the lens so the refraction shows
 for i, (y, w) in enumerate([(cy + 0.045, 0.200), (cy + 0.085, 0.200), (cy + 0.125, 0.200), (cy + 0.165, 0.140)]):
     bar = sd_round_rect(left + 0.045 + w / 2, y, w / 2, 0.0085, 0.0085)
-    img = over(img, (0.93, 0.95, 1.0), aa(bar) * 0.30)
+    img = over(img, (0.99, 0.91, 0.82), aa(bar) * 0.30)
 
 # glowing "PDF" mark (the accent colour, like the green logo in the reference)
 mark = Image.new("L", (W, W), 0)
@@ -130,7 +137,7 @@ text = "PDF"
 tb = d.textbbox((0, 0), text, font=font)
 d.text((cx * W - (tb[2] - tb[0]) / 2 - tb[0], (cy - 0.105) * W - (tb[3] - tb[1]) / 2 - tb[1]), text, fill=255, font=font)
 m = np.asarray(mark, np.float32) / 255
-accent = np.array([0.20, 0.90, 1.0])  # cyan
+accent = np.array([0.16, 0.94, 0.88])  # cyan, a touch toward green
 img = over(img, accent, blur(m, W * 0.012) * 0.55)
 img = over(img, accent * 0.6 + 0.4, m * 0.95)
 
