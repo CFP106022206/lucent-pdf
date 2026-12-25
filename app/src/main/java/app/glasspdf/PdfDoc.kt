@@ -203,9 +203,8 @@ class PdfDoc private constructor(
                 PdfDoc(pfd, renderer, password, password != null || hasEncryptDict(pfd))
             }
 
-        /** Set when page annotations take PDF user space (origin bottom-left) rather than top-left. */
-        @Volatile
-        internal var INK_FLIP_Y = false
+        /** Page annotations take top-left page coordinates (verified on API 37); kept for clarity. */
+        private const val INK_FLIP_Y = false
 
         private fun seekablePfd(context: Context, uri: Uri): ParcelFileDescriptor {
             val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: error("无法打开文件")

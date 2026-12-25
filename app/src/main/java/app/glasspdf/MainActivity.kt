@@ -76,10 +76,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val launchUri = intentUri(intent)
-        if (intent?.getBooleanExtra("inkSelfTest", false) == true && launchUri != null) {
-            inkSelfTest(launchUri)
-            return
-        }
         setContent {
             val prefs = remember { Prefs(this) }
             var current by remember { mutableStateOf(launchUri) }
@@ -111,33 +107,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    /** Debug: writes test strokes with both coordinate conventions to the app's external files dir. */
-    private fun inkSelfTest(uri: Uri) {
-        val app = applicationContext
-        Thread {
-            val log = StringBuilder()
-            for (flip in listOf(false, true)) {
-                runCatching {
-                    kotlinx.coroutines.runBlocking {
-                        val doc = PdfDoc.open(app, uri, null)
-                        PdfDoc.INK_FLIP_Y = flip
-                        val strokes = listOf(
-                            InkStroke(0, InkTool.Pen, 0xFFFF3B30.toInt(), 3f, floatArrayOf(60f, 60f, 130f, 90f, 200f, 120f)),
-                            InkStroke(0, InkTool.Highlighter, 0xFFFFD60A.toInt(), 14f, floatArrayOf(60f, 160f, 260f, 160f)),
-                        )
-                        val out = java.io.File(app.getExternalFilesDir(null), "selftest_${if (flip) "flip" else "noflip"}.pdf")
-                        doc.saveInk(app, strokes, uri, Uri.fromFile(out))
-                        doc.close()
-                        log.append("flip=$flip ok ${out.length()}\n")
-                    }
-                }.onFailure { log.append("flip=$flip FAIL $it\n") }
-            }
-            PdfDoc.INK_FLIP_Y = false
-            java.io.File(app.getExternalFilesDir(null), "selftest.log").writeText(log.toString())
-        }.start()
-        finish()
     }
 
     private fun intentUri(intent: Intent?): Uri? = when (intent?.action) {
