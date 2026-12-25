@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.nativeCanvas
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -70,7 +71,7 @@ private const val CACHE_BUDGET_BYTES = 160L * 1024 * 1024
 private const val DETAIL_MIN_ZOOM = 1.15f
 
 /** Inverts lightness but keeps hues (invert, then rotate hue 180°), slightly softened. */
-val DarkPageFilter: ColorFilter = run {
+val DarkMatrix: FloatArray = run {
     val invert = floatArrayOf(
         -1f, 0f, 0f, 0f, 255f,
         0f, -1f, 0f, 0f, 255f,
@@ -93,8 +94,10 @@ val DarkPageFilter: ColorFilter = run {
             m[r * 5 + c] = if (r < 3) v * soften else v
         }
     }
-    ColorFilter.colorMatrix(ColorMatrix(m))
+    m
 }
+
+val DarkPageFilter: ColorFilter = ColorFilter.colorMatrix(ColorMatrix(DarkMatrix))
 
 @Composable
 fun PdfViewer(
@@ -106,11 +109,18 @@ fun PdfViewer(
     onTap: () -> Unit,
     modifier: Modifier = Modifier,
     sampler: ContentSampler? = null,
+    ink: InkSession? = null,
+    onInkNavigate: () -> Unit = {},
 ) {
+    val inkOn = ink?.active == true
+    val painter = remember { InkPainter().apply { setDark(DarkMatrix) } }
+    // Render generation of each cached page bitmap (see PdfDoc.editGen).
+    val cacheGen = remember(doc) { HashMap<Int, Int>() }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val cache = remember(doc) { mutableStateMapOf<Int, ImageBitmap>() }
     var tiles by remember(doc) { mutableStateOf<List<DetailTile>>(emptyList()) }
+    var tilesGen by remember(doc) { mutableStateOf(0) }
     val fling = remember { FlingController(scope) }
     if (sampler != null) {
         sampler.state = state
@@ -120,17 +130,18 @@ fun PdfViewer(
 
     // Base renders: one screen-width bitmap per page, visible pages first, then 2 either side.
     LaunchedEffect(doc, state) {
-        snapshotFlow { if (state.isReady) state.visibleRange() to state.layoutVersion else null }
+        snapshotFlow { if (state.isReady) Triple(state.visibleRange(), state.layoutVersion, doc.editGen) else null }
             .distinctUntilChanged()
             .collectLatest { key ->
                 val range = key?.first ?: return@collectLatest
+                val gen = key.third
                 if (range.isEmpty()) return@collectLatest
                 val w = state.pageW.roundToInt().coerceIn(1, 2400)
                 // Drop renders whose aspect no longer matches (real page size arrived, rotation).
                 cache.keys.toList().forEach { i ->
                     val b = cache[i] ?: return@forEach
                     val h = (state.heights[i] * w / state.pageW).roundToInt()
-                    if (b.width != w || abs(b.height - h) > 2) cache.remove(i)
+                    if (b.width != w || abs(b.height - h) > 2) { cache.remove(i); cacheGen.remove(i) }
                 }
                 val order = buildList {
                     addAll(range)
@@ -140,10 +151,13 @@ fun PdfViewer(
                     }
                 }
                 for (i in order) {
-                    if (cache[i] != null) continue
+                    if (cache[i] != null && (cacheGen[i] ?: 0) >= gen) continue
                     val h = (state.heights[i] * w / state.pageW).roundToInt().coerceIn(1, 8000)
                     val bmp = withContext(NonCancellable) { doc.renderFull(i, w, h) }
+                    // Old bitmap stays up until the new one is ready: no flash after a save.
                     cache[i] = bmp.asImageBitmap()
+                    cacheGen[i] = gen
+                    ink?.pruneSaved(i, gen)
                     evict(cache, range)
                     currentCoroutineContext().ensureActive()
                 }
@@ -155,9 +169,10 @@ fun PdfViewer(
     LaunchedEffect(doc, state) {
         snapshotFlow {
             if (!state.isReady) null
-            else listOf(state.zoom, state.offX, state.offY, state.layoutVersion.toFloat())
+            else listOf(state.zoom, state.offX, state.offY, state.layoutVersion.toFloat(), doc.editGen.toFloat())
         }.collectLatest { key ->
             if (key == null) return@collectLatest
+            if (tilesGen != doc.editGen) { tiles = emptyList(); tilesGen = doc.editGen }
             val z = state.zoom
             if (z < DETAIL_MIN_ZOOM) {
                 if (tiles.isNotEmpty()) tiles = emptyList()
@@ -202,7 +217,8 @@ fun PdfViewer(
 
     Spacer(
         modifier
-            .pointerInput(state) {
+            .pointerInput(state, inkOn) {
+                if (inkOn) return@pointerInput
                 detectTapGestures(
                     onTap = { onTap() },
                     onDoubleTap = { p ->
@@ -216,7 +232,10 @@ fun PdfViewer(
                     },
                 )
             }
-            .pointerInput(state) { transformGestures(state, fling, density.density) }
+            .pointerInput(state, inkOn) {
+                if (inkOn && ink != null) inkGestures(state, fling, ink, density.density, onInkNavigate)
+                else transformGestures(state, fling, density.density)
+            }
             .drawBehind {
                 drawRect(bg)
                 if (!state.isReady) return@drawBehind
@@ -259,6 +278,27 @@ fun PdfViewer(
                             filterQuality = FilterQuality.Low,
                             colorFilter = filter,
                         )
+                    }
+                    if (ink != null) {
+                        ink.liveVersion
+                        val strokes = ink.strokes
+                        val live = ink.livePage == i
+                        if (live || strokes.any { it.page == i }) {
+                            val nc = drawContext.canvas.nativeCanvas
+                            nc.save()
+                            nc.clipRect(left, top, left + w, top + h)
+                            nc.translate(left, top)
+                            nc.scale(w / state.ptsW(i), h / state.ptsH(i))
+                            val g = cacheGen[i] ?: 0
+                            for (st in strokes) {
+                                if (st.page != i || (st.savedGen != 0 && g >= st.savedGen)) continue
+                                painter.draw(nc, st.path, st.tool, st.color, st.width, dark)
+                            }
+                            if (live && ink.tool != InkTool.Eraser) {
+                                painter.draw(nc, ink.livePath, ink.tool, ink.color(), ink.width(), dark)
+                            }
+                            nc.restore()
+                        }
                     }
                 }
                 val ms = matches()
@@ -387,6 +427,104 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.transfor
             if (state.zoom < state.minZoom) {
                 fling.settleZoom(state, lastCentroid)
             } else {
+                val v = tracker.calculateVelocity()
+                fling.fling(state, -v.x, -v.y, density)
+            }
+        }
+    }
+}
+
+/**
+ * Markup mode: one finger draws (or erases) on the page under it; two fingers pan and zoom.
+ * A second finger soon after the first turns the gesture into navigation and drops the stroke.
+ */
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestures(
+    state: ViewerState,
+    fling: FlingController,
+    ink: InkSession,
+    density: Float,
+    onNavigate: () -> Unit,
+) {
+    val tracker = VelocityTracker()
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        fling.stop()
+        tracker.resetTracking()
+        var virtual = Offset.Zero
+        tracker.addPosition(down.uptimeMillis, virtual)
+        var navigating = false
+        var drawing = false
+        var steps = 0
+        var page = -1
+        var lastCentroid = down.position
+
+        fun scaleOf(p: Int) = state.pageW * state.zoom / state.ptsW(p)
+        fun toPage(pos: Offset, p: Int): Offset {
+            val z = state.zoom
+            val left = state.margin * z - state.offX
+            val top = state.tops[p] * z - state.offY
+            val x = (pos.x - left) / (state.pageW * z / state.ptsW(p))
+            val y = (pos.y - top) / (state.heights[p] * z / state.ptsH(p))
+            return Offset(x.coerceIn(0f, state.ptsW(p)), y.coerceIn(0f, state.ptsH(p)))
+        }
+
+        run {
+            val z = state.zoom
+            val p = state.pageAtDocY((down.position.y + state.offY) / z)
+            val left = state.margin * z - state.offX
+            val top = state.tops[p] * z - state.offY
+            val inside = down.position.x in left..(left + state.pageW * z) &&
+                down.position.y in top..(top + state.heights[p] * z)
+            if (inside) {
+                page = p
+                val pt = toPage(down.position, p)
+                ink.begin(p, pt.x, pt.y)
+                drawing = true
+                down.consume()
+            }
+        }
+
+        while (true) {
+            val event = awaitPointerEvent()
+            val pressed = event.changes.count { it.pressed }
+            if (!navigating && pressed >= 2 && (!drawing || steps < 10 || event.changes[0].uptimeMillis - down.uptimeMillis < 250)) {
+                if (drawing) ink.cancel()
+                drawing = false
+                navigating = true
+                onNavigate()
+            }
+            if (navigating) {
+                val zoomChange = event.calculateZoom()
+                val pan = event.calculatePan()
+                val centroid = event.calculateCentroid(useCurrent = false)
+                if (centroid != Offset.Unspecified) lastCentroid = centroid
+                if (zoomChange != 1f || pan != Offset.Zero) state.transform(lastCentroid, pan, zoomChange)
+                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                virtual += pan
+                tracker.addPosition(event.changes.firstOrNull()?.uptimeMillis ?: 0L, virtual)
+            } else if (drawing) {
+                val ch = event.changes.firstOrNull { it.id == down.id }
+                if (ch != null && ch.pressed) {
+                    val minStep = 1.2f * density / scaleOf(page)
+                    for (h in ch.historical) {
+                        val pt = toPage(h.position, page)
+                        ink.extend(pt.x, pt.y, minStep)
+                    }
+                    val pt = toPage(ch.position, page)
+                    ink.extend(pt.x, pt.y, minStep)
+                    steps++
+                    ch.consume()
+                } else if (ch == null || !ch.pressed) {
+                    ink.end()
+                    drawing = false
+                }
+            }
+            if (event.changes.none { it.pressed }) break
+        }
+        if (drawing) ink.end()
+        if (navigating) {
+            if (state.zoom < state.minZoom) fling.settleZoom(state, lastCentroid)
+            else {
                 val v = tracker.calculateVelocity()
                 fling.fling(state, -v.x, -v.y, density)
             }

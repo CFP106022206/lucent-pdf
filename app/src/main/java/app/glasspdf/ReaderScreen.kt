@@ -6,6 +6,8 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.provider.MediaStore
+import androidx.activity.result.IntentSenderRequest
 import android.net.Uri
 import android.view.WindowInsetsController
 import android.widget.Toast
@@ -253,6 +255,14 @@ private fun Reader(
     var gotoOpen by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
 
+    // ---- markup ----
+    val ink = remember(doc) { InkSession() }
+    var paletteCollapsed by remember { mutableStateOf(false) }
+    var colorOpen by remember { mutableStateOf(false) }
+    var plusOpen by remember { mutableStateOf(false) }
+    var saveTarget by remember(doc) { mutableStateOf(uri) }
+    var afterSave by remember { mutableStateOf<(() -> Unit)?>(null) }
+
     // Menu morph: springy on the way out of the button, quick and calm on the way back.
     val menuAnim = remember { Animatable(0f) }
     var menuSize by remember { mutableStateOf(IntSize(1, 1)) }
@@ -367,6 +377,89 @@ private fun Reader(
         unlockSaver.launch(basics.name.removeSuffix(".pdf").removeSuffix(".PDF") + "_unlocked.pdf")
     }
 
+    fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+
+    lateinit var requestWrite: () -> Unit
+
+    /** Writes pending strokes into the PDF. False when it could not (write access is then requested if [interactive]). */
+    suspend fun saveInk(interactive: Boolean): Boolean {
+        val list = ink.pending()
+        if (list.isEmpty()) return true
+        return try {
+            doc.saveInk(context, list, uri, saveTarget)
+            val g = doc.editGen + 1
+            ink.markSaved(list, g)
+            doc.editGen = g
+            true
+        } catch (e: SecurityException) {
+            if (interactive) requestWrite()
+            false
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (interactive) toast("标注保存失败：${e.message ?: e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    /** Save, then run [after]; if write access has to be asked for first, [after] waits for it. */
+    fun commit(after: () -> Unit) {
+        scope.launch {
+            if (saveInk(interactive = true)) after() else afterSave = after
+        }
+    }
+
+    val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { dest ->
+        if (dest == null) {
+            toast("标注尚未保存")
+            afterSave = null
+            return@rememberLauncherForActivityResult
+        }
+        saveTarget = dest
+        commit(afterSave ?: {})
+    }
+    val writeRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        if (r.resultCode == Activity.RESULT_OK) commit(afterSave ?: {})
+        else {
+            toast("没有修改权限，标注尚未保存")
+            afterSave = null
+        }
+    }
+    requestWrite = {
+        val media = saveTarget == uri && uri.authority == MediaStore.AUTHORITY
+        val sender = if (media) runCatching { MediaStore.createWriteRequest(context.contentResolver, listOf(uri)).intentSender }.getOrNull() else null
+        if (sender != null) {
+            writeRequest.launch(IntentSenderRequest.Builder(sender).build())
+        } else {
+            toast("无法写回原文件，请选择保存位置")
+            saveAs.launch(basics.name.removeSuffix(".pdf").removeSuffix(".PDF") + "_标注.pdf")
+        }
+    }
+
+    fun enterInk() {
+        ink.active = true
+        chrome = true
+        paletteCollapsed = false
+    }
+
+    fun exitInk() {
+        colorOpen = false
+        plusOpen = false
+        commit { ink.active = false }
+    }
+
+    fun leave() = commit(onBack)
+
+    // Leaving the app (home, recents): save quietly so nothing is lost if the process dies.
+    DisposableEffect(ink) {
+        val lifecycle = (context as? androidx.activity.ComponentActivity)?.lifecycle
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP && ink.dirty) scope.launch { saveInk(interactive = false) }
+        }
+        lifecycle?.addObserver(obs)
+        onDispose { lifecycle?.removeObserver(obs) }
+    }
+
     fun toggleDark() {
         dark = !dark
         prefs.dark = dark
@@ -379,14 +472,19 @@ private fun Reader(
         }
     }
 
-    BackHandler(enabled = menuOpen || infoOpen || gotoOpen || searchOpen) {
+    BackHandler(enabled = menuOpen || infoOpen || gotoOpen || searchOpen || colorOpen || plusOpen || ink.active) {
         when {
             menuOpen -> menuOpen = false
+            colorOpen -> colorOpen = false
+            plusOpen -> plusOpen = false
             infoOpen -> infoOpen = false
             gotoOpen -> gotoOpen = false
             searchOpen -> { searchOpen = false; search.clear() }
+            ink.active -> exitInk()
         }
     }
+    // Back out of the reader: unsaved markup is written first.
+    BackHandler(enabled = ink.dirty && !ink.active && !(menuOpen || infoOpen || gotoOpen || searchOpen)) { leave() }
 
     CompositionLocalProvider(LocalContentSampler provides sampler) {
     Box(Modifier.fillMaxSize()) {
@@ -396,15 +494,17 @@ private fun Reader(
             dark = dark,
             matches = { search.matches },
             currentMatch = { search.current },
-            onTap = { if (!searchOpen) chrome = !chrome },
+            onTap = { if (!searchOpen && !ink.active) chrome = !chrome },
             sampler = sampler,
+            ink = ink,
+            onInkNavigate = { paletteCollapsed = true; colorOpen = false; plusOpen = false },
             modifier = Modifier
                 .fillMaxSize()
                 .onSizeChanged { size = it }
                 .layerBackdrop(backdrop),
         )
 
-        Scrubber(state, backdrop, style, onTap = { if (!searchOpen) chrome = !chrome })
+        Scrubber(state, backdrop, style, onTap = { if (!searchOpen && !ink.active) chrome = !chrome })
 
         // ---- top bar ----
         AnimatedVisibility(
@@ -420,8 +520,20 @@ private fun Reader(
                     .padding(start = 12.dp, end = 12.dp, top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                GlassIconButton(backdrop, style, Glyphs.Back, onBack)
+                GlassIconButton(backdrop, style, Glyphs.Back, ::leave)
                 Spacer(Modifier.width(10.dp))
+                if (ink.active) {
+                    GlassToolbar(backdrop, style) {
+                        ToolbarItem(style, Glyphs.Undo, ink::undo, enabled = ink.canUndo)
+                        ToolbarItem(style, Glyphs.Redo, ink::redo, enabled = ink.canRedo)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    GlassToolbar(backdrop, style) {
+                        // Blue pen: markup is on; tap to finish (saves into the PDF).
+                        ToolbarItem(style, Glyphs.Markup, ::exitInk, active = true)
+                        ToolbarItem(style, Glyphs.More, { menuOpen = true })
+                    }
+                } else {
                 // Title takes all the room between the two buttons, but only as wide as it needs.
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     GlassBox(backdrop, style, Modifier.height(BarHeight), onClick = { infoOpen = true }) {
@@ -439,12 +551,13 @@ private fun Reader(
                     // Hands over to the menu that grows out of it.
                     Modifier.graphicsLayer { alpha = 1f - (menuAnim.value * 5f).coerceIn(0f, 1f) },
                 )
+                }
             }
         }
 
         // ---- bottom toolbars ----
         AnimatedVisibility(
-            visible = chrome && !searchOpen,
+            visible = chrome && !searchOpen && !ink.active,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
             exit = fadeOut(tween(160)) + slideOutVertically { it / 2 },
@@ -457,9 +570,7 @@ private fun Reader(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // One item alone gets a round glass button (dark mode lives in the … menu).
-                GlassIconButton(backdrop, style, Glyphs.Markup, {
-                    Toast.makeText(context, "标注功能开发中", Toast.LENGTH_SHORT).show()
-                })
+                GlassIconButton(backdrop, style, Glyphs.Markup, ::enterInk)
                 Spacer(Modifier.weight(1f))
                 GlassToolbar(backdrop, style) {
                     ToolbarItem(style, Glyphs.Info, { infoOpen = true })
@@ -467,6 +578,25 @@ private fun Reader(
                     ToolbarItem(style, Glyphs.Search, { searchOpen = true; chrome = true })
                 }
             }
+        }
+
+        // ---- markup palette ----
+        AnimatedVisibility(
+            visible = ink.active,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically { it / 2 },
+        ) {
+            InkPalette(
+                backdrop, style, ink,
+                collapsed = paletteCollapsed,
+                onCollapsedChange = { paletteCollapsed = it; colorOpen = false; plusOpen = false },
+                onColor = { plusOpen = false; colorOpen = !colorOpen },
+                onPlus = { colorOpen = false; plusOpen = !plusOpen },
+                modifier = Modifier
+                    .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(horizontal = 12.dp, vertical = BarGap),
+            )
         }
 
         // ---- search bar ----
@@ -539,6 +669,43 @@ private fun Reader(
             }
         }
 
+        // ---- markup: colour/size and "+" ----
+        Overlay(colorOpen, { colorOpen = false }, dim = false) { p ->
+            InkColorPanel(
+                backdrop, style, ink, p,
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(bottom = BarGap * 2 + 72.dp),
+                onDone = { colorOpen = false },
+            )
+        }
+        Overlay(plusOpen, { plusOpen = false }, dim = false) { p ->
+            Column(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(end = 16.dp, bottom = BarGap * 2 + 72.dp)
+                    .width(220.dp)
+                    .glassPanel(backdrop, style, panelShape(26.dp)) {
+                        val v = p()
+                        alpha = v.coerceIn(0f, 1f)
+                        scaleX = 0.85f + 0.15f * v
+                        scaleY = 0.85f + 0.15f * v
+                        transformOrigin = TransformOrigin(1f, 1f)
+                    }
+                    .swallowTaps()
+                    .padding(vertical = 6.dp),
+            ) {
+                listOf("添加贴纸", "添加文本", "添加签名", "添加形状", "添加放大镜").forEach { label ->
+                    MenuRow(style, Glyphs.Plus, label) {
+                        plusOpen = false
+                        toast("$label：下一阶段加入")
+                    }
+                }
+            }
+        }
+
         // ---- file info ----
         Overlay(infoOpen, { infoOpen = false }) { p ->
             InfoSheet(
@@ -582,7 +749,7 @@ private fun Overlay(open: Boolean, onDismiss: () -> Unit, dim: Boolean = true, c
 private fun Modifier.swallowTaps() = pointerInput(Unit) { detectTapGestures { } }
 
 @Composable
-private fun MenuRow(style: GlassStyle, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, checked: Boolean? = null, onClick: () -> Unit) {
+internal fun MenuRow(style: GlassStyle, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, checked: Boolean? = null, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()

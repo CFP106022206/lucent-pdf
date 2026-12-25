@@ -1,5 +1,6 @@
 package app.glasspdf
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -7,6 +8,11 @@ import android.graphics.Matrix
 import android.graphics.RectF
 import android.graphics.pdf.LoadParams
 import android.graphics.pdf.PdfRenderer
+import android.graphics.pdf.component.PdfPagePathObject
+import android.graphics.pdf.component.StampAnnotation
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
@@ -28,8 +34,9 @@ class PasswordRequiredException : Exception()
  * single dedicated thread; each call opens and closes its page, so renders and searches interleave.
  */
 class PdfDoc private constructor(
-    private val pfd: ParcelFileDescriptor,
-    private val renderer: PdfRenderer,
+    private var pfd: ParcelFileDescriptor,
+    private var renderer: PdfRenderer,
+    private val password: String?,
     /** The file carries an /Encrypt dictionary: an open password and/or permission restrictions. */
     val encrypted: Boolean,
 ) : Closeable {
@@ -43,6 +50,12 @@ class PdfDoc private constructor(
     private var closed = false
 
     val pageCount: Int = renderer.pageCount
+
+    /** Bumped whenever the document content changes (annotations written): pages must re-render. */
+    var editGen by mutableIntStateOf(0)
+
+    /** Strokes already added to the open document (so a retried save never adds them twice). */
+    private val applied = HashSet<InkStroke>()
 
     suspend fun <T> withPage(index: Int, block: (PdfRenderer.Page) -> T): T =
         withContext(dispatcher) {
@@ -95,6 +108,69 @@ class PdfDoc private constructor(
         renderer.write(out, true)
     }
 
+    /**
+     * Writes [strokes] into the document and saves it to [target]. When [target] is the file the
+     * document was opened from, the new file is built in the cache first, the original is then
+     * overwritten and reopened (pdfium reads lazily, so it must never read a half-written file).
+     * Throws [SecurityException] when [target] is not writable; nothing is lost then.
+     */
+    suspend fun saveInk(context: Context, strokes: List<InkStroke>, source: Uri, target: Uri) = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        applyInk(strokes.filter { it !in applied })
+        val cr = context.contentResolver
+        if (target != source) {
+            (cr.openFileDescriptor(target, "wt") ?: error("无法写入")).use { renderer.write(it, false) }
+            return@withContext
+        }
+        // Probe write access before anything irreversible.
+        (cr.openFileDescriptor(target, "rw") ?: error("无法写入")).close()
+        val tmp = File(context.cacheDir, "save.pdf")
+        ParcelFileDescriptor.open(
+            tmp,
+            ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE,
+        ).use { renderer.write(it, false) }
+        runCatching { renderer.close() }
+        runCatching { pfd.close() }
+        try {
+            (cr.openOutputStream(target, "wt") ?: error("无法写入")).use { out ->
+                tmp.inputStream().use { it.copyTo(out, 1 shl 16) }
+            }
+        } catch (e: Exception) {
+            // Keep working from the saved copy; the original may be incomplete now.
+            pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
+            renderer = openRenderer(pfd, password)
+            throw e
+        }
+        pfd = seekablePfd(context, target)
+        renderer = openRenderer(pfd, password)
+        applied.clear()
+        tmp.delete()
+    }
+
+    @SuppressLint("NewApi")
+    private fun applyInk(strokes: List<InkStroke>) {
+        for ((index, list) in strokes.groupBy { it.page }) {
+            renderer.openPage(index).use { page ->
+                val toPdf = Matrix()
+                if (INK_FLIP_Y) {
+                    toPdf.setScale(1f, -1f)
+                    toPdf.postTranslate(0f, page.height.toFloat())
+                }
+                for (s in list) {
+                    val path = android.graphics.Path(s.path).apply { transform(toPdf) }
+                    val obj = PdfPagePathObject(path).apply {
+                        setStrokeColor(s.argb)
+                        setStrokeWidth(s.width)
+                        setRenderMode(PdfPagePathObject.RENDER_MODE_STROKE)
+                    }
+                    val b = RectF(s.bounds).also { toPdf.mapRect(it) }
+                    page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj) })
+                    applied += s
+                }
+            }
+        }
+    }
+
     override fun close() {
         if (closed) return
         closed = true
@@ -108,32 +184,38 @@ class PdfDoc private constructor(
     companion object {
         suspend fun open(context: Context, uri: Uri, password: String?): PdfDoc =
             withContext(Dispatchers.IO) {
-                var pfd = context.contentResolver.openFileDescriptor(uri, "r")
-                    ?: error("无法打开文件")
-                if (!isSeekable(pfd)) {
-                    // Some providers hand out pipes; PdfRenderer needs a seekable file.
-                    runCatching { pfd.close() }
-                    val tmp = File(context.cacheDir, "stream.pdf")
-                    context.contentResolver.openInputStream(uri)!!.use { input ->
-                        tmp.outputStream().use { input.copyTo(it, 1 shl 16) }
-                    }
-                    pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
-                }
+                val pfd = seekablePfd(context, uri)
                 val renderer = try {
-                    if (password == null) {
-                        PdfRenderer(pfd)
-                    } else {
-                        PdfRenderer(pfd, LoadParams.Builder().setPassword(password).build())
-                    }
-                } catch (e: SecurityException) {
-                    runCatching { pfd.close() }
-                    throw PasswordRequiredException()
+                    openRenderer(pfd, password)
                 } catch (e: Exception) {
                     runCatching { pfd.close() }
                     throw e
                 }
-                PdfDoc(pfd, renderer, password != null || hasEncryptDict(pfd))
+                PdfDoc(pfd, renderer, password, password != null || hasEncryptDict(pfd))
             }
+
+        /** Set when page annotations take PDF user space (origin bottom-left) rather than top-left. */
+        @Volatile
+        internal var INK_FLIP_Y = false
+
+        private fun seekablePfd(context: Context, uri: Uri): ParcelFileDescriptor {
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: error("无法打开文件")
+            if (isSeekable(pfd)) return pfd
+            // Some providers hand out pipes; PdfRenderer needs a seekable file.
+            runCatching { pfd.close() }
+            val tmp = File(context.cacheDir, "stream.pdf")
+            context.contentResolver.openInputStream(uri)!!.use { input ->
+                tmp.outputStream().use { input.copyTo(it, 1 shl 16) }
+            }
+            return ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
+        }
+
+        private fun openRenderer(pfd: ParcelFileDescriptor, password: String?): PdfRenderer = try {
+            if (password == null) PdfRenderer(pfd)
+            else PdfRenderer(pfd, LoadParams.Builder().setPassword(password).build())
+        } catch (e: SecurityException) {
+            throw PasswordRequiredException()
+        }
 
         /**
          * Looks for /Encrypt in the trailer without reading the file: the last trailer (or xref

@@ -74,6 +74,26 @@ object Glyphs {
     }
 
     /** Half-filled circle: dark background toggle. */
+    /** iOS "arrow.uturn.backward". */
+    val Undo = icon("undo") {
+        stroke(2f) {
+            moveTo(8.5f, 4.8f); lineTo(4.5f, 8.8f); lineTo(8.5f, 12.8f)
+            moveTo(4.8f, 8.8f); lineTo(14.5f, 8.8f)
+            arcTo(5.25f, 5.25f, 0f, false, true, 14.5f, 19.3f); lineTo(9.5f, 19.3f)
+        }
+    }
+
+    /** iOS "arrow.uturn.forward". */
+    val Redo = icon("redo") {
+        stroke(2f) {
+            moveTo(15.5f, 4.8f); lineTo(19.5f, 8.8f); lineTo(15.5f, 12.8f)
+            moveTo(19.2f, 8.8f); lineTo(9.5f, 8.8f)
+            arcTo(5.25f, 5.25f, 0f, false, false, 9.5f, 19.3f); lineTo(14.5f, 19.3f)
+        }
+    }
+
+    val Plus = icon("plus") { stroke(2.2f) { moveTo(12f, 5f); lineTo(12f, 19f); moveTo(5f, 12f); lineTo(19f, 12f) } }
+
     val Contrast = icon("contrast") {
         stroke(1.9f) { circle(12f, 12f, 8.5f) }
         fill { moveTo(12f, 3.5f); arcTo(8.5f, 8.5f, 0f, false, false, 12f, 20.5f); close() }

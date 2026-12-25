@@ -248,14 +248,15 @@ fun ToolbarItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     onClick: () -> Unit,
     active: Boolean = false,
+    enabled: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val alpha by animateFloatAsState(if (pressed) 0.45f else 1f, label = "itemPress")
+    val alpha by animateFloatAsState(if (!enabled) 0.3f else if (pressed) 0.45f else 1f, label = "itemPress")
     Box(
         Modifier
             .size(width = 52.dp, height = 50.dp)
-            .clickable(interaction, indication = null, onClick = onClick),
+            .clickable(interaction, indication = null, enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Glyph(
