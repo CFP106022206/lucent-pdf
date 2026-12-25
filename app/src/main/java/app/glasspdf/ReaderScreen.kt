@@ -190,6 +190,8 @@ private class SearchController(private val doc: PdfDoc, private val scope: Corou
     val matches = mutableStateListOf<SearchMatch>()
     var current by mutableIntStateOf(-1)
     var running by mutableStateOf(false)
+    /** Last search found nothing and the document looks scanned (no text layer, nothing recognised). */
+    var noTextLayer by mutableStateOf(false)
     private var job: Job? = null
 
     fun run(q: String, fromPage: Int, onSelect: (SearchMatch) -> Unit) {
@@ -215,6 +217,9 @@ private class SearchController(private val doc: PdfDoc, private val scope: Corou
             if (current < 0 && matches.isNotEmpty()) {
                 current = 0
                 onSelect(matches[0])
+            }
+            if (matches.isEmpty() && doc.ocr.isEmpty()) {
+                noTextLayer = (0 until minOf(3, doc.pageCount)).all { doc.pageText(it).length < 8 }
             }
             running = false
         }
@@ -264,6 +269,16 @@ private fun Reader(
     var protectOpen by remember { mutableStateOf(false) }
     var protectPw by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
+
+    // ---- text recognition (OCR) for scanned pages ----
+    var ocrJob by remember { mutableStateOf<Job?>(null) }
+    var ocrDone by remember { mutableIntStateOf(0) }
+    var ocrTotal by remember { mutableIntStateOf(0) }
+    var ocrWaiting by remember { mutableStateOf(false) }
+    LaunchedEffect(doc) {
+        val saved = Ocr.load(context, basics.name, basics.size)
+        if (saved.isNotEmpty()) doc.ocr = saved + doc.ocr
+    }
 
     // ---- markup ----
     val ink = remember(doc) { InkSession() }
@@ -422,6 +437,64 @@ private fun Reader(
         }
     }
 
+    /**
+     * Recognises every page that has no text layer yet, starting at the current one; results are
+     * kept per document (so search and copy work next time too) and saved as it goes.
+     */
+    fun runOcr() {
+        if (ocrJob?.isActive == true) return
+        ocrJob = scope.launch {
+            val client = Ocr.client()
+            try {
+                val start = state.currentPage
+                val order = (0 until doc.pageCount).map { (start + it) % doc.pageCount }
+                val todo = order.filter { doc.ocr[it] == null && doc.pageText(it).length < 8 }
+                if (todo.isEmpty()) {
+                    Toast.makeText(context, if (doc.ocr.isEmpty()) "这份文档本身有文字，可直接搜索和拷贝" else "已全部识别", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                ocrTotal = todo.size
+                ocrDone = 0
+                var unsaved = 0
+                for (i in todo) {
+                    val sz = doc.pageSizes(i, i + 1)
+                    val k = Ocr.scaleFor(sz[0], sz[1])
+                    val bmp = doc.renderFull(i, (sz[0] * k).roundToInt().coerceAtLeast(1), (sz[1] * k).roundToInt().coerceAtLeast(1))
+                    val page = try { Ocr.recognize(client, bmp, k) { ocrWaiting = it } } finally { bmp.recycle() }
+                    doc.ocr = doc.ocr + (i to page)
+                    ocrDone++
+                    if (++unsaved >= 5) { Ocr.save(context, basics.name, basics.size, doc.ocr); unsaved = 0 }
+                }
+                search.noTextLayer = false
+                Toast.makeText(context, "已识别 ${todo.size} 页，现在可以搜索和拷贝文字", Toast.LENGTH_SHORT).show()
+                if (search.query.isNotBlank()) search.run(search.query, state.currentPage) { jumpTo(it) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, "识别失败：" + (e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
+            } finally {
+                client.close()
+                ocrWaiting = false
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    if (doc.ocr.isNotEmpty()) runCatching { Ocr.save(context, basics.name, basics.size, doc.ocr) }
+                }
+            }
+        }
+    }
+
+    fun copyPageText() {
+        scope.launch {
+            val p = state.currentPage
+            val t = doc.anyText(p)
+            if (t == null) {
+                Toast.makeText(context, "本页没有文字，可先在 … 菜单「识别文字」", Toast.LENGTH_SHORT).show()
+            } else {
+                context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(basics.name, t))
+                Toast.makeText(context, "已拷贝第 ${p + 1} 页文字", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     fun saveUnlocked() {
         unlockSaver.launch(basics.name.removeSuffix(".pdf").removeSuffix(".PDF") + "_unlocked.pdf")
     }
@@ -567,6 +640,12 @@ private fun Reader(
     fun toggleDark() {
         dark = !dark
         prefs.dark = dark
+    }
+
+    LaunchedEffect(search.noTextLayer) {
+        if (search.noTextLayer && ocrJob?.isActive != true) {
+            Toast.makeText(context, "这份文档是扫描图片，没有文字。可在 … 菜单「识别文字」后再搜索", Toast.LENGTH_LONG).show()
+        }
     }
 
     LaunchedEffect(search) {
@@ -768,6 +847,12 @@ private fun Reader(
                     MenuDivider(style)
                     MenuRow(style, Glyphs.GoTo, "前往页面…") { menuOpen = false; gotoOpen = true }
                     MenuRow(style, Glyphs.Search, "搜索") { menuOpen = false; searchOpen = true }
+                    if (ocrJob?.isActive == true) {
+                        MenuRow(style, Glyphs.TextScan, "停止识别") { menuOpen = false; ocrJob?.cancel() }
+                    } else {
+                        MenuRow(style, Glyphs.TextScan, "识别文字") { menuOpen = false; runOcr() }
+                    }
+                    MenuRow(style, Glyphs.Copy, "拷贝本页文字") { menuOpen = false; copyPageText() }
                     MenuDivider(style)
                     MenuRow(style, Glyphs.Info, "文件信息") { menuOpen = false; infoOpen = true }
                     MenuRow(style, Glyphs.Share, "分享") { menuOpen = false; share() }
@@ -776,6 +861,31 @@ private fun Reader(
                     }
                     MenuRow(style, Glyphs.Lock, "添加密码另存…") { menuOpen = false; protectOpen = true }
                     MenuRow(style, Glyphs.Folder, "打开其他文件…") { menuOpen = false; onOpenOther() }
+                }
+            }
+        }
+
+        // ---- text recognition progress ----
+        AnimatedVisibility(
+            visible = ocrJob?.isActive == true && ocrTotal > 0,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(bars.only(WindowInsetsSides.Top))
+                .padding(top = 8.dp + BarHeight + BarGap),
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(200)),
+        ) {
+            GlassBox(backdrop, style, Modifier.height(40.dp)) {
+                Row(Modifier.padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Txt(
+                        if (ocrWaiting) "正在下载识别模型…" else "识别文字 ${minOf(ocrDone + 1, ocrTotal)}/$ocrTotal",
+                        style.content, size = 14.sp, weight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier.size(32.dp).pressable(style.press) { ocrJob?.cancel() },
+                        contentAlignment = Alignment.Center,
+                    ) { Glyph(Glyphs.Close, style.secondary, size = 16.dp) }
                 }
             }
         }
@@ -1098,6 +1208,7 @@ private fun InfoSheet(
         basics.modified?.let { add("文件修改" to FileInfo.formatTime(it)) }
         addAll(meta)
         add("加密" to if (doc.encrypted) "已加密（可在 … 菜单解除限制另存）" else "无")
+        if (doc.ocr.isNotEmpty()) add("文字识别" to "已识别 ${doc.ocr.size} 页")
         add("位置" to basics.location)
     }
     Column(

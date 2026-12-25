@@ -191,6 +191,19 @@ object Glyphs {
         fill { circle(12f, 15.5f, 1.3f) }
     }
 
+    /** Text recognition: a viewfinder around lines of text. */
+    val TextScan = icon("textscan") {
+        stroke(1.9f) {
+            moveTo(4f, 8.5f); lineTo(4f, 6.5f); arcTo(2.5f, 2.5f, 0f, false, true, 6.5f, 4f); lineTo(8.5f, 4f)
+            moveTo(15.5f, 4f); lineTo(17.5f, 4f); arcTo(2.5f, 2.5f, 0f, false, true, 20f, 6.5f); lineTo(20f, 8.5f)
+            moveTo(20f, 15.5f); lineTo(20f, 17.5f); arcTo(2.5f, 2.5f, 0f, false, true, 17.5f, 20f); lineTo(15.5f, 20f)
+            moveTo(8.5f, 20f); lineTo(6.5f, 20f); arcTo(2.5f, 2.5f, 0f, false, true, 4f, 17.5f); lineTo(4f, 15.5f)
+            moveTo(8.5f, 9f); lineTo(15.5f, 9f)
+            moveTo(8.5f, 12f); lineTo(15.5f, 12f)
+            moveTo(8.5f, 15f); lineTo(12.5f, 15f)
+        }
+    }
+
     /** Closed padlock. */
     val Lock = icon("lock") {
         stroke(1.9f) {

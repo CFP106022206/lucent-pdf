@@ -94,10 +94,25 @@ class PdfDoc private constructor(
             bmp
         }
 
+    /** Text recognised on pages without a text layer (see [Ocr]); replaced as a whole when it grows. */
+    @Volatile
+    var ocr: Map<Int, OcrPage> = emptyMap()
+
     /** Each match is a list of rects (a match may wrap lines), in page points. */
-    suspend fun search(index: Int, query: String): List<List<RectF>> = withPage(index) { page ->
-        page.searchText(query).map { it.bounds }
+    suspend fun search(index: Int, query: String): List<List<RectF>> {
+        val native = withPage(index) { page -> page.searchText(query).map { it.bounds } }
+        val o = ocr[index] ?: return native
+        return native + o.search(query)
     }
+
+    /** The page's own text layer (empty for a scanned page). */
+    suspend fun pageText(index: Int): String = withPage(index) { page ->
+        page.textContents.joinToString("\n") { it.text ?: "" }.trim()
+    }
+
+    /** The page's text, from its text layer or else from recognition; null when there is none. */
+    suspend fun anyText(index: Int): String? =
+        pageText(index).ifBlank { null } ?: ocr[index]?.text?.ifBlank { null }
 
     /**
      * Writes the whole document to [out] with encryption and permission flags stripped (pdfium

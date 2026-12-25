@@ -46,6 +46,18 @@ android {
         }
     }
 
+    // Text recognition (ML Kit, Chinese + Latin): "play" asks Google Play services for the model
+    // (downloaded once, nothing in the APK); "full" bundles it, for phones without Play services.
+    flavorDimensions += "ocr"
+    productFlavors {
+        create("play") { dimension = "ocr" }
+        create("full") {
+            dimension = "ocr"
+            versionNameSuffix = "-full"
+            ndk { abiFilters += "arm64-v8a" }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -77,4 +89,6 @@ dependencies {
     // Liquid-glass backdrop (live blur + lens refraction via RuntimeShader), Apache-2.0.
     implementation("io.github.kyant0:backdrop:2.0.2")
     implementation("io.github.kyant0:shapes:1.2.1")
+    "playImplementation"("com.google.android.gms:play-services-mlkit-text-recognition-chinese:16.0.2")
+    "fullImplementation"("com.google.mlkit:text-recognition-chinese:16.0.1")
 }
