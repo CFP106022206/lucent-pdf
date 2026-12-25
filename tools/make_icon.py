@@ -95,8 +95,8 @@ img = over(img, (0.97, 0.87, 0.76), cover * body)  # paper: a faint warm orange
 # vertical (from the top edge) and horizontal (from the right edge), meeting in a softly rounded tip
 # down-left. The fold itself is a roll, not a crease: shaded darker where the paper turns over.
 # Flat paper, no glass effects.
-flap_sd = smax(smax((right - ear) - xx, yy - (topy + ear), 0.012), diag, 0.004)
-flap_sd = np.maximum(flap_sd, page)          # clipped by the rounded roll of the page outline
+flap_sd = smax(smax((right - ear) - xx, yy - (topy + ear), 0.040), diag, 0.006)  # tip: a soft curve
+flap_sd = smax(flap_sd, page, 0.012)         # clipped by the rounded roll, blending into it
 fold = aa(flap_sd)
 # cast shadow on the page, down-left of the flap
 fshadow = np.roll(np.roll(blur(fold, W * 0.007), int(W * 0.007), 0), -int(W * 0.006), 1)
