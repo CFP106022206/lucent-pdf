@@ -39,6 +39,9 @@ class PdfDoc private constructor(
     private var pfd: ParcelFileDescriptor,
     private var renderer: PdfRenderer,
     private val password: String?,
+    private val appContext: Context,
+    /** Where the open document's bytes are when no working copy is in use. */
+    private var fileUri: Uri,
     /** The file carries an /Encrypt dictionary: an open password and/or permission restrictions. */
     val encrypted: Boolean,
 ) : Closeable {
@@ -67,19 +70,11 @@ class PdfDoc private constructor(
         if (!rotationsRead) {
             rotationsRead = true
             rotations = runCatching {
-                val fd = pfd.fileDescriptor
-                val size = Os.fstat(fd).st_size
-                if (size > Int.MAX_VALUE / 2) return@runCatching null
-                val buf = ByteArray(size.toInt())
-                var off = 0
-                while (off < buf.size) {
-                    val n = Os.pread(fd, buf, off, buf.size - off, off.toLong())
-                    if (n <= 0) break
-                    off += n
-                }
-                PdfRotate.pageRotations(buf)
+                // the renderer owns its descriptor: read the file again by name
+                val bytes = workFile?.readBytes()
+                    ?: appContext.contentResolver.openInputStream(fileUri)!!.use { it.readBytes() }
+                PdfRotate.pageRotations(bytes)
             }.onFailure { android.util.Log.w("GlassPDF", "page rotations", it) }.getOrNull()
-            android.util.Log.d("ROT", "rotations " + rotations?.joinToString())
         }
         return rotations?.getOrNull(index) ?: 0
     }
@@ -196,10 +191,15 @@ class PdfDoc private constructor(
             // Keep working from the saved copy; the original may be incomplete now.
             pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
             renderer = openRenderer(pfd, password)
+            fileUri = Uri.fromFile(tmp)
+            workFile?.delete()
+            workFile = null
+            rotationsRead = false
             throw e
         }
         pfd = seekablePfd(context, target)
         renderer = openRenderer(pfd, password)
+        fileUri = target
         rotationsRead = false
         applied.clear()
         tmp.delete()
@@ -394,13 +394,15 @@ class PdfDoc private constructor(
         suspend fun open(context: Context, uri: Uri, password: String?): PdfDoc =
             withContext(Dispatchers.IO) {
                 val pfd = seekablePfd(context, uri)
+                // before the renderer takes the descriptor over
+                val hasEncrypt = hasEncryptDict(pfd)
                 val renderer = try {
                     openRenderer(pfd, password)
                 } catch (e: Exception) {
                     runCatching { pfd.close() }
                     throw e
                 }
-                PdfDoc(pfd, renderer, password, password != null || hasEncryptDict(pfd))
+                PdfDoc(pfd, renderer, password, context.applicationContext, uri, password != null || hasEncrypt)
             }
 
         /** Page annotations take top-left page coordinates (verified on API 37); kept for clarity. */
