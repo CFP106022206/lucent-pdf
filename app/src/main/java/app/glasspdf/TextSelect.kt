@@ -335,10 +335,10 @@ fun TextSelectionLayer(
     val view = LocalView.current
     val magnifier = remember(view) {
         Magnifier.Builder(view)
-            .setSize(with(density) { 120.dp.roundToPx() }, with(density) { 48.dp.roundToPx() })
-            .setCornerRadius(with(density) { 24.dp.toPx() })
+            .setSize(with(density) { 144.dp.roundToPx() }, with(density) { 76.dp.roundToPx() })
+            .setCornerRadius(with(density) { 38.dp.toPx() })
             .setInitialZoom(1.4f)
-            .setDefaultSourceToMagnifierOffset(0, -with(density) { 56.dp.roundToPx() })
+            .setDefaultSourceToMagnifierOffset(0, -with(density) { 72.dp.roundToPx() })
             .build()
     }
     DisposableEffect(magnifier) { onDispose { magnifier.dismiss() } }
