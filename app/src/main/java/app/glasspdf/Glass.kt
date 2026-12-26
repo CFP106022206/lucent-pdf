@@ -211,6 +211,39 @@ fun Modifier.glass(
         )
 }
 
+/**
+ * Magnifier glass (text selection loupe): no blur or tint so the page stays crisp, the same refracting
+ * rim as the buttons. [content] draws the magnified page; it gets the plain backdrop drawer.
+ */
+fun Modifier.glassLoupe(
+    backdrop: LayerBackdrop,
+    style: GlassStyle,
+    alpha: () -> Float,
+    scale: () -> Float,
+    content: androidx.compose.ui.graphics.drawscope.DrawScope.(drawBackdrop: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit) -> Unit,
+): Modifier = drawBackdrop(
+    backdrop = backdrop,
+    shape = { CapsuleShape },
+    effects = {
+        lens(
+            refractionHeight = 14.dp.toPx(),
+            refractionAmount = 32.dp.toPx(),
+            depthEffect = false,
+            chromaticAberration = true,
+        )
+    },
+    highlight = { RimHighlight },
+    shadow = { Shadow(radius = 20.dp, color = Color.Black.copy(alpha = if (style.dark) 0.40f else 0.16f)) },
+    layerBlock = {
+        this.alpha = alpha()
+        val s = scale()
+        scaleX = s
+        scaleY = s
+        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+    },
+    onDrawBackdrop = content,
+)
+
 /** Large glass for menus / sheets: more blur than the buttons so text on top stays readable. */
 fun Modifier.glassPanel(
     backdrop: LayerBackdrop,

@@ -5,7 +5,6 @@ import android.graphics.RectF
 import android.graphics.pdf.models.selection.PageSelection
 import android.graphics.pdf.models.selection.SelectionBoundary
 import android.icu.text.BreakIterator
-import android.widget.Magnifier
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -24,7 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,7 +37,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -314,9 +315,14 @@ class TextSelector(private val doc: PdfDoc, private val scope: CoroutineScope) {
 
 private val SelTint = Color(0xFF0A84FF)
 private val SelFill = Color(0x400A84FF)
+private val LoupeW = 144.dp
+private val LoupeH = 96.dp
+/** From the point being looked at up to the loupe's centre. */
+private val LoupeLift = 84.dp
+private const val LoupeZoom = 1.4f
 
 /**
- * Highlight, the two handles (drag to stretch, with a magnifier) and the edit menu, drawn above the
+ * Highlight, the two handles (drag to stretch, with a glass loupe) and the edit menu, drawn above the
  * pages. Only the handles and the menu take touches.
  */
 @Composable
@@ -332,17 +338,6 @@ fun TextSelectionLayer(
 ) {
     val s = selector.sel ?: return
     val density = LocalDensity.current
-    val view = LocalView.current
-    val magnifier = remember(view) {
-        Magnifier.Builder(view)
-            .setSize(with(density) { 144.dp.roundToPx() }, with(density) { 76.dp.roundToPx() })
-            .setCornerRadius(with(density) { 38.dp.toPx() })
-            .setInitialZoom(1.4f)
-            .setDefaultSourceToMagnifierOffset(0, -with(density) { 72.dp.roundToPx() })
-            .build()
-    }
-    DisposableEffect(magnifier) { onDispose { magnifier.dismiss() } }
-
     fun sx(p: Int) = state.pageW * state.zoom / state.ptsW(p)
     fun sy(p: Int) = state.heights[p] * state.zoom / state.ptsH(p)
     fun left() = state.margin * state.zoom - state.offX
@@ -350,29 +345,48 @@ fun TextSelectionLayer(
     fun toScreen(p: Int, x: Float, y: Float) = Offset(left() + x * sx(p), top(p) + y * sy(p))
     fun toPage(p: Int, o: Offset) = Offset((o.x - left()) / sx(p), (o.y - top(p)) / sy(p))
 
-    Box(Modifier.fillMaxSize()) {
-        Canvas(Modifier.fillMaxSize()) {
-            val cur = selector.sel ?: return@Canvas
-            val p = cur.page
-            for (r in cur.rects) {
-                val a = toScreen(p, r.left, r.top)
-                val b = toScreen(p, r.right, r.bottom)
-                drawRect(SelFill, a, Size(b.x - a.x, b.y - a.y))
-            }
-            val first = cur.rects.first()
-            val last = cur.rects.last()
-            val w = 2.dp.toPx()
-            val dot = 5.5.dp.toPx()
-            // start: bar on the left edge with the knob on top; end: right edge, knob below
-            val sTop = toScreen(p, first.left, first.top)
-            val sBot = toScreen(p, first.left, first.bottom)
-            drawRect(SelTint, Offset(sTop.x - w / 2, sTop.y), Size(w, sBot.y - sTop.y))
-            drawCircle(SelTint, dot, Offset(sTop.x, sTop.y - dot + 1f))
-            val eTop = toScreen(p, last.right, last.top)
-            val eBot = toScreen(p, last.right, last.bottom)
-            drawRect(SelTint, Offset(eTop.x - w / 2, eTop.y), Size(w, eBot.y - eTop.y))
-            drawCircle(SelTint, dot, Offset(eBot.x, eBot.y + dot - 1f))
+    fun DrawScope.paintSelection() {
+        val cur = selector.sel ?: return
+        val p = cur.page
+        for (r in cur.rects) {
+            val a = toScreen(p, r.left, r.top)
+            val b = toScreen(p, r.right, r.bottom)
+            drawRect(SelFill, a, Size(b.x - a.x, b.y - a.y))
         }
+        val first = cur.rects.first()
+        val last = cur.rects.last()
+        val w = 2.dp.toPx()
+        val dot = 5.5.dp.toPx()
+        // start: bar on the left edge with the knob on top; end: right edge, knob below
+        val sTop = toScreen(p, first.left, first.top)
+        val sBot = toScreen(p, first.left, first.bottom)
+        drawRect(SelTint, Offset(sTop.x - w / 2, sTop.y), Size(w, sBot.y - sTop.y))
+        drawCircle(SelTint, dot, Offset(sTop.x, sTop.y - dot + 1f))
+        val eTop = toScreen(p, last.right, last.top)
+        val eBot = toScreen(p, last.right, last.bottom)
+        drawRect(SelTint, Offset(eTop.x - w / 2, eTop.y), Size(w, eBot.y - eTop.y))
+        drawCircle(SelTint, dot, Offset(eBot.x, eBot.y + dot - 1f))
+    }
+
+    // glass loupe shown while a handle is dragged: page under [loupeAt], magnified, above the finger
+    var loupeAt by remember { mutableStateOf<Offset?>(null) }
+    var loupeLast by remember { mutableStateOf(Offset.Zero) }
+    val loupeShown by animateFloatAsState(
+        if (loupeAt != null) 1f else 0f,
+        tween(if (loupeAt != null) 120 else 180),
+        label = "loupe",
+    )
+    fun loupeTopLeft(at: Offset): Offset {
+        val w = LoupeW.value * density.density
+        val h = LoupeH.value * density.density
+        val m = 8 * density.density
+        val x = (at.x - w / 2).coerceIn(m, maxOf(m, state.viewportW - m - w))
+        val y = (at.y - LoupeLift.value * density.density - h / 2).coerceAtLeast(m)
+        return Offset(x, y)
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize()) { paintSelection() }
 
         // touch targets for the handles (frozen in place while dragged, so finger coordinates stay put)
         for (handle in 1..2) {
@@ -413,11 +427,36 @@ fun TextSelectionLayer(
                                 val finger = origin + ch.position
                                 val target = finger - grab + aim
                                 selector.dragTo(toPage(cur.page, target))
-                                runCatching { magnifier.show(target.x, target.y) }
+                                loupeAt = target
+                                loupeLast = target
                             }
-                            magnifier.dismiss()
+                            loupeAt = null
                             selector.endDrag()
                             frozen = null
+                        }
+                    },
+            )
+        }
+
+        if (loupeShown > 0.001f) {
+            Box(
+                Modifier
+                    .offset {
+                        val tl = loupeTopLeft(loupeLast)
+                        IntOffset(tl.x.roundToInt(), tl.y.roundToInt())
+                    }
+                    .size(LoupeW, LoupeH)
+                    .glassLoupe(backdrop, style, alpha = { loupeShown }, scale = { 0.86f + 0.14f * loupeShown }) { drawPage ->
+                        val at = loupeLast
+                        val tl = loupeTopLeft(at)
+                        // page point p is drawn at p - tl; move it to centre + zoom·(p - at)
+                        withTransform({
+                            translate(size.width / 2, size.height / 2)
+                            scale(LoupeZoom, LoupeZoom, Offset.Zero)
+                            translate(tl.x - at.x, tl.y - at.y)
+                        }) {
+                            drawPage()
+                            translate(-tl.x, -tl.y) { paintSelection() }
                         }
                     },
             )
