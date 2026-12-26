@@ -142,8 +142,11 @@ public final class PdfRotate {
         return bo.toByteArray();
     }
 
-    /** Each page's /Rotate (0, 90, 180, 270), or null when the page tree cannot be read. */
-    public static int[] pageRotations(byte[] pdf) {
+    /**
+     * Per page: /Rotate and the lower-left corner of the visible box (CropBox, else MediaBox, both
+     * inherited from the page tree), as {rotate, x0, y0} triples; null when the tree cannot be read.
+     */
+    public static float[] pageGeometry(byte[] pdf) {
         try {
             Parser p = new Parser(pdf);
             p.keepStreams = false;
@@ -152,13 +155,54 @@ public final class PdfRotate {
             if (!p.trailer.map.containsKey("/Encrypt")) p.unpackObjectStreams();
             Dict catalog = dict(p, p.trailer.map.get("/Root"));
             if (catalog == null) return null;
-            List<int[]> pages = new ArrayList<>();
-            collect(p, catalog.map.get("/Pages"), 0, pages, new HashSet<>());
-            int[] out = new int[pages.size()];
-            for (int k = 0; k < out.length; k++) out[k] = pages.get(k)[1];
-            return out;
+            List<float[]> out = new ArrayList<>();
+            geometry(p, catalog.map.get("/Pages"), 0, null, null, out, new HashSet<>());
+            float[] r = new float[out.size() * 3];
+            for (int k = 0; k < out.size(); k++) System.arraycopy(out.get(k), 0, r, k * 3, 3);
+            return r;
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    private static float[] box(Parser p, Obj o) {
+        Obj r = resolve(p, o);
+        if (!(r instanceof Arr) || ((Arr) r).items.size() < 4) return null;
+        float[] v = new float[4];
+        for (int k = 0; k < 4; k++) {
+            Obj n = resolve(p, ((Arr) r).items.get(k));
+            if (!(n instanceof Num)) return null;
+            v[k] = (float) Double.parseDouble(((Num) n).raw);
+        }
+        return v;
+    }
+
+    private static void geometry(Parser p, Obj node, int rot, float[] crop, float[] media, List<float[]> out, HashSet<Integer> seen) {
+        if (!(node instanceof Ref)) return;
+        if (!seen.add(((Ref) node).n)) return;
+        Indirect io = p.objects.get(((Ref) node).n);
+        if (io == null || !(io.value instanceof Dict)) { out.add(new float[] {rot, 0, 0}); return; }
+        Dict d = (Dict) io.value;
+        int r = rotation(p, d, rot);
+        float[] c = box(p, d.map.get("/CropBox"));
+        if (c == null) c = crop;
+        float[] m = box(p, d.map.get("/MediaBox"));
+        if (m == null) m = media;
+        Obj kids = resolve(p, d.map.get("/Kids"));
+        if (kids instanceof Arr && !Parser.isType(d, "/Page")) {
+            for (Obj k : ((Arr) kids).items) geometry(p, k, r, c, m, out, seen);
+        } else {
+            float[] b = c != null ? c : m;
+            float x0 = 0, y0 = 0;
+            if (b != null) {
+                x0 = Math.min(b[0], b[2]);
+                y0 = Math.min(b[1], b[3]);
+                if (m != null && c != null) { // the visible box never reaches outside the media box
+                    x0 = Math.max(x0, Math.min(m[0], m[2]));
+                    y0 = Math.max(y0, Math.min(m[1], m[3]));
+                }
+            }
+            out.add(new float[] {r, x0, y0});
         }
     }
 

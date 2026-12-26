@@ -216,8 +216,12 @@ fun polyPath(p: FloatArray): Path = Path().apply {
     if (p.size < 2) return@apply
     moveTo(p[0], p[1])
     if (p.size == 2) { lineTo(p[0] + 0.01f, p[1]); return@apply }
+    // an outline that ends where it began is closed, so its first corner is joined like the rest
+    val closed = p.size >= 8 && hypot(p[p.size - 2] - p[0], p[p.size - 1] - p[1]) < 0.01f
+    val end = if (closed) p.size - 2 else p.size
     var i = 2
-    while (i + 1 < p.size) { lineTo(p[i], p[i + 1]); i += 2 }
+    while (i + 1 < end) { lineTo(p[i], p[i + 1]); i += 2 }
+    if (closed) close()
 }
 
 /** Quadratic smoothing through the midpoints, so finger jitter turns into a clean line. */

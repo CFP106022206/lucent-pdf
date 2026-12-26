@@ -82,6 +82,40 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 class MainActivity : ComponentActivity() {
 
+    // TEMP self-test: write markup, read it back, rotate, read back, write again.
+    private fun rotSelfTest() {
+        val dir = getExternalFilesDir(null)!!
+        fun f(n: String) = java.io.File(dir, n)
+        kotlinx.coroutines.MainScope().launch {
+            try {
+                val doc = PdfDoc.open(this@MainActivity, Uri.fromFile(f("rt.pdf")), null)
+                val list = (0 until 4).flatMap { pg ->
+                    listOf(
+                        InkStroke(pg, InkTool.Pen, 0xFFFF0000.toInt(), 4f, floatArrayOf(20f, 60f, 20f, 20f, 120f, 20f, 20f, 60f), smooth = false),
+                        InkStroke(pg, InkTool.Pen, 0xFF0000FF.toInt(), 2f, floatArrayOf(200f, 100f, 250f, 150f), smooth = false),
+                    )
+                }
+                f("rt1.pdf").createNewFile()
+                doc.saveInk(this@MainActivity, list, Uri.fromFile(f("rt.pdf")), Uri.fromFile(f("rt1.pdf")))
+                doc.close()
+                val d2 = PdfDoc.open(this@MainActivity, Uri.fromFile(f("rt1.pdf")), null)
+                for (pg in 0 until 4) d2.takeInk(pg).forEach { android.util.Log.d("ROT", "back1 p$pg " + it.bounds.toShortString()) }
+                d2.close()
+                val d3 = PdfDoc.open(this@MainActivity, Uri.fromFile(f("rt1.pdf")), null)
+                d3.rotate(this@MainActivity, mapOf(1 to 90, 2 to 180))
+                val taken = (0 until 4).flatMap { pg -> d3.takeInk(pg) }
+                taken.forEach { android.util.Log.d("ROT", "back2 p${it.page} " + it.bounds.toShortString()) }
+                d3.putBackInk(taken)
+                f("rt2.pdf").createNewFile()
+                d3.saveInk(this@MainActivity, emptyList(), Uri.fromFile(f("rt1.pdf")), Uri.fromFile(f("rt2.pdf")))
+                d3.close()
+                android.util.Log.d("ROT", "done")
+            } catch (e: Throwable) {
+                android.util.Log.e("ROT", "fail", e)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AColor.TRANSPARENT),
@@ -91,6 +125,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val launchUri = intentUri(intent)
+        if (intent.getBooleanExtra("rotTest", false)) rotSelfTest() // TEMP self-test
         setContent {
             val prefs = remember { Prefs(this) }
             var current by remember { mutableStateOf(launchUri) }
