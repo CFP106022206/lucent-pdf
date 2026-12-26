@@ -354,7 +354,7 @@ fun GlassIconButton(
     Box(
         modifier
             .size(size)
-            .glass(backdrop, style, CapsuleShape, glow) { scale }
+            .glass(backdrop, style, CapsuleShape, glow, scale = { scale })
             .clickable(interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -446,7 +446,7 @@ fun GlassBox(
     androidx.compose.runtime.LaunchedEffect(pressed) { glow.follow(pressed) }
     Box(
         modifier
-            .glass(backdrop, style, shape, glow) { scale }
+            .glass(backdrop, style, shape, glow, scale = { scale })
             .clickable(interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
         content = content,
