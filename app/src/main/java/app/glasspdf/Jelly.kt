@@ -53,8 +53,11 @@ class DragJelly(private val w: Float, private val h: Float) {
         var lastT = 0L
         var wallX = false
         var wallY = false
+        var moved = false
         while (true) {
-            if (abs(lagX) < 0.05f && abs(lagY) < 0.05f && abs(jx) < 0.002f && abs(jy) < 0.002f &&
+            // asleep only when nothing moved last frame either: a steady drag starts with zero lag,
+            // and sleeping then would restart the trailing side under the finger every frame
+            if (!moved && abs(lagX) < 0.05f && abs(lagY) < 0.05f && abs(jx) < 0.002f && abs(jy) < 0.002f &&
                 tv.getDistance() < 0.5f && abs(dx) < 0.01f && abs(dy) < 0.01f
             ) {
                 // at rest: forget everything and sleep until it moves (a jump starts afresh there)
@@ -77,6 +80,7 @@ class DragJelly(private val w: Float, private val h: Float) {
                 tail += tv * dt
                 lagX = hd.x - tail.x
                 lagY = hd.y - tail.y
+                moved = prev == Offset.Unspecified || hd != prev
                 if (prev != Offset.Unspecified) v += ((hd - prev) / dt - v) * 0.35f
                 prev = hd
                 val (hitX, hitY) = walls()
@@ -93,9 +97,9 @@ class DragJelly(private val w: Float, private val h: Float) {
     }
 
     private companion object {
-        /** Trailing-side spring: soft, damping ratio ≈ 0.45 (a clear bounce or two, then still). */
+        /** Trailing-side spring: soft, damping ratio ≈ 0.55. */
         const val LagK = 60f
-        const val LagC = 7f
+        const val LagC = 8.5f
         /** How much of the lag shows as stretch. */
         const val LagStretch = 0.6f
     }
