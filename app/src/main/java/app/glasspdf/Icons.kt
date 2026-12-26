@@ -234,6 +234,19 @@ object Glyphs {
         }
     }
 
+    /** Picture: a frame with a hill and a sun. */
+    val Image = icon("image") {
+        stroke(1.8f) {
+            moveTo(6f, 4.5f); lineTo(18f, 4.5f)
+            arcTo(2.5f, 2.5f, 0f, false, true, 20.5f, 7f); lineTo(20.5f, 17f)
+            arcTo(2.5f, 2.5f, 0f, false, true, 18f, 19.5f); lineTo(6f, 19.5f)
+            arcTo(2.5f, 2.5f, 0f, false, true, 3.5f, 17f); lineTo(3.5f, 7f)
+            arcTo(2.5f, 2.5f, 0f, false, true, 6f, 4.5f); close()
+            moveTo(3.8f, 16.5f); lineTo(9f, 11.5f); lineTo(13.5f, 16f); lineTo(16f, 13.5f); lineTo(20.2f, 17.5f)
+        }
+        fill { circle(15.5f, 8.8f, 1.6f) }
+    }
+
     /** Remove from a list: minus in a circle. */
     val Remove = icon("remove") {
         stroke(1.8f) { circle(12f, 12f, 8.5f); moveTo(8f, 12f); lineTo(16f, 12f) }

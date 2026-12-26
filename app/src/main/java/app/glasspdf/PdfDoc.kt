@@ -392,7 +392,20 @@ class PdfDoc private constructor(
                 up.preTranslate(sx, sy)
                 val down = Matrix().apply { setScale(1f / PRECISION, 1f / PRECISION) }
                 for (s in list) {
-                    val path = android.graphics.Path(s.path).apply { transform(up) }
+                    // The platform writes a closed subpath as a plain line back to its start, so the
+                    // last corner would get two flat ends: run on along the first edge instead.
+                    val pts = s.pts
+                    val closed = s.shape == null && !s.smooth && pts.size >= 8 &&
+                        kotlin.math.hypot(pts[pts.size - 2] - pts[0], pts[pts.size - 1] - pts[1]) < 0.01f
+                    val src = if (closed) {
+                        android.graphics.Path().apply {
+                            moveTo(pts[0], pts[1])
+                            var i = 2
+                            while (i + 1 < pts.size) { lineTo(pts[i], pts[i + 1]); i += 2 }
+                            lineTo(pts[2], pts[3])
+                        }
+                    } else s.path
+                    val path = android.graphics.Path(src).apply { transform(up) }
                     val obj = PdfPagePathObject(path).apply {
                         if (s.fill) {
                             setFillColor(s.argb)

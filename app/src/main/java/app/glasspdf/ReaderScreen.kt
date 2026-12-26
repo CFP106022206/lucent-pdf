@@ -147,7 +147,7 @@ private sealed interface Load {
 }
 
 @Composable
-fun ReaderScreen(uri: Uri, prefs: Prefs, onBack: () -> Unit, onOpenOther: () -> Unit) {
+fun ReaderScreen(uri: Uri, prefs: Prefs, onBack: () -> Unit, onOpenOther: () -> Unit, onRenamed: (Uri) -> Unit = {}) {
     val context = LocalContext.current
     var password by remember(uri) { mutableStateOf<String?>(null) }
     var load by remember(uri) { mutableStateOf<Load>(Load.Loading) }
@@ -179,7 +179,7 @@ fun ReaderScreen(uri: Uri, prefs: Prefs, onBack: () -> Unit, onOpenOther: () -> 
                     context.contentResolver.persistedUriPermissions.any { it.uri == uri }
                 if (persisted) prefs.addRecent(uri, basics.name, basics.size)
             }
-            Reader(l.doc, l.w0, l.h0, uri, basics, prefs, onBack, onOpenOther)
+            Reader(l.doc, l.w0, l.h0, uri, basics, prefs, onBack, onOpenOther, onRenamed)
         }
         is Load.NeedPassword -> PasswordScreen(basics.name, l.wrong, onBack) { password = it }
         is Load.Failed -> MessageScreen("打不开这个文件", l.message, onBack)
@@ -253,6 +253,7 @@ private fun Reader(
     prefs: Prefs,
     onBack: () -> Unit,
     onOpenOther: () -> Unit,
+    onRenamed: (Uri) -> Unit,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -275,6 +276,12 @@ private fun Reader(
     var searchOpen by remember { mutableStateOf(false) }
     /** The scrollbar thumb is held: it shows the page number itself. */
     var scrubbing by remember { mutableStateOf(false) }
+    var titleMenuOpen by remember { mutableStateOf(false) }
+    var renameOpen by remember { mutableStateOf(false) }
+    var renameCaps by remember { mutableStateOf(RecentOps.Caps(false, false)) }
+    var exportJob by remember { mutableStateOf<Job?>(null) }
+    var exportDone by remember { mutableIntStateOf(0) }
+    var exportTotal by remember { mutableIntStateOf(0) }
 
     // ---- text recognition (OCR) for scanned pages ----
     var ocrJob by remember { mutableStateOf<Job?>(null) }
@@ -499,15 +506,67 @@ private fun Reader(
         }
     }
 
-    fun copyPageText() {
-        scope.launch {
-            val p = state.currentPage
-            val t = doc.anyText(p)
-            if (t == null) {
-                Toast.makeText(context, "本页没有文字，可先在 … 菜单「识别文字」", Toast.LENGTH_SHORT).show()
-            } else {
-                context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(basics.name, t))
-                Toast.makeText(context, "已拷贝第 ${p + 1} 页文字", Toast.LENGTH_SHORT).show()
+    /** Renames the open file (markup is saved first); the reader reopens it under the new name. */
+    fun renameDoc(name: String) {
+        commit {
+            scope.launch {
+                runCatching { RecentOps.rename(context, uri, name) }
+                    .onSuccess { next ->
+                        if (state.isReady) prefs.savePosition(basics.name, basics.size, state.anchor())
+                        prefs.movePosition(basics.name, name, basics.size)
+                        prefs.replaceRecent(uri, next, name)
+                        onRenamed(next)
+                    }
+                    .onFailure { toast("无法重命名：${it.message ?: "这个位置不支持"}") }
+            }
+        }
+    }
+
+    /** Pages as JPEG pictures into Pictures/流璃PDF (with saved markup; no permission needed). */
+    fun exportImages(all: Boolean) {
+        if (exportJob?.isActive == true) return
+        commit {
+            exportJob = scope.launch {
+                val pages = if (all) (0 until doc.pageCount).toList() else listOf(state.currentPage)
+                exportTotal = pages.size
+                exportDone = 0
+                val base = basics.name.removeSuffix(".pdf").removeSuffix(".PDF")
+                val digits = doc.pageCount.toString().length
+                val cr = context.contentResolver
+                try {
+                    for (i in pages) {
+                        val sz = doc.pageSizes(i, i + 1)
+                        // about 200 dpi, at most 4096 px on the long side
+                        val k = minOf(200f / 72f, 4096f / maxOf(sz[0], sz[1]))
+                        val bmp = doc.renderFull(i, (sz[0] * k).roundToInt().coerceAtLeast(1), (sz[1] * k).roundToInt().coerceAtLeast(1))
+                        try {
+                            withContext(Dispatchers.IO) {
+                                val values = android.content.ContentValues().apply {
+                                    put(MediaStore.Images.Media.DISPLAY_NAME, "${base}_第${(i + 1).toString().padStart(digits, '0')}页.jpg")
+                                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                                    put(MediaStore.Images.Media.RELATIVE_PATH, android.os.Environment.DIRECTORY_PICTURES + "/流璃PDF")
+                                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                                }
+                                val item = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("无法创建图片")
+                                try {
+                                    (cr.openOutputStream(item) ?: error("无法写入")).use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
+                                    cr.update(item, android.content.ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+                                } catch (e: Exception) {
+                                    cr.delete(item, null, null)
+                                    throw e
+                                }
+                            }
+                        } finally {
+                            bmp.recycle()
+                        }
+                        exportDone++
+                    }
+                    toast(if (pages.size == 1) "已导出到 图片/流璃PDF" else "已导出 ${pages.size} 张到 图片/流璃PDF")
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    toast("导出失败：${e.message ?: e.javaClass.simpleName}")
+                }
             }
         }
     }
@@ -732,8 +791,10 @@ private fun Reader(
         }
     }
 
-    BackHandler(enabled = selector.sel != null || protectOpen || menuOpen || infoOpen || gotoOpen || searchOpen || colorOpen || widthOpen || selColorOpen || plusOpen || ink.active) {
+    BackHandler(enabled = titleMenuOpen || renameOpen || selector.sel != null || protectOpen || menuOpen || infoOpen || gotoOpen || searchOpen || colorOpen || widthOpen || selColorOpen || plusOpen || ink.active) {
         when {
+            renameOpen -> renameOpen = false
+            titleMenuOpen -> titleMenuOpen = false
             protectOpen -> protectOpen = false
             selector.sel != null -> selector.clear()
             sigPadOpen -> sigPadOpen = false
@@ -838,13 +899,17 @@ private fun Reader(
                 } else {
                 // Title takes all the room between the two buttons, but only as wide as it needs.
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    GlassBox(backdrop, style, Modifier.height(BarHeight), onClick = { infoOpen = true }) {
-                        Txt(
-                            basics.name.removeSuffix(".pdf").removeSuffix(".PDF"),
-                            style.content,
-                            Modifier.padding(horizontal = 18.dp),
-                            size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1,
-                        )
+                    GlassBox(backdrop, style, Modifier.height(BarHeight), onClick = { titleMenuOpen = true }) {
+                        Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Txt(
+                                basics.name.removeSuffix(".pdf").removeSuffix(".PDF"),
+                                style.content,
+                                Modifier.weight(1f, fill = false),
+                                size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1,
+                            )
+                            Box(Modifier.padding(horizontal = 10.dp).size(width = 1.dp, height = 18.dp).background(style.separator))
+                            Txt("${state.currentPage + 1} / ${doc.pageCount}", style.secondary, size = 15.sp, weight = FontWeight.Medium, maxLines = 1)
+                        }
                     }
                 }
                 Spacer(Modifier.width(10.dp))
@@ -879,35 +944,6 @@ private fun Reader(
                     ToolbarItem(style, Glyphs.Share, ::share)
                     ToolbarItem(style, Glyphs.Search, { searchOpen = true; chrome = true })
                 }
-            }
-        }
-
-        // ---- page number: under the back button; also briefly while scrolling ----
-        var scrolledLately by remember { mutableStateOf(false) }
-        LaunchedEffect(state) {
-            var first = true
-            snapshotFlow { state.offY }.collectLatest {
-                if (first) { first = false; return@collectLatest }
-                scrolledLately = true
-                delay(1300)
-                scrolledLately = false
-            }
-        }
-        AnimatedVisibility(
-            visible = (chrome || searchOpen || scrolledLately) && !scrubbing,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .windowInsetsPadding(bars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                .padding(start = 12.dp, top = 8.dp + BarHeight + 10.dp),
-            enter = fadeIn(tween(160)),
-            exit = fadeOut(tween(300)),
-        ) {
-            GlassBox(backdrop, style, Modifier.height(32.dp)) {
-                Txt(
-                    "${state.currentPage + 1} / ${doc.pageCount}",
-                    style.content, Modifier.padding(horizontal = 12.dp),
-                    size = 13.sp, weight = FontWeight.Medium, maxLines = 1,
-                )
             }
         }
 
@@ -986,7 +1022,7 @@ private fun Reader(
                         .graphicsLayer { alpha = ((menuAnim.value - 0.45f) / 0.4f).coerceIn(0f, 1f) }
                         .padding(vertical = 6.dp),
                 ) {
-                    if (rotUndo.isNotEmpty() || rotRedo.isNotEmpty()) {
+                    if (!ink.active && (rotUndo.isNotEmpty() || rotRedo.isNotEmpty())) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
                             MenuHalf(style, Glyphs.Undo, "撤销", rotUndo.isNotEmpty() && !rotating, Modifier.weight(1f), ::undoRotation)
                             MenuHalf(style, Glyphs.Redo, "重做", rotRedo.isNotEmpty() && !rotating, Modifier.weight(1f), ::redoRotation)
@@ -1005,15 +1041,69 @@ private fun Reader(
                     } else {
                         MenuRow(style, Glyphs.TextScan, "识别文字") { menuOpen = false; runOcr() }
                     }
-                    MenuRow(style, Glyphs.Copy, "拷贝本页文字") { menuOpen = false; copyPageText() }
                     MenuDivider(style)
-                    MenuRow(style, Glyphs.Info, "文件信息") { menuOpen = false; infoOpen = true }
-                    MenuRow(style, Glyphs.Share, "分享") { menuOpen = false; share() }
                     if (doc.encrypted) {
                         MenuRow(style, Glyphs.Unlock, "解除限制另存…") { menuOpen = false; saveUnlocked() }
                     }
                     MenuRow(style, Glyphs.Lock, "添加密码另存…") { menuOpen = false; protectOpen = true }
                     MenuRow(style, Glyphs.Folder, "打开其他文件…") { menuOpen = false; onOpenOther() }
+                }
+            }
+        }
+
+        // ---- title menu: grows out of the file name ----
+        Overlay(titleMenuOpen, { titleMenuOpen = false }, dim = false) { p ->
+            Column(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .windowInsetsPadding(bars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .padding(start = 12.dp + BarHeight + 10.dp, top = 8.dp + BarHeight + MenuGap)
+                    .width(230.dp)
+                    .morphPanel(backdrop, style, p, TransformOrigin(0.15f, 0f))
+                    .swallowTaps()
+                    .padding(vertical = 6.dp),
+            ) {
+                MenuRow(style, Glyphs.Info, "文件信息") { titleMenuOpen = false; infoOpen = true }
+                MenuRow(style, Glyphs.Pencil, "重命名…", enabled = renameCaps.rename) { titleMenuOpen = false; renameOpen = true }
+                MenuDivider(style)
+                if (doc.pageCount > 1) {
+                    MenuRow(style, Glyphs.Image, "本页导出为图片") { titleMenuOpen = false; exportImages(false) }
+                    MenuRow(style, Glyphs.Image, "全部 ${doc.pageCount} 页导出为图片") { titleMenuOpen = false; exportImages(true) }
+                } else {
+                    MenuRow(style, Glyphs.Image, "导出为图片") { titleMenuOpen = false; exportImages(false) }
+                }
+            }
+        }
+        LaunchedEffect(titleMenuOpen) {
+            if (titleMenuOpen) renameCaps = withContext(Dispatchers.IO) { RecentOps.caps(context, uri) }
+        }
+        Overlay(renameOpen, { renameOpen = false }) { p ->
+            RenameDialog(
+                backdrop, style, basics.name, p,
+                Modifier.align(Alignment.Center).windowInsetsPadding(WindowInsets.ime),
+                onConfirm = { renameOpen = false; renameDoc(it) },
+                onCancel = { renameOpen = false },
+            )
+        }
+
+        // ---- export progress ----
+        AnimatedVisibility(
+            visible = exportJob?.isActive == true && exportTotal > 1,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(bars.only(WindowInsetsSides.Top))
+                .padding(top = 8.dp + BarHeight + BarGap),
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(200)),
+        ) {
+            GlassBox(backdrop, style, Modifier.height(40.dp)) {
+                Row(Modifier.padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Txt("导出图片 ${minOf(exportDone + 1, exportTotal)}/$exportTotal", style.content, size = 14.sp, weight = FontWeight.Medium)
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier.size(32.dp).pressable(style.press) { exportJob?.cancel() },
+                        contentAlignment = Alignment.Center,
+                    ) { Glyph(Glyphs.Close, style.secondary, size = 16.dp) }
                 }
             }
         }

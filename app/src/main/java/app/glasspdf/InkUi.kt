@@ -71,7 +71,8 @@ val InkSwatches = listOf(
 ).map { it.toInt() }
 
 private val PaletteH = 76.dp
-private val BallSize = 58.dp
+/** The collapsed ball is as tall as the open palette. */
+private val BallSize = PaletteH
 
 /**
  * Bottom markup palette (iOS 26 style): pens standing up out of a glass capsule, a colour ring
@@ -227,7 +228,7 @@ fun InkPalette(
                 ) {
                     Canvas(
                         Modifier
-                            .size(width = 17.dp, height = 40.dp)
+                            .size(width = 22.dp, height = 52.dp)
                             .graphicsLayer { rotationZ = 35f },
                     ) { drawTool(ink.tool, ink.color(), style) }
                 }
