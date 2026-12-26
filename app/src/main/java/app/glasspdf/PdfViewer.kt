@@ -326,7 +326,7 @@ fun PdfViewer(
                         }
                     }
                 }
-                // Pixel eraser: show its reach under the finger.
+                // Eraser (either mode): show its reach under the finger.
                 ink?.eraserAt?.let { c ->
                     val r = ink.width(InkTool.Eraser) * density.density / 2f
                     drawCircle(Color(0x33FFFFFF), r, c)
@@ -495,7 +495,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
         var anchor = down.position
         var anchorTime = down.uptimeMillis
         var lastPos = down.position
-        val pixel = ink.tool == InkTool.Eraser && ink.pixelEraser
+        val erasing = ink.tool == InkTool.Eraser
 
         fun scaleOf(p: Int) = state.pageW * state.zoom / state.ptsW(p)
         fun eraseR(p: Int) = ink.width(InkTool.Eraser) * density / 2f / scaleOf(p)
@@ -518,7 +518,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
             if (inside) {
                 page = p
                 val pt = toPage(down.position, p)
-                if (pixel) ink.eraserAt = down.position
+                if (erasing) ink.eraserAt = down.position
                 ink.begin(p, pt.x, pt.y, eraseR(p), touchR = 22f * density / scaleOf(p))
                 drawing = true
                 down.consume()
@@ -568,7 +568,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
                     }
                     val pt = toPage(ch.position, page)
                     ink.extend(pt.x, pt.y, minStep, r)
-                    if (pixel) ink.eraserAt = ch.position
+                    if (erasing) ink.eraserAt = ch.position
                     lastPos = ch.position
                     if ((ch.position - anchor).getDistance() > holdSlop) {
                         anchor = ch.position
