@@ -205,7 +205,7 @@ class TextSelector(private val doc: PdfDoc, private val scope: CoroutineScope) {
         }
         val r = raw ?: return false
         val t = nativeSel(page, r) ?: return false
-        sel = refine(page, r, x, y) ?: t
+        sel = refine(page, r, x) ?: t
         if (DEBUG) android.util.Log.d("GlassSel", "p$page (${x.toInt()},${y.toInt()}) pdfium='${t.text}' -> '${sel?.text}'")
         return true
     }
@@ -271,50 +271,42 @@ class TextSelector(private val doc: PdfDoc, private val scope: CoroutineScope) {
         return TextSel(page, rects, text, native = s)
     }
 
-    /** Whether selectContent's stop index is exclusive (as documented); found out once. */
-    private var stopExclusive: Boolean? = null
-
-    private suspend fun range(page: Int, a: Int, endExcl: Int, excl: Boolean): PageSelection? = runCatching {
-        doc.selectText(page, SelectionBoundary(a), SelectionBoundary(if (excl) endExcl else endExcl - 1))
-    }.getOrNull()
-
     private fun rawText(s: PageSelection) = s.selectedTextContents.joinToString("") { it.text }
 
     /**
-     * pdfium's "word" runs to the next space, which in Chinese is a phrase or a whole line, and keeps
-     * punctuation attached. Find the exact character under the finger (binary search over single
-     * character boxes), then take the dictionary word around it (ICU, the same segmentation the
-     * system text views use).
+     * pdfium's "word" runs to the next space or punctuation mark, which in Chinese is a phrase or a
+     * whole line. Cut it to the dictionary word under the finger (ICU, the segmentation the system
+     * text views use). pdfium reports the phrase by its edge points only, so the characters are
+     * placed by width (CJK full width, the rest half) and the word is reselected by points, checked
+     * against the expected text.
      */
-    private suspend fun refine(page: Int, s: PageSelection, x: Float, y: Float): TextSel? {
+    private suspend fun refine(page: Int, s: PageSelection, x: Float): TextSel? {
         val raw = rawText(s)
-        val s0 = s.start.index
-        if (DEBUG) android.util.Log.d("GlassSel", "refine raw='$raw' s0=$s0 stop=${s.stop.index} startPt=${s.start.point} stopPt=${s.stop.point} rtl=${s.start.isRtl}")
-        if (raw.length <= 1 || s0 < 0) return null
-        val excl = stopExclusive ?: run {
-            val one = range(page, s0, s0 + 1, true)?.let { rawText(it).length } ?: 1
-            (one <= 1).also { stopExclusive = it }
-        }
-        suspend fun box(i: Int): RectF? = range(page, i, i + 1, excl)?.selectedTextContents?.flatMap { it.bounds }?.firstOrNull()
-        // first character that lies after the finger in reading order
-        var lo = 0
-        var hi = raw.length
-        while (lo < hi) {
-            val mid = (lo + hi) / 2
-            val b = box(s0 + mid)
-            val after = b != null && (b.top > y || (b.bottom >= y && b.right > x))
-            if (after) hi = mid else lo = mid + 1
-        }
-        val at = lo.coerceIn(0, raw.length - 1)
-        if (DEBUG) android.util.Log.d("GlassSel", "excl=$excl at=$at box0=${box(s0)} boxAt=${box(s0 + at)} one=${range(page, s0, s0 + 1, true)?.let { rawText(it) }} two=${range(page, s0, s0 + 2, true)?.let { rawText(it) }}")
+        val sp = s.start.point ?: return null
+        val ep = s.stop.point ?: return null
+        val n = raw.length
+        if (n <= 1 || sp.y != ep.y || ep.x <= sp.x) return null
+        if (s.selectedTextContents.sumOf { it.bounds.size } != 1) return null
+        val units = FloatArray(n) { if (raw[it].code >= 0x2E80) 2f else 1f }
+        val total = units.sum()
+        val edges = FloatArray(n + 1)
+        edges[0] = sp.x.toFloat()
+        for (i in 0 until n) edges[i + 1] = edges[i] + (ep.x - sp.x) * units[i] / total
+        val at = (0 until n).firstOrNull { x < edges[it + 1] } ?: (n - 1)
         var (ws, we) = wordAround(raw, at)
         if (raw.substring(ws, we).isBlank()) { ws = at; we = at + 1 }
-        if (ws == 0 && we == raw.length) return nativeSel(page, s)
+        if (ws == 0 && we == n) return null
         val want = raw.substring(ws, we)
-        val got = range(page, s0 + ws, s0 + we, excl) ?: return null
-        val t = nativeSel(page, got) ?: return null
-        if (DEBUG) android.util.Log.d("GlassSel", "raw='$raw' at=$at excl=$excl want='$want' got='${t.text}'")
-        return if (rawText(got) == want) t else null
+        val nudges = intArrayOf(0, 2, -2, 4)
+        for (ds in nudges) for (de in nudges) {
+            val a = Point((edges[ws] + 1 + ds).roundToInt(), sp.y)
+            val b = Point((edges[we] - 1 + de).roundToInt(), sp.y)
+            if (b.x <= a.x) continue
+            val got = runCatching { doc.selectText(page, SelectionBoundary(a), SelectionBoundary(b)) }.getOrNull() ?: continue
+            if (rawText(got) == want) return nativeSel(page, got)
+        }
+        if (DEBUG) android.util.Log.d("GlassSel", "refine failed raw='$raw' want='$want'")
+        return null
     }
 
     /** [start, end) of the word around character [i] of [line]. */
