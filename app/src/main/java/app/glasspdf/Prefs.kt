@@ -15,6 +15,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("dark", systemDark)
         set(v) = sp.edit().putBoolean("dark", v).apply()
 
+    /** Markup tool settings (tool, colours, widths), see [InkSession.dump]. */
+    var inkTools: String?
+        get() = sp.getString("inkTools", null)
+        set(v) = sp.edit().putString("inkTools", v).apply()
+
     /** Keyed by name + size: the same file opened from different apps gets different URIs. */
     private fun posKey(name: String, size: Long) = "pos:" + (name + "|" + size).hashCode()
 

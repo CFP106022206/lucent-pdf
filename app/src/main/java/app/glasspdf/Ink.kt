@@ -83,6 +83,9 @@ class InkStroke(
         round?.let { floatArrayOf(it[0] + dx, it[1] + dy, it[2] + dx, it[3] + dy, it[4]) },
     )
 
+    /** Same mark in another colour. */
+    fun withColor(c: Int) = InkStroke(page, tool, c, width, pts, smooth, shape, fill, round)
+
     /** Same rounded rectangle with another corner radius. */
     fun withRadius(r: Float): InkStroke {
         val q = round ?: return this
@@ -232,7 +235,7 @@ fun smoothPath(p: FloatArray): Path = Path().apply {
 }
 
 /** One undoable step: strokes taken away and strokes put in (a drawn line, an erase, a cut). */
-private class InkChange(val removed: List<InkStroke>, val added: List<InkStroke>)
+private class InkChange(val removed: List<InkStroke>, val added: List<InkStroke>, val recolor: Boolean = false)
 
 /** Markup session: tools, strokes over the page renders, the stroke being drawn, undo/redo. */
 @Stable
@@ -244,8 +247,32 @@ class InkSession {
     val widthOf = mutableStateMapOf<InkTool, Float>().apply { InkTool.entries.forEach { put(it, it.widths[1]) } }
     /** Eraser mode: false = whole strokes, true = only what the circle covers. */
     var pixelEraser by mutableStateOf(false)
-    /** Colour panel page: 0 grid, 1 spectrum, 2 sliders. */
+    /** Colour panel page: 0 swatches, 1 spectrum, 2 sliders. */
     var colorMode by mutableIntStateOf(0)
+    /** Scaling a selection from a corner keeps its proportions. */
+    var lockAspect by mutableStateOf(false)
+
+    /** Tool settings as one line, for keeping them between sessions (reads state: snapshot-tracked). */
+    fun dump(): String = buildString {
+        append("v1|").append(tool.name).append('|').append(if (pixelEraser) 1 else 0).append('|').append(colorMode)
+        InkTool.entries.forEach { t -> append('|').append(t.name).append(',').append(color(t)).append(',').append(width(t)) }
+    }
+
+    fun restore(line: String?) {
+        val parts = line?.split('|') ?: return
+        if (parts.size < 4 || parts[0] != "v1") return
+        runCatching {
+            InkTool.entries.firstOrNull { it.name == parts[1] }?.let { tool = it }
+            pixelEraser = parts[2] == "1"
+            colorMode = parts[3].toInt().coerceIn(0, 2)
+            for (p in parts.drop(4)) {
+                val f = p.split(',')
+                val t = InkTool.entries.firstOrNull { it.name == f[0] } ?: continue
+                colors[t] = f[1].toInt()
+                widthOf[t] = f[2].toFloat().coerceIn(t.minW, t.maxW)
+            }
+        }
+    }
 
     /**
      * Strokes drawn over the page renders: unsaved ones, ones loaded back out of the document for
@@ -343,6 +370,26 @@ class InkSession {
         if (cur !== orig) push(InkChange(listOf(orig), listOf(cur)))
     }
 
+    /** Gives the selection another colour; picks in a row (dragging on the spectrum) are one undo step. */
+    fun recolorSelection(c: Int) {
+        val sel = selection
+        if (sel.isEmpty() || sel.all { it.color == c }) return
+        val next = sel.map { it.withColor(c) }
+        sel.forEachIndexed { k, st ->
+            val i = strokes.indexOf(st)
+            if (i >= 0) strokes[i] = next[k]
+        }
+        val last = undoStack.lastOrNull()
+        if (last != null && last.recolor && last.added == sel) {
+            undoStack[undoStack.size - 1] = InkChange(last.removed, next, recolor = true)
+            redoStack.clear()
+            dirty = true
+        } else {
+            push(InkChange(sel, next, recolor = true))
+        }
+        selection = next
+    }
+
     fun deleteSelection() {
         val sel = selection
         if (sel.isEmpty()) return
@@ -357,7 +404,9 @@ class InkSession {
         straight = false
         snappedShape = false
         liveSmooth = true
-        if (tool == InkTool.Lasso) {
+        dismissTouch = false
+        // A selection (lasso, inserted, or a shape just drawn) can be moved or scaled with any tool.
+        if (selection.isNotEmpty()) {
             val b = selectionBounds()
             if (b != null && selection[0].page == page) {
                 val corners = listOf(b.left to b.top, b.right to b.top, b.left to b.bottom, b.right to b.bottom)
@@ -379,6 +428,7 @@ class InkSession {
                 }
             }
             clearSelection()
+            dismissTouch = tool != InkTool.Lasso
         }
         if (tool == InkTool.Eraser) {
             gestureRemoved = ArrayList()
@@ -396,10 +446,16 @@ class InkSession {
 
     fun extend(x: Float, y: Float, minStep: Float, eraseR: Float) {
         if (livePage < 0) return
-        if (tool == InkTool.Eraser) { erase(x, y, eraseR); return }
         if (moving) {
             if (anchorX.isNaN()) {
                 xform.setTranslate(x - moveX, y - moveY)
+            } else if (lockAspect) {
+                // one factor: how far along the corner's diagonal the finger is
+                val ex = cornerX - anchorX
+                val ey = cornerY - anchorY
+                val l2 = ex * ex + ey * ey
+                val k = if (l2 < 0.25f) 1f else (((x - anchorX) * ex + (y - anchorY) * ey) / l2).coerceAtLeast(0.1f)
+                xform.setScale(k, k, anchorX, anchorY)
             } else {
                 fun k(cur: Float, a: Float, c: Float) =
                     if (kotlin.math.abs(c - a) < 0.5f) 1f else ((cur - a) / (c - a)).coerceAtLeast(0.1f)
@@ -408,6 +464,7 @@ class InkSession {
             xformVersion++
             return
         }
+        if (tool == InkTool.Eraser) { erase(x, y, eraseR); return }
         if (snappedShape) return
         if (straight) {
             live[2] = x; live[3] = y
@@ -432,6 +489,8 @@ class InkSession {
     /** The live stroke was recognised as a shape: it stays put until the finger lifts. */
     private var snappedShape = false
     private var liveSmooth = true
+    /** This touch began by dismissing a selection (a mere tap then draws nothing). */
+    private var dismissTouch = false
 
     /**
      * Finger rested: a closed stroke becomes a clean circle/ellipse, triangle or rectangle; an
@@ -439,7 +498,7 @@ class InkSession {
      * False when a closed stroke matches no shape (left as drawn).
      */
     fun snap(x: Float, y: Float): Boolean {
-        if (livePage < 0 || tool == InkTool.Eraser || tool == InkTool.Lasso || straight) return false
+        if (livePage < 0 || moving || tool == InkTool.Eraser || tool == InkTool.Lasso || straight) return false
         val raw = live.copyOf(liveN)
         if (ShapeFit.isClosed(raw)) {
             val shape = ShapeFit.fit(raw) ?: return false
@@ -468,36 +527,39 @@ class InkSession {
 
     fun end() {
         if (livePage < 0) return
-        if (tool == InkTool.Eraser) {
+        if (moving) {
+            val sel = selection
+            if (!xform.isIdentity) {
+                val moved = sel.map { it.transformed(xform) }
+                sel.forEachIndexed { k, st ->
+                    val i = strokes.indexOf(st)
+                    if (i >= 0) strokes[i] = moved[k]
+                }
+                push(InkChange(sel, moved))
+                selection = moved
+            }
+            moving = false
+            xform.reset()
+            xformVersion++
+        } else if (tool == InkTool.Eraser) {
             if (gestureRemoved.isNotEmpty() || gestureAdded.isNotEmpty()) push(InkChange(gestureRemoved, gestureAdded))
         } else if (tool == InkTool.Lasso) {
-            if (moving) {
-                val sel = selection
-                if (!xform.isIdentity) {
-                    val moved = sel.map { it.transformed(xform) }
-                    sel.forEachIndexed { k, st ->
-                        val i = strokes.indexOf(st)
-                        if (i >= 0) strokes[i] = moved[k]
-                    }
-                    push(InkChange(sel, moved))
-                    selection = moved
-                }
-                moving = false
-                xform.reset()
-                xformVersion++
-            } else {
-                selection = select(livePage, live.copyOf(liveN))
-            }
+            selection = select(livePage, live.copyOf(liveN))
+        } else if (dismissTouch && liveLength() < 3f) {
+            // a tap that only dismissed the selection: no dot
         } else {
             val s = InkStroke(livePage, tool, color(), width(), live.copyOf(liveN), smooth = liveSmooth)
             strokes += s
             push(InkChange(emptyList(), listOf(s)))
+            // a closed shape the finger rested on comes out selected, ready to move or resize
+            if (snappedShape) selection = listOf(s)
         }
         cancel()
     }
 
     fun cancel() {
         livePage = -1
+        dismissTouch = false
         liveN = 0
         straight = false
         snappedShape = false

@@ -62,9 +62,12 @@ import androidx.compose.ui.text.font.FontWeight
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import kotlin.math.min
 
+/** Everyday colours, four rows: greys, strong, deep, soft (soft ones suit the highlighter). */
 val InkSwatches = listOf(
-    0xFF1C1C1E, 0xFF8E8E93, 0xFFFFFFFF, 0xFFFF3B30, 0xFFFF9500, 0xFFFFD60A,
-    0xFF34C759, 0xFF00C7BE, 0xFF0A84FF, 0xFF5E5CE6, 0xFFFF2D92, 0xFFA2845E,
+    0xFF1C1C1E, 0xFF48484A, 0xFF8E8E93, 0xFFC7C7CC, 0xFFFFFFFF, 0xFFA2845E,
+    0xFFFF3B30, 0xFFFF9500, 0xFFFFD60A, 0xFF34C759, 0xFF00C7BE, 0xFF0A84FF,
+    0xFFB3261E, 0xFFC45500, 0xFF1F7A3A, 0xFF0B4F9C, 0xFF5E5CE6, 0xFFAF52DE,
+    0xFFFF8FA3, 0xFFFFC48C, 0xFFFFF08A, 0xFFA8E6A1, 0xFF9ED8FF, 0xFFD3B8FF,
 ).map { it.toInt() }
 
 private val PaletteH = 76.dp
@@ -81,6 +84,7 @@ fun InkPalette(
     ink: InkSession,
     collapsed: Boolean,
     onCollapsedChange: (Boolean) -> Unit,
+    onWidth: () -> Unit,
     onColor: () -> Unit,
     onPlus: () -> Unit,
     modifier: Modifier = Modifier,
@@ -159,7 +163,7 @@ fun InkPalette(
                                 .fillMaxHeight()
                                 .pointerInput(t) {
                                     detectTapGestures {
-                                        if (ink.tool == t) { if (t != InkTool.Lasso) onColor() } else { ink.tool = t; ink.clearSelection() }
+                                        if (ink.tool == t) { if (t != InkTool.Lasso) onWidth() } else { ink.tool = t; ink.clearSelection() }
                                     }
                                 },
                             contentAlignment = Alignment.BottomCenter,
@@ -173,7 +177,7 @@ fun InkPalette(
                     }
                     Spacer(Modifier.weight(1f))
                     Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-                        ColorRing(ink.color(), ink.tool != InkTool.Eraser && ink.tool != InkTool.Lasso, Modifier.pressable(style.press) { if (ink.tool != InkTool.Lasso) onColor() })
+                        ColorRing(ink.color(), ink.tool != InkTool.Eraser && ink.tool != InkTool.Lasso, Modifier.pressable(style.press) { if (ink.tool != InkTool.Lasso && ink.tool != InkTool.Eraser) onColor() })
                         Spacer(Modifier.width(8.dp))
                         Box(
                             Modifier
@@ -252,51 +256,28 @@ private fun ColorRing(color: Int, enabled: Boolean, modifier: Modifier = Modifie
     }
 }
 
-/** Colour swatches + three sizes for the current tool. */
+/** Line width for the current tool (and the eraser's mode); opens from the tool itself, on the left. */
 @Composable
-fun InkColorPanel(
+fun InkWidthPanel(
     backdrop: LayerBackdrop,
     style: GlassStyle,
     ink: InkSession,
     p: () -> Float,
     modifier: Modifier = Modifier,
-    onDone: () -> Unit,
 ) {
     Column(
         modifier
-            .width(300.dp)
-            .morphPanel(backdrop, style, p, androidx.compose.ui.graphics.TransformOrigin(0.78f, 1f))
+            .width(280.dp)
+            .morphPanel(backdrop, style, p, androidx.compose.ui.graphics.TransformOrigin(0.15f, 1f))
             .pointerInput(Unit) { detectTapGestures { } }
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Txt(ink.tool.label, style.content, size = 15.sp, weight = FontWeight.SemiBold)
-        if (ink.tool == InkTool.Eraser) {
-            Segmented(style, listOf("笔画橡皮擦", "像素橡皮擦"), if (ink.pixelEraser) 1 else 0) { ink.pixelEraser = it == 1 }
-        } else {
-            Segmented(style, listOf("网格", "光谱", "滑块"), ink.colorMode) { ink.colorMode = it }
-            when (ink.colorMode) {
-                1 -> ColorSpectrum(ink.color(), Modifier.fillMaxWidth().height(170.dp)) { ink.colors[ink.tool] = it }
-                2 -> RgbSliders(style, ink.color()) { ink.colors[ink.tool] = it }
-                else -> InkSwatches.chunked(6).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    row.forEach { col ->
-                        val sel = ink.color() == col
-                        Box(
-                            Modifier
-                                .size(34.dp)
-                                .border(if (sel) 2.5.dp else 0.dp, if (sel) style.content else Color.Transparent, CapsuleShape)
-                                .padding(if (sel) 4.dp else 0.dp)
-                                .background(Color(col), CapsuleShape)
-                                .border(0.7.dp, style.separator, CapsuleShape)
-                                .pointerInput(col) { detectTapGestures { ink.colors[ink.tool] = col } },
-                        )
-                    }
-                }
-            }
-            }
-        }
         val t = ink.tool
+        Txt(t.label, style.content, size = 15.sp, weight = FontWeight.SemiBold)
+        if (t == InkTool.Eraser) {
+            Segmented(style, listOf("笔画橡皮擦", "像素橡皮擦"), if (ink.pixelEraser) 1 else 0) { ink.pixelEraser = it == 1 }
+        }
         val cur = ink.width(t)
         val dot = if (t == InkTool.Eraser) style.secondary else Color(ink.color())
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
@@ -314,6 +295,58 @@ fun InkColorPanel(
             }
         }
         WidthSlider(style, t, cur, dot) { ink.widthOf[t] = it }
+    }
+}
+
+/**
+ * Colour picker: everyday swatches, spectrum or sliders ([mode] is the page, kept by the session).
+ * Used for the current tool and for recolouring a selection.
+ */
+@Composable
+fun InkColorPanel(
+    backdrop: LayerBackdrop,
+    style: GlassStyle,
+    title: String,
+    color: Int,
+    mode: Int,
+    onMode: (Int) -> Unit,
+    p: () -> Float,
+    modifier: Modifier = Modifier,
+    origin: androidx.compose.ui.graphics.TransformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.85f, 1f),
+    onPick: (Int) -> Unit,
+) {
+    Column(
+        modifier
+            .width(300.dp)
+            .morphPanel(backdrop, style, p, origin)
+            .pointerInput(Unit) { detectTapGestures { } }
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Txt(title, style.content, size = 15.sp, weight = FontWeight.SemiBold)
+        Segmented(style, listOf("常用色", "光谱", "滑块"), mode, onMode)
+        when (mode) {
+            1 -> ColorSpectrum(color, Modifier.fillMaxWidth().height(170.dp), onPick)
+            2 -> RgbSliders(style, color, onPick)
+            else -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                InkSwatches.chunked(6).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        row.forEach { col ->
+                            val sel = color == col
+                            Box(
+                                Modifier
+                                    .size(34.dp)
+                                    .border(if (sel) 2.5.dp else 0.dp, if (sel) style.content else Color.Transparent, CapsuleShape)
+                                    .padding(if (sel) 4.dp else 0.dp)
+                                    .background(Color(col), CapsuleShape)
+                                    .border(0.7.dp, style.separator, CapsuleShape)
+                                    .pointerInput(col) { detectTapGestures { onPick(col) } },
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

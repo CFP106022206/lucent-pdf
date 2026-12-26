@@ -61,12 +61,12 @@ def blur(arr, sigma):
 
 
 # ---------------------------------------------------------------- background
-top = np.array([0.300, 0.215, 0.470])     # purple, moderately saturated
-bottom = np.array([0.170, 0.115, 0.285])
+top = np.array([0.102, 0.102, 0.106])     # near-black dark grey (#1A1A1B)
+bottom = np.array([0.086, 0.086, 0.090])
 img = top * (1 - yy[..., None]) + bottom * yy[..., None]
 # cool halo behind the page, like the soft light around the object in the reference
 halo = np.exp(-(((xx - 0.50) / 0.30) ** 2 + ((yy - 0.50) / 0.34) ** 2))
-img = over(img, (0.80, 0.76, 0.92), halo * 0.10)
+img = over(img, (0.80, 0.80, 0.84), halo * 0.05)
 # faint frosted tile rim where launchers usually cut the icon (soft, so any mask shape is fine)
 tile = sd_round_rect(0.5, 0.5, 0.335, 0.335, 0.11)
 img = over(img, (1, 1, 1), np.exp(-np.maximum(-tile, 0) / 0.018) * (tile < 0) * 0.07)
@@ -84,7 +84,7 @@ cover = aa(page)
 # shadow under the page
 shadow = blur(aa(page + 0.0) * 1.0, W * 0.025)
 shadow = np.roll(shadow, int(W * 0.018), axis=0)
-img = over(img, (0.10, 0.06, 0.18), shadow * 0.40)
+img = over(img, (0.0, 0.0, 0.0), shadow * 0.45)
 
 # frosted body: brighter towards the rim (light scattering in the glass), a touch brighter on top
 inside = np.maximum(-page, 0)

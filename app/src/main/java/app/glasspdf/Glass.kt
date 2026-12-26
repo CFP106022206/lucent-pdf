@@ -63,16 +63,16 @@ data class GlassStyle(
     companion object {
         val Light = GlassStyle(
             dark = false,
-            tint = Color(0x1AF4F4F8),
-            panelTint = Color(0x8CF2F2F6),
+            tint = Color(0x5CFAFAFC), // white base: text behind stays out of the way, still clearly glass
+            panelTint = Color(0xA3F4F4F7),
             content = Color(0xFF111114),
             secondary = Color(0x99111114),
             separator = Color(0x22000000),
         )
         val Dark = GlassStyle(
             dark = true,
-            tint = Color(0x1C2A2A2E),
-            panelTint = Color(0x851E1E22),
+            tint = Color(0x6614141A), // black base
+            panelTint = Color(0x9E1C1C20),
             content = Color(0xFFF5F5F7),
             secondary = Color(0x99F5F5F7),
             separator = Color(0x26FFFFFF),
@@ -125,7 +125,7 @@ fun Modifier.glass(
     val sampler = LocalContentSampler.current
     val film by animateColorAsState(
         when (bits.level) {
-            1 -> Color.Black.copy(alpha = 0.11f)
+            1 -> Color.Black.copy(alpha = 0.06f)
             2 -> Color.White.copy(alpha = 0.06f)
             else -> Color.Transparent
         },

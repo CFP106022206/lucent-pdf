@@ -1,0 +1,150 @@
+package app.glasspdf
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kyant.shapes.RoundedRectangle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.security.MessageDigest
+
+/**
+ * First-page thumbnails for the recent files: rendered once, small (300 px wide), and kept as WebP
+ * in the cache folder, keyed by URI and file size (so a file saved with new markup gets a new one).
+ */
+object Thumbs {
+    private const val WIDTH = 300
+    private val mem = android.util.LruCache<String, Bitmap>(16)
+
+    suspend fun load(context: Context, uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
+        runCatching {
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return@runCatching null
+            val key = MessageDigest.getInstance("SHA-1")
+                .digest("$uri|${pfd.statSize}".toByteArray())
+                .joinToString("") { "%02x".format(it) }
+            mem.get(key)?.let { pfd.close(); return@runCatching it }
+            val dir = File(context.cacheDir, "thumbs").apply { mkdirs() }
+            val f = File(dir, "$key.webp")
+            if (f.exists()) {
+                BitmapFactory.decodeFile(f.path)?.let { pfd.close(); mem.put(key, it); return@runCatching it }
+            }
+            // PdfRenderer owns the descriptor from here and closes it; a locked file throws (no thumbnail)
+            PdfRenderer(pfd).use { r ->
+                r.openPage(0).use { pg ->
+                    val h = (WIDTH.toFloat() * pg.height / pg.width.coerceAtLeast(1)).toInt().coerceIn(60, WIDTH * 3)
+                    val bm = Bitmap.createBitmap(WIDTH, h, Bitmap.Config.ARGB_8888)
+                    bm.eraseColor(android.graphics.Color.WHITE)
+                    pg.render(bm, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    f.outputStream().use { bm.compress(Bitmap.CompressFormat.WEBP_LOSSY, 82, it) }
+                    prune(dir)
+                    mem.put(key, bm)
+                    bm
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun prune(dir: File) {
+        val files = dir.listFiles() ?: return
+        if (files.size <= 40) return
+        files.sortedByDescending { it.lastModified() }.drop(40).forEach { it.delete() }
+    }
+}
+
+/** Recent files as page icons, three to a row; tap opens, long-press takes one off the list. */
+@Composable
+fun RecentGrid(
+    style: GlassStyle,
+    recents: List<RecentFile>,
+    onOpen: (RecentFile) -> Unit,
+    onRemove: (RecentFile) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        recents.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                row.forEach { r ->
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .pressable(style.press, RoundedRectangle(14.dp), onLongClick = { onRemove(r) }) { onOpen(r) }
+                            .padding(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(0.78f), contentAlignment = Alignment.BottomCenter) {
+                            Thumb(style, r.uri)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Txt(r.name.removeSuffix(".pdf").removeSuffix(".PDF"), style.content, size = 13.sp, maxLines = 2, center = true)
+                    }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Thumb(style: GlassStyle, uri: Uri) {
+    val context = LocalContext.current
+    var bm by remember(uri) { mutableStateOf<Bitmap?>(null) }
+    var failed by remember(uri) { mutableStateOf(false) }
+    LaunchedEffect(uri) {
+        val b = Thumbs.load(context, uri)
+        if (b == null) failed = true else bm = b
+    }
+    val shape = RoundedRectangle(6.dp)
+    val b = bm
+    if (b != null) {
+        val ratio = b.width.toFloat() / b.height
+        Image(
+            b.asImageBitmap(), null,
+            Modifier
+                .aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 0.78f)
+                .shadow(6.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
+                .clip(shape)
+                .border(0.6.dp, Color(0x22000000), shape),
+            contentScale = ContentScale.Fit,
+        )
+    } else {
+        // loading, or a locked / unreadable file: a plain page
+        Box(
+            Modifier
+                .aspectRatio(0.74f, matchHeightConstraintsFirst = true)
+                .background(if (style.dark) Color(0x22FFFFFF) else Color(0x12000000), shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (failed) Glyph(Glyphs.Document, style.secondary)
+        }
+    }
+}

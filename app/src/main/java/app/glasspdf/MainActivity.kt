@@ -238,36 +238,25 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
             if (recents.isNotEmpty()) {
                 Spacer(Modifier.height(30.dp))
                 Txt("最近打开", style.secondary, Modifier.padding(start = 6.dp), size = 14.sp)
-                Spacer(Modifier.height(8.dp))
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .glassPanel(backdrop, style, panelShape(24.dp))
-                        .padding(vertical = 4.dp),
-                ) {
-                    recents.forEach { r ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .pressable(style.press, insetX = 6.dp, insetY = 1.dp) {
-                                    val ok = runCatching {
-                                        context.contentResolver.openFileDescriptor(r.uri, "r")?.close()
-                                    }.isSuccess
-                                    if (ok) onOpen(r.uri) else {
-                                        prefs.removeRecent(r.uri)
-                                        recents = prefs.recents()
-                                        Toast.makeText(context, "文件已不可访问", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Glyph(Glyphs.Document, style.secondary)
-                            Spacer(Modifier.width(12.dp))
-                            Txt(r.name, style.content, size = 16.sp, maxLines = 1)
+                Spacer(Modifier.height(10.dp))
+                RecentGrid(
+                    style, recents,
+                    onOpen = { r ->
+                        val ok = runCatching {
+                            context.contentResolver.openFileDescriptor(r.uri, "r")?.close()
+                        }.isSuccess
+                        if (ok) onOpen(r.uri) else {
+                            prefs.removeRecent(r.uri)
+                            recents = prefs.recents()
+                            Toast.makeText(context, "文件已不可访问", Toast.LENGTH_SHORT).show()
                         }
-                    }
-                }
+                    },
+                    onRemove = { r ->
+                        prefs.removeRecent(r.uri)
+                        recents = prefs.recents()
+                        Toast.makeText(context, "已从最近打开中移除", Toast.LENGTH_SHORT).show()
+                    },
+                )
             }
             Spacer(Modifier.height(30.dp))
             Txt(

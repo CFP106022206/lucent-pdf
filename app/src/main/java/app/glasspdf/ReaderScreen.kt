@@ -27,6 +27,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -282,9 +285,18 @@ private fun Reader(
     }
 
     // ---- markup ----
-    val ink = remember(doc) { InkSession() }
+    val ink = remember(doc) { InkSession().apply { restore(prefs.inkTools) } }
+    // last used tool, colours and widths come back next time
+    LaunchedEffect(ink) {
+        snapshotFlow { ink.dump() }.collectLatest { delay(400); prefs.inkTools = it }
+    }
     var paletteCollapsed by remember { mutableStateOf(false) }
     var colorOpen by remember { mutableStateOf(false) }
+    var widthOpen by remember { mutableStateOf(false) }
+    /** Colour picker for the selected marks (from the selection bar). */
+    var selColorOpen by remember { mutableStateOf(false) }
+    var selBarRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    LaunchedEffect(ink.selection.isEmpty()) { if (ink.selection.isEmpty()) selColorOpen = false }
     var plusOpen by remember { mutableStateOf(false) }
     var saveTarget by remember(doc) { mutableStateOf(uri) }
     var afterSave by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -626,6 +638,8 @@ private fun Reader(
 
     fun exitInk() {
         colorOpen = false
+        widthOpen = false
+        selColorOpen = false
         plusOpen = false
         commit { ink.active = false }
     }
@@ -660,7 +674,7 @@ private fun Reader(
         }
     }
 
-    BackHandler(enabled = selector.sel != null || protectOpen || menuOpen || infoOpen || gotoOpen || searchOpen || colorOpen || plusOpen || ink.active) {
+    BackHandler(enabled = selector.sel != null || protectOpen || menuOpen || infoOpen || gotoOpen || searchOpen || colorOpen || widthOpen || selColorOpen || plusOpen || ink.active) {
         when {
             protectOpen -> protectOpen = false
             selector.sel != null -> selector.clear()
@@ -671,6 +685,8 @@ private fun Reader(
             shapeOpen -> shapeOpen = false
             menuOpen -> menuOpen = false
             colorOpen -> colorOpen = false
+            widthOpen -> widthOpen = false
+            selColorOpen -> selColorOpen = false
             plusOpen -> plusOpen = false
             infoOpen -> infoOpen = false
             gotoOpen -> gotoOpen = false
@@ -708,7 +724,7 @@ private fun Reader(
             },
             sampler = sampler,
             ink = ink,
-            onInkNavigate = { paletteCollapsed = true; colorOpen = false; plusOpen = false },
+            onInkNavigate = { paletteCollapsed = true; colorOpen = false; widthOpen = false; selColorOpen = false; plusOpen = false },
             modifier = Modifier
                 .fillMaxSize()
                 .onSizeChanged { size = it }
@@ -817,9 +833,10 @@ private fun Reader(
             InkPalette(
                 backdrop, style, ink,
                 collapsed = paletteCollapsed,
-                onCollapsedChange = { paletteCollapsed = it; colorOpen = false; plusOpen = false },
-                onColor = { plusOpen = false; colorOpen = !colorOpen },
-                onPlus = { colorOpen = false; plusOpen = !plusOpen },
+                onCollapsedChange = { paletteCollapsed = it; colorOpen = false; widthOpen = false; plusOpen = false },
+                onWidth = { plusOpen = false; colorOpen = false; widthOpen = !widthOpen },
+                onColor = { plusOpen = false; widthOpen = false; colorOpen = !colorOpen },
+                onPlus = { colorOpen = false; widthOpen = false; plusOpen = !plusOpen },
                 modifier = Modifier
                     .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                     .padding(horizontal = 12.dp, vertical = BarGap),
@@ -942,6 +959,7 @@ private fun Reader(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .onSizeChanged { selBarSize = it }
+                    .onGloballyPositioned { selBarRect = it.boundsInRoot() }
                     .offset {
                         val r = ink.selectionBounds() ?: return@offset IntOffset.Zero
                         val p = ink.selection[0].page
@@ -975,6 +993,22 @@ private fun Reader(
                 }
             }
             GlassToolbar(backdrop, style) {
+                // colour of the selection: tap to recolour it
+                val selColor = ink.selection.firstOrNull()?.color ?: 0xFF000000.toInt()
+                Box(
+                    Modifier.size(width = 52.dp, height = 50.dp).pressable(style.press, insetX = 4.dp, insetY = 4.dp) {
+                        plusOpen = false; colorOpen = false; widthOpen = false
+                        selColorOpen = !selColorOpen
+                    },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(Modifier.size(26.dp).background(Color(selColor), CapsuleShape).border(0.7.dp, style.separator, CapsuleShape))
+                }
+                Box(Modifier.size(width = 1.dp, height = 26.dp).background(style.separator))
+                ToolbarItem(
+                    style, if (ink.lockAspect) Glyphs.Lock else Glyphs.Unlock,
+                    { ink.lockAspect = !ink.lockAspect }, active = ink.lockAspect,
+                )
                 ToolbarItem(style, Glyphs.Copy, ink::copySelection)
                 ToolbarItem(style, Glyphs.Trash, ink::deleteSelection, tint = Color(0xFFFF453A))
                 ToolbarItem(style, Glyphs.Close, ink::clearSelection)
@@ -983,16 +1017,47 @@ private fun Reader(
             }
         }
 
-        // ---- markup: colour/size and "+" ----
+        // ---- markup: width (left, from the tool), colour (right, from the ring) and "+" ----
+        Overlay(widthOpen, { widthOpen = false }, dim = false) { p ->
+            InkWidthPanel(
+                backdrop, style, ink, p,
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(start = 16.dp, bottom = BarGap * 2 + 76.dp),
+            )
+        }
         Overlay(colorOpen, { colorOpen = false }, dim = false) { p ->
             InkColorPanel(
-                backdrop, style, ink, p,
+                backdrop, style, ink.tool.label, ink.color(), ink.colorMode, { ink.colorMode = it }, p,
                 Modifier
                     .align(Alignment.BottomEnd)
                     .windowInsetsPadding(WindowInsets.ime.union(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)))
                     .padding(end = 16.dp, bottom = BarGap * 2 + 76.dp),
-                onDone = { colorOpen = false },
-            )
+            ) { ink.colors[ink.tool] = it }
+        }
+        // selection colour: opens next to the selection bar (below it when there is room)
+        var selPanelSize by remember { mutableStateOf(IntSize.Zero) }
+        val selPanelBelow = with(density) {
+            selBarRect.bottom + 10.dp.toPx() + selPanelSize.height <= size.height - bottomInset - 8.dp.toPx()
+        }
+        Overlay(selColorOpen, { selColorOpen = false }, dim = false) { p ->
+            InkColorPanel(
+                backdrop, style, "颜色", ink.selection.firstOrNull()?.color ?: ink.color(), ink.colorMode, { ink.colorMode = it }, p,
+                Modifier
+                    .onSizeChanged { selPanelSize = it }
+                    .offset {
+                        val w = selPanelSize.width.toFloat()
+                        val h = selPanelSize.height.toFloat()
+                        val m = 12.dp.toPx()
+                        val x = (selBarRect.center.x - w / 2).coerceIn(m, maxOf(m, size.width - m - w))
+                        val minY = topInset + 8.dp.toPx()
+                        val y = if (selPanelBelow) selBarRect.bottom + 10.dp.toPx()
+                        else (selBarRect.top - 10.dp.toPx() - h).coerceAtLeast(minY)
+                        IntOffset(x.roundToInt(), y.roundToInt())
+                    },
+                origin = TransformOrigin(0.5f, if (selPanelBelow) 0f else 1f),
+            ) { ink.recolorSelection(it) }
         }
         Overlay(plusOpen, { plusOpen = false }, dim = false) { p ->
             Column(

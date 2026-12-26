@@ -310,7 +310,7 @@ fun PdfViewer(
                             }
                             if (live && ink.tool == InkTool.Lasso && !ink.moving) {
                                 painter.drawDashed(nc, ink.livePath, 0xFF8E8E93.toInt(), unit)
-                            } else if (live && ink.tool != InkTool.Eraser && ink.tool != InkTool.Lasso) {
+                            } else if (live && !ink.moving && ink.tool != InkTool.Eraser && ink.tool != InkTool.Lasso) {
                                 painter.draw(nc, ink.livePath, ink.tool, ink.color(), ink.width(), dark)
                             }
                             // selection: dashed box with corner handles (scale from a corner)
@@ -527,7 +527,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
 
         while (true) {
             // While drawing, wake up when the finger has rested long enough to snap the line.
-            val canSnap = drawing && !navigating && !ink.straight && ink.tool != InkTool.Eraser && ink.tool != InkTool.Lasso
+            val canSnap = drawing && !navigating && !ink.moving && !ink.straight && ink.tool != InkTool.Eraser && ink.tool != InkTool.Lasso
             val wait = holdMs - (android.os.SystemClock.uptimeMillis() - anchorTime)
             val event = if (canSnap) withTimeoutOrNull(wait.coerceAtLeast(1L)) { awaitPointerEvent() } else awaitPointerEvent()
             if (event == null) {
