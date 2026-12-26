@@ -919,12 +919,7 @@ private fun Reader(
                         backdrop, style,
                         Modifier
                             .height(BarHeight)
-                            .onSizeChanged { titleSize = it }
-                            // hands over to the menu that grows out of it, like the "…" button
-                            .graphicsLayer {
-                                alpha = 1f - (titleAnim.value * 5f).coerceIn(0f, 1f)
-                                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                            },
+                            .onSizeChanged { titleSize = it },
                         onClick = { titleMenuOpen = true },
                     ) {
                         Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {

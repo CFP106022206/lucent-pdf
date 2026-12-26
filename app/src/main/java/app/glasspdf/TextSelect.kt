@@ -326,9 +326,9 @@ private val LoupeH = 82.dp
 /** From the point being looked at up to the loupe's centre. */
 private val LoupeLift = 74.dp
 private const val LoupeZoom = 1.4f
-/** Trailing-side spring of the loupe (soft, lightly damped) and how much of its lag shows as stretch. */
+/** Trailing-side spring of the loupe (soft, moderately damped) and how much of its lag shows as stretch. */
 private const val LagK = 60f
-private const val LagC = 5f
+private const val LagC = 9.5f // damping ratio ≈ 0.6: catches up with one small overshoot
 private const val LagStretch = 0.6f
 
 /**
