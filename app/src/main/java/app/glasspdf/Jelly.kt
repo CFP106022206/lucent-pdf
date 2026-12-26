@@ -24,8 +24,10 @@ class DragJelly(
     private val h: Float,
     /** Damping ratio of the trailing side: lower is springier. */
     damping: Float = 0.68f,
+    /** Stiffness of the trailing side: higher catches up sooner (follows the finger more tightly). */
+    private val stiffness: Float = LagK,
 ) {
-    private val lagC = damping * 2f * kotlin.math.sqrt(LagK)
+    private val lagC = damping * 2f * kotlin.math.sqrt(stiffness)
 
     /** Leading minus trailing side, dp. */
     private var lagX by mutableFloatStateOf(0f)
@@ -82,7 +84,7 @@ class DragJelly(
                 val p = head()
                 val hd = Offset(p.x / density, p.y / density)
                 if (tail == Offset.Unspecified) tail = hd
-                val acc = (hd - tail) * LagK - tv * lagC
+                val acc = (hd - tail) * stiffness - tv * lagC
                 tv += acc * dt
                 tail += tv * dt
                 lagX = hd.x - tail.x
@@ -103,8 +105,8 @@ class DragJelly(
         }
     }
 
-    private companion object {
-        /** Trailing-side spring stiffness (soft). */
+    companion object {
+        /** Default trailing-side stiffness (soft). */
         const val LagK = 60f
         /** How much of the lag shows as stretch. */
         const val LagStretch = 0.6f
