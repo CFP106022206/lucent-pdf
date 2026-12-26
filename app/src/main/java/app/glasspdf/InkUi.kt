@@ -120,7 +120,7 @@ fun InkPalette(
             ballY.updateBounds(-maxUp, 0f)
         }
         // ball jelly, like the text loupe: drags behind along the way it moves, squashes on the edges
-        val jelly = remember { DragJelly(BallSize.value, BallSize.value) }
+        val jelly = remember { DragJelly(BallSize.value, BallSize.value, damping = 0.8f) }
         val dens = LocalDensity.current.density
         LaunchedEffect(maxX, maxUp) {
             jelly.run(

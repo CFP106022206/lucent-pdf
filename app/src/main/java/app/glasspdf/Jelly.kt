@@ -19,7 +19,14 @@ import kotlin.math.sign
  * back by itself. [w] and [h] are its size in dp.
  */
 @Stable
-class DragJelly(private val w: Float, private val h: Float) {
+class DragJelly(
+    private val w: Float,
+    private val h: Float,
+    /** Damping ratio of the trailing side: lower is springier. */
+    damping: Float = 0.68f,
+) {
+    private val lagC = damping * 2f * kotlin.math.sqrt(LagK)
+
     /** Leading minus trailing side, dp. */
     private var lagX by mutableFloatStateOf(0f)
     private var lagY by mutableFloatStateOf(0f)
@@ -75,7 +82,7 @@ class DragJelly(private val w: Float, private val h: Float) {
                 val p = head()
                 val hd = Offset(p.x / density, p.y / density)
                 if (tail == Offset.Unspecified) tail = hd
-                val acc = (hd - tail) * LagK - tv * LagC
+                val acc = (hd - tail) * LagK - tv * lagC
                 tv += acc * dt
                 tail += tv * dt
                 lagX = hd.x - tail.x
@@ -97,9 +104,8 @@ class DragJelly(private val w: Float, private val h: Float) {
     }
 
     private companion object {
-        /** Trailing-side spring: soft, damping ratio ≈ 0.62. */
+        /** Trailing-side spring stiffness (soft). */
         const val LagK = 60f
-        const val LagC = 9.6f
         /** How much of the lag shows as stretch. */
         const val LagStretch = 0.6f
     }
