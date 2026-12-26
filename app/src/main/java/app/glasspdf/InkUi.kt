@@ -571,6 +571,9 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, onSelect: 
     /** 0 = resting white pill, 1 = lifted glass lens (pressed or travelling). */
     val lift = remember { Animatable(0f) }
     var held by remember { mutableStateOf(false) }
+    // the gesture below lives across recompositions: read the latest values, not the first ones
+    val current by androidx.compose.runtime.rememberUpdatedState(selected)
+    val select by androidx.compose.runtime.rememberUpdatedState(onSelect)
     LaunchedEffect(selected) {
         if (!held && pos.targetValue != selected.toFloat()) pos.animateTo(selected.toFloat(), SegBounce)
     }
@@ -627,7 +630,7 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, onSelect: 
                     }
                     val fin = if (moved) pos.value.roundToInt().coerceIn(0, n - 1) else start
                     held = false
-                    if (fin != selected) onSelect(fin)
+                    if (fin != current) select(fin)
                     scope.launch {
                         launch { pos.animateTo(fin.toFloat(), SegBounce) }
                         kotlinx.coroutines.delay(140)

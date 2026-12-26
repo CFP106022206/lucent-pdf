@@ -320,10 +320,10 @@ class TextSelector(private val doc: PdfDoc, private val scope: CoroutineScope) {
 
 private val SelTint = Color(0xFF0A84FF)
 private val SelFill = Color(0x400A84FF)
-private val LoupeW = 144.dp
-private val LoupeH = 96.dp
+private val LoupeW = 124.dp
+private val LoupeH = 82.dp
 /** From the point being looked at up to the loupe's centre. */
-private val LoupeLift = 84.dp
+private val LoupeLift = 74.dp
 private const val LoupeZoom = 1.4f
 
 /**
