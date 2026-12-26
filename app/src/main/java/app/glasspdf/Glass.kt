@@ -259,10 +259,8 @@ fun Modifier.glassThumb(
     backdrop = backdrop,
     shape = { CapsuleShape },
     effects = {
-        // the buttons' recipe (glass()). The rim band is the buttons' 11 dp once lifted (×1.3); the
-        // bend is scaled down for a 32 dp thumb, so the label in the middle is not pulled out to the rim
-        vibrancy()
-        blur(0.5.dp.toPx())
+        // clear like the loupe (the labels are read through it): no blur, colour boost or tint, only
+        // the rim bends. The bend is scaled for a 32 dp thumb, so the label is not pulled out to the rim.
         lens(
             refractionHeight = 8.5.dp.toPx(),
             refractionAmount = 14.dp.toPx(),
@@ -278,7 +276,6 @@ fun Modifier.glassThumb(
         this.scaleY = scaleY()
         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
     },
-    onDrawSurface = { drawRect(if (style.dark) Color(0x12FFFFFF) else Color(0x30FFFFFF)) },
 )
 
 /** Large glass for menus / sheets: more blur than the buttons so text on top stays readable. */

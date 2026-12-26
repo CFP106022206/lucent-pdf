@@ -703,7 +703,7 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, under: com
                         behind, style,
                         alpha = { lift.value.coerceIn(0f, 1f) },
                         scaleX = { (1f + 0.30f * lift.value) * fx() },
-                        scaleY = { (1f + 0.30f * lift.value) * fy() },
+                        scaleY = { (1f + 0.48f * lift.value) * fy() },
                     ),
             )
         }
