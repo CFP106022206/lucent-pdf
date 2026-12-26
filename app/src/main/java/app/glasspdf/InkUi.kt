@@ -280,17 +280,20 @@ fun InkWidthPanel(
         }
         val cur = ink.width(t)
         val dot = if (t == InkTool.Eraser) style.secondary else Color(ink.color())
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            for (i in 0..2) {
-                val sel = kotlin.math.abs(cur - t.widths[i]) < 1e-3f
+        // quick sizes: the slider's two ends and the three usual widths
+        val presets = floatArrayOf(t.minW, t.widths[0], t.widths[1], t.widths[2], t.maxW)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            for (i in presets.indices) {
+                val w = presets[i]
+                val sel = kotlin.math.abs(cur - w) < 1e-3f
                 Box(
                     Modifier
-                        .size(48.dp)
+                        .size(44.dp)
                         .background(if (sel) style.press else Color.Transparent, CapsuleShape)
-                        .pointerInput(t, i) { detectTapGestures { ink.widthOf[t] = t.widths[i] } },
+                        .pointerInput(t, i) { detectTapGestures { ink.widthOf[t] = w } },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(Modifier.size((6 + i * 7).dp).background(dot, CapsuleShape))
+                    Box(Modifier.size((3 + i * 5.5f).dp).background(dot, CapsuleShape))
                 }
             }
         }

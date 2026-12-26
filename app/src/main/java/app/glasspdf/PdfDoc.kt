@@ -13,6 +13,7 @@ import android.graphics.pdf.component.PdfPagePathObject
 import android.graphics.pdf.component.StampAnnotation
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -54,6 +55,13 @@ class PdfDoc private constructor(
 
     /** Bumped whenever the document content changes (annotations written): pages must re-render. */
     var editGen by mutableIntStateOf(0)
+
+    /** Pages were turned since the last save: the open copy differs from the file (see [rotate]). */
+    var rotationDirty by mutableStateOf(false)
+
+    /** Working copy in the cache that the renderer reads after a rotation (until the next save). */
+    private var workFile: File? = null
+    private var workSeq = 0
 
     /** Strokes already added to the open document (so a retried save never adds them twice). */
     private val applied = HashSet<InkStroke>()
@@ -143,6 +151,7 @@ class PdfDoc private constructor(
         val cr = context.contentResolver
         if (target != source) {
             (cr.openFileDescriptor(target, "wt") ?: error("无法写入")).use { renderer.write(it, false) }
+            withContext(Dispatchers.Main) { rotationDirty = false }
             return@withContext
         }
         // Probe write access before anything irreversible.
@@ -168,6 +177,41 @@ class PdfDoc private constructor(
         renderer = openRenderer(pfd, password)
         applied.clear()
         tmp.delete()
+        workFile?.delete()
+        workFile = null
+        withContext(Dispatchers.Main) { rotationDirty = false }
+    }
+
+    /**
+     * Turns pages ([deltas]: page → degrees, multiples of 90). The open document (with any markup
+     * already in it) is written out, /Rotate is set on the pages as an incremental update, and the
+     * renderer reopens on that copy; the original file changes at the next save.
+     */
+    suspend fun rotate(context: Context, deltas: Map<Int, Int>) = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        val src = File(context.cacheDir, "rotate-src.pdf")
+        ParcelFileDescriptor.open(
+            src,
+            ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE,
+        ).use { renderer.write(it, false) }
+        val bytes = try { PdfRotate.rotate(src.readBytes(), deltas) } finally { src.delete() }
+        val f = File(context.cacheDir, "work-${++workSeq}.pdf")
+        f.writeBytes(bytes)
+        val nextPfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+        val next = try {
+            openRenderer(nextPfd, password)
+        } catch (e: Exception) {
+            runCatching { nextPfd.close() }
+            f.delete()
+            throw e
+        }
+        runCatching { renderer.close() }
+        runCatching { pfd.close() }
+        pfd = nextPfd
+        renderer = next
+        workFile?.delete()
+        workFile = f
+        withContext(Dispatchers.Main) { rotationDirty = true }
     }
 
     /** Puts strokes taken out by [takeInk] back into the open document, without writing the file. */
@@ -286,6 +330,7 @@ class PdfDoc private constructor(
         executor.execute {
             runCatching { renderer.close() }
             runCatching { pfd.close() }
+            workFile?.delete()
         }
         executor.shutdown()
     }

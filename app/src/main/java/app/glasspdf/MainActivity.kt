@@ -77,6 +77,30 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 class MainActivity : ComponentActivity() {
 
+    // TEMP self-test: rotate pages, add a stroke on the rotated page, save, log page sizes.
+    private fun rotSelfTest() {
+        val dir = getExternalFilesDir(null)!!
+        val src = java.io.File(dir, "rt.pdf")
+        kotlinx.coroutines.MainScope().launch {
+            try {
+                val doc = PdfDoc.open(this@MainActivity, Uri.fromFile(src), null)
+                android.util.Log.d("ROT", "before " + doc.pageSizes(0, 2).joinToString())
+                doc.rotate(this@MainActivity, mapOf(0 to 90, 1 to -90))
+                android.util.Log.d("ROT", "after " + doc.pageSizes(0, 2).joinToString())
+                doc.rotate(this@MainActivity, mapOf(1 to 90))
+                android.util.Log.d("ROT", "after2 " + doc.pageSizes(0, 2).joinToString())
+                // L-shaped mark near the top-left corner of the page as displayed
+                val st = InkStroke(0, InkTool.Pen, 0xFFFF0000.toInt(), 4f, floatArrayOf(20f, 60f, 20f, 20f, 120f, 20f), smooth = false)
+                val out = java.io.File(dir, "rt_out.pdf").apply { createNewFile() }
+                doc.saveInk(this@MainActivity, listOf(st), Uri.fromFile(src), Uri.fromFile(out))
+                android.util.Log.d("ROT", "saved dirty=" + doc.rotationDirty)
+                doc.close()
+            } catch (e: Throwable) {
+                android.util.Log.e("ROT", "fail", e)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AColor.TRANSPARENT),
@@ -86,6 +110,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val launchUri = intentUri(intent)
+        if (intent.getBooleanExtra("rotTest", false)) rotSelfTest() // TEMP self-test
         setContent {
             val prefs = remember { Prefs(this) }
             var current by remember { mutableStateOf(launchUri) }

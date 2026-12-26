@@ -521,8 +521,8 @@ private fun Reader(
     /** Writes pending strokes into the PDF. False when it could not (write access is then requested if [interactive]). */
     suspend fun saveInk(interactive: Boolean): Boolean {
         val list = ink.pending()
-        if (list.isEmpty()) return true
-        if (!ink.dirty) {
+        if (list.isEmpty() && !doc.rotationDirty) return true
+        if (!ink.dirty && !doc.rotationDirty) {
             // Only loaded for editing, nothing changed: put it back in memory, leave the file alone.
             doc.putBackInk(list)
             val g = doc.editGen + 1
@@ -646,11 +646,67 @@ private fun Reader(
 
     fun leave() = commit(onBack)
 
+    // ---- page rotation: written into the PDF (at the next save), with its own undo/redo ----
+    val rotUndo = remember(doc) { mutableStateListOf<Pair<Int, Int>>() }
+    val rotRedo = remember(doc) { mutableStateListOf<Pair<Int, Int>>() }
+    var rotating by remember { mutableStateOf(false) }
+
+    fun applyRotation(page: Int, delta: Int, onDone: () -> Unit) {
+        if (rotating) return
+        fun run() {
+            rotating = true
+            scope.launch {
+                try {
+                    doc.rotate(context, mapOf(page to delta))
+                    // saved markup still drawn by us would show the old orientation
+                    ink.strokes.removeAll { it.page == page && it.savedGen != 0 }
+                    doc.ocr = doc.ocr - page
+                    selector.clear()
+                    state.updateSizes(page, doc.pageSizes(page, page + 1))
+                    doc.editGen += 1
+                    if (search.query.isNotBlank()) search.run(search.query, state.currentPage) { }
+                    onDone()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    toast("无法旋转：${e.message ?: e.javaClass.simpleName}")
+                } finally {
+                    rotating = false
+                }
+            }
+        }
+        // markup is written in first, so it turns with the page
+        if (ink.active || ink.dirty) {
+            commit {
+                if (ink.active) {
+                    colorOpen = false; widthOpen = false; selColorOpen = false; plusOpen = false
+                    ink.active = false
+                }
+                run()
+            }
+        } else run()
+    }
+
+    fun rotatePage(delta: Int) {
+        val p = state.currentPage
+        applyRotation(p, delta) { rotUndo += p to delta; rotRedo.clear() }
+    }
+
+    fun undoRotation() {
+        val op = rotUndo.lastOrNull() ?: return
+        applyRotation(op.first, -op.second) { rotUndo.removeAt(rotUndo.lastIndex); rotRedo += op }
+    }
+
+    fun redoRotation() {
+        val op = rotRedo.lastOrNull() ?: return
+        applyRotation(op.first, op.second) { rotRedo.removeAt(rotRedo.lastIndex); rotUndo += op }
+    }
+
     // Leaving the app (home, recents): save quietly so nothing is lost if the process dies.
     DisposableEffect(ink) {
         val lifecycle = (context as? androidx.activity.ComponentActivity)?.lifecycle
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
-            if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP && ink.dirty) scope.launch { saveInk(interactive = false) }
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP && (ink.dirty || doc.rotationDirty)) scope.launch { saveInk(interactive = false) }
         }
         lifecycle?.addObserver(obs)
         onDispose { lifecycle?.removeObserver(obs) }
@@ -695,7 +751,7 @@ private fun Reader(
         }
     }
     // Back out of the reader: unsaved markup is written first.
-    BackHandler(enabled = ink.dirty && !ink.active && !(selector.sel != null || protectOpen || menuOpen || infoOpen || gotoOpen || searchOpen)) { leave() }
+    BackHandler(enabled = (ink.dirty || doc.rotationDirty) && !ink.active && !(selector.sel != null || protectOpen || menuOpen || infoOpen || gotoOpen || searchOpen)) { leave() }
 
     CompositionLocalProvider(LocalContentSampler provides sampler) {
     Box(Modifier.fillMaxSize()) {
@@ -766,11 +822,12 @@ private fun Reader(
                 GlassIconButton(backdrop, style, Glyphs.Back, ::leave)
                 Spacer(Modifier.width(10.dp))
                 if (ink.active) {
+                    Spacer(Modifier.weight(1f))
                     GlassToolbar(backdrop, style) {
                         ToolbarItem(style, Glyphs.Undo, ink::undo, enabled = ink.canUndo)
                         ToolbarItem(style, Glyphs.Redo, ink::redo, enabled = ink.canRedo)
                     }
-                    Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.width(10.dp))
                     GlassToolbar(backdrop, style) {
                         // Blue pen: markup is on; tap to finish (saves into the PDF).
                         ToolbarItem(style, Glyphs.Markup, ::exitInk, active = true)
@@ -798,27 +855,59 @@ private fun Reader(
             }
         }
 
-        // ---- bottom toolbars ----
-        AnimatedVisibility(
-            visible = chrome && !searchOpen && !ink.active,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
-            exit = fadeOut(tween(160)) + slideOutVertically { it / 2 },
-        ) {
+        // ---- bottom toolbars, page number between them ----
+        var scrolledLately by remember { mutableStateOf(false) }
+        LaunchedEffect(state) {
+            var first = true
+            snapshotFlow { state.offY }.collectLatest {
+                if (first) { first = false; return@collectLatest }
+                scrolledLately = true
+                delay(1300)
+                scrolledLately = false
+            }
+        }
+        if (!searchOpen && !ink.active) {
             Row(
                 Modifier
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                     .padding(horizontal = 12.dp, vertical = BarGap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // One item alone gets a round glass button (dark mode lives in the … menu).
-                GlassIconButton(backdrop, style, Glyphs.Markup, ::enterInk)
-                Spacer(Modifier.weight(1f))
-                GlassToolbar(backdrop, style) {
-                    ToolbarItem(style, Glyphs.Info, { infoOpen = true })
-                    ToolbarItem(style, Glyphs.Share, ::share)
-                    ToolbarItem(style, Glyphs.Search, { searchOpen = true; chrome = true })
+                AnimatedVisibility(
+                    visible = chrome,
+                    enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
+                    exit = fadeOut(tween(160)) + slideOutVertically { it / 2 },
+                ) {
+                    // One item alone gets a round glass button (dark mode lives in the … menu).
+                    GlassIconButton(backdrop, style, Glyphs.Markup, ::enterInk)
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    AnimatedVisibility(
+                        visible = chrome || scrolledLately,
+                        enter = fadeIn(tween(160)),
+                        exit = fadeOut(tween(300)),
+                    ) {
+                        GlassBox(backdrop, style, Modifier.height(36.dp)) {
+                            Txt(
+                                "${state.currentPage + 1} / ${doc.pageCount}",
+                                style.content, Modifier.padding(horizontal = 14.dp),
+                                size = 14.sp, weight = FontWeight.Medium, maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                AnimatedVisibility(
+                    visible = chrome,
+                    enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
+                    exit = fadeOut(tween(160)) + slideOutVertically { it / 2 },
+                ) {
+                    GlassToolbar(backdrop, style) {
+                        ToolbarItem(style, Glyphs.Info, { infoOpen = true })
+                        ToolbarItem(style, Glyphs.Share, ::share)
+                        ToolbarItem(style, Glyphs.Search, { searchOpen = true; chrome = true })
+                    }
                 }
             }
         }
@@ -898,7 +987,17 @@ private fun Reader(
                         .graphicsLayer { alpha = ((menuAnim.value - 0.45f) / 0.4f).coerceIn(0f, 1f) }
                         .padding(vertical = 6.dp),
                 ) {
+                    if (rotUndo.isNotEmpty() || rotRedo.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+                            MenuHalf(style, Glyphs.Undo, "撤销", rotUndo.isNotEmpty() && !rotating, Modifier.weight(1f), ::undoRotation)
+                            MenuHalf(style, Glyphs.Redo, "重做", rotRedo.isNotEmpty() && !rotating, Modifier.weight(1f), ::redoRotation)
+                        }
+                        MenuDivider(style)
+                    }
                     MenuRow(style, Glyphs.Contrast, "深色背景", checked = dark) { toggleDark() }
+                    MenuDivider(style)
+                    MenuRow(style, Glyphs.RotateLeft, "本页向左旋转") { rotatePage(-90) }
+                    MenuRow(style, Glyphs.RotateRight, "本页向右旋转") { rotatePage(90) }
                     MenuDivider(style)
                     MenuRow(style, Glyphs.GoTo, "前往页面…") { menuOpen = false; gotoOpen = true }
                     MenuRow(style, Glyphs.Search, "搜索") { menuOpen = false; searchOpen = true }
@@ -959,7 +1058,6 @@ private fun Reader(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .onSizeChanged { selBarSize = it }
-                    .onGloballyPositioned { selBarRect = it.boundsInRoot() }
                     .offset {
                         val r = ink.selectionBounds() ?: return@offset IntOffset.Zero
                         val p = ink.selection[0].page
@@ -982,7 +1080,9 @@ private fun Reader(
                         val m = 12.dp.toPx()
                         val x = (cx - bw / 2).coerceIn(m, maxOf(m, size.width - m - bw))
                         IntOffset(x.roundToInt(), y.roundToInt())
-                    },
+                    }
+                    // after the offset: where the bar really is on screen
+                    .onGloballyPositioned { selBarRect = it.boundsInRoot() },
             ) {
             ink.roundSelected?.round?.let { q ->
                 GlassBox(backdrop, style, Modifier.height(48.dp)) {
@@ -1039,7 +1139,7 @@ private fun Reader(
         // selection colour: opens next to the selection bar (below it when there is room)
         var selPanelSize by remember { mutableStateOf(IntSize.Zero) }
         val selPanelBelow = with(density) {
-            selBarRect.bottom + 10.dp.toPx() + selPanelSize.height <= size.height - bottomInset - 8.dp.toPx()
+            selBarRect.top - 8.dp.toPx() - selPanelSize.height < topInset + 8.dp.toPx()
         }
         Overlay(selColorOpen, { selColorOpen = false }, dim = false) { p ->
             InkColorPanel(
@@ -1050,13 +1150,11 @@ private fun Reader(
                         val w = selPanelSize.width.toFloat()
                         val h = selPanelSize.height.toFloat()
                         val m = 12.dp.toPx()
-                        val x = (selBarRect.center.x - w / 2).coerceIn(m, maxOf(m, size.width - m - w))
-                        val minY = topInset + 8.dp.toPx()
-                        val y = if (selPanelBelow) selBarRect.bottom + 10.dp.toPx()
-                        else (selBarRect.top - 10.dp.toPx() - h).coerceAtLeast(minY)
+                        val x = selBarRect.left.coerceIn(m, maxOf(m, size.width - m - w))
+                        val y = if (selPanelBelow) selBarRect.bottom + 8.dp.toPx() else selBarRect.top - 8.dp.toPx() - h
                         IntOffset(x.roundToInt(), y.roundToInt())
                     },
-                origin = TransformOrigin(0.5f, if (selPanelBelow) 0f else 1f),
+                origin = TransformOrigin(0.1f, if (selPanelBelow) 0f else 1f),
             ) { ink.recolorSelection(it) }
         }
         Overlay(plusOpen, { plusOpen = false }, dim = false) { p ->
@@ -1213,6 +1311,29 @@ internal fun MenuRow(style: GlassStyle, icon: androidx.compose.ui.graphics.vecto
         Glyph(icon, style.content, size = 21.dp)
         Spacer(Modifier.width(12.dp))
         Txt(label, style.content, size = 15.sp)
+    }
+}
+
+/** Half-width menu button (icon over label), for a pair such as undo / redo at the top of a menu. */
+@Composable
+private fun MenuHalf(
+    style: GlassStyle,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val a = if (enabled) 1f else 0.3f
+    Column(
+        modifier
+            .then(if (enabled) Modifier.pressable(style.press, panelShape(16.dp), onClick = onClick) else Modifier)
+            .padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Glyph(icon, style.content.copy(alpha = a), size = 22.dp)
+        Spacer(Modifier.height(4.dp))
+        Txt(label, style.content.copy(alpha = a), size = 13.sp)
     }
 }
 

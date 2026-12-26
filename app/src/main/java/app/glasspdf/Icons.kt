@@ -191,6 +191,38 @@ object Glyphs {
         fill { circle(12f, 15.5f, 1.3f) }
     }
 
+    /** Page turned a quarter to the left: a page with an arrow curling down its left side. */
+    val RotateLeft = icon("rotleft") {
+        stroke(1.8f) {
+            moveTo(11.8f, 10f); lineTo(17.6f, 10f)
+            arcTo(1.8f, 1.8f, 0f, false, true, 19.4f, 11.8f); lineTo(19.4f, 18.7f)
+            arcTo(1.8f, 1.8f, 0f, false, true, 17.6f, 20.5f); lineTo(11.8f, 20.5f)
+            arcTo(1.8f, 1.8f, 0f, false, true, 10f, 18.7f); lineTo(10f, 11.8f)
+            arcTo(1.8f, 1.8f, 0f, false, true, 11.8f, 10f); close()
+        }
+        stroke(1.9f) {
+            moveTo(13.5f, 4.5f); lineTo(9.5f, 4.5f)
+            arcTo(5f, 5f, 0f, false, false, 4.5f, 9.5f); lineTo(4.5f, 12.5f)
+            moveTo(2.2f, 10.2f); lineTo(4.5f, 12.5f); lineTo(6.8f, 10.2f)
+        }
+    }
+
+    /** Page turned a quarter to the right (mirror of [RotateLeft]). */
+    val RotateRight = icon("rotright") {
+        stroke(1.8f) {
+            moveTo(6.4f, 10f); lineTo(12.2f, 10f)
+            arcTo(1.8f, 1.8f, 0f, false, true, 14f, 11.8f); lineTo(14f, 18.7f)
+            arcTo(1.8f, 1.8f, 0f, false, true, 12.2f, 20.5f); lineTo(6.4f, 20.5f)
+            arcTo(1.8f, 1.8f, 0f, false, true, 4.6f, 18.7f); lineTo(4.6f, 11.8f)
+            arcTo(1.8f, 1.8f, 0f, false, true, 6.4f, 10f); close()
+        }
+        stroke(1.9f) {
+            moveTo(10.5f, 4.5f); lineTo(14.5f, 4.5f)
+            arcTo(5f, 5f, 0f, false, true, 19.5f, 9.5f); lineTo(19.5f, 12.5f)
+            moveTo(17.2f, 10.2f); lineTo(19.5f, 12.5f); lineTo(21.8f, 10.2f)
+        }
+    }
+
     /** Text recognition: a viewfinder around lines of text. */
     val TextScan = icon("textscan") {
         stroke(1.9f) {

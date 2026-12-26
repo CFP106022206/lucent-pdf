@@ -63,7 +63,7 @@ data class GlassStyle(
     companion object {
         val Light = GlassStyle(
             dark = false,
-            tint = Color(0x5CFAFAFC), // white base: text behind stays out of the way, still clearly glass
+            tint = Color(0x69FAFAFC), // white base: text behind stays out of the way, still clearly glass
             panelTint = Color(0xA3F4F4F7),
             content = Color(0xFF111114),
             secondary = Color(0x99111114),
@@ -71,7 +71,7 @@ data class GlassStyle(
         )
         val Dark = GlassStyle(
             dark = true,
-            tint = Color(0x6614141A), // black base
+            tint = Color(0x7314141A), // black base
             panelTint = Color(0x9E1C1C20),
             content = Color(0xFFF5F5F7),
             secondary = Color(0x99F5F5F7),
