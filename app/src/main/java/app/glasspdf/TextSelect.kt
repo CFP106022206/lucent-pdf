@@ -54,6 +54,7 @@ import com.kyant.backdrop.backdrops.LayerBackdrop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -390,6 +391,52 @@ fun TextSelectionLayer(
         return Offset(x, y)
     }
 
+    // Jelly, same soft spring as the segmented thumb: the loupe stretches along the way it moves
+    // (and narrows across), and a screen edge knocks it into a squash that springs back.
+    var jx by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var jy by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        var vx = 0f; var vy = 0f; var dx = 0f; var dy = 0f
+        var prev = Offset.Unspecified
+        var lastT = 0L
+        var wallX = false; var wallY = false
+        val d = density.density
+        while (true) {
+            if (loupeAt == null && kotlin.math.abs(jx) < 0.002f && kotlin.math.abs(jy) < 0.002f &&
+                kotlin.math.abs(dx) < 0.01f && kotlin.math.abs(dy) < 0.01f
+            ) {
+                jx = 0f; jy = 0f; dx = 0f; dy = 0f; vx = 0f; vy = 0f
+                prev = Offset.Unspecified; lastT = 0L; wallX = false; wallY = false
+                androidx.compose.runtime.snapshotFlow { loupeAt }.first { it != null }
+            }
+            androidx.compose.runtime.withFrameNanos { t ->
+                val dt = if (lastT == 0L) 1f / 60f else ((t - lastT) / 1e9f).coerceIn(0.001f, 0.05f)
+                lastT = t
+                // speed of the loupe as drawn (dp/s), lightly smoothed
+                val raw = Offset(loupeLast.x - LoupeW.value * d / 2, loupeLast.y - LoupeLift.value * d - LoupeH.value * d / 2)
+                val tl = loupeTopLeft(loupeLast)
+                if (prev != Offset.Unspecified && loupeAt != null) {
+                    vx += ((tl.x - prev.x) / dt / d - vx) * 0.35f
+                    vy += ((tl.y - prev.y) / dt / d - vy) * 0.35f
+                } else if (loupeAt == null) { vx = 0f; vy = 0f }
+                prev = tl
+                val hitX = loupeAt != null && kotlin.math.abs(raw.x - tl.x) > 0.5f
+                val hitY = loupeAt != null && kotlin.math.abs(raw.y - tl.y) > 0.5f
+                if (hitX && !wallX) dx -= (0.0015f * kotlin.math.abs(vx)).coerceIn(0.6f, 2.2f)
+                if (hitY && !wallY) dy -= (0.0015f * kotlin.math.abs(vy)).coerceIn(0.6f, 2.2f)
+                wallX = hitX; wallY = hitY
+                val tx = if (hitX) 0f else (kotlin.math.abs(vx) * 0.0002f).coerceAtMost(0.18f)
+                val ty = if (hitY) 0f else (kotlin.math.abs(vy) * 0.0002f).coerceAtMost(0.18f)
+                dx += (-JellyK * (jx - tx) - JellyC * dx) * dt
+                dy += (-JellyK * (jy - ty) - JellyC * dy) * dt
+                jx = (jx + dx * dt).coerceIn(-0.25f, 0.22f)
+                jy = (jy + dy * dt).coerceIn(-0.25f, 0.22f)
+            }
+        }
+    }
+    fun loupeSx() = (0.86f + 0.14f * loupeShown) * (1f + jx) * (1f - 0.45f * jy)
+    fun loupeSy() = (0.86f + 0.14f * loupeShown) * (1f + jy) * (1f - 0.45f * jx)
+
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) { paintSelection() }
 
@@ -451,16 +498,28 @@ fun TextSelectionLayer(
                         IntOffset(tl.x.roundToInt(), tl.y.roundToInt())
                     }
                     .size(LoupeW, LoupeH)
-                    .glassLoupe(backdrop, style, alpha = { loupeShown }, scale = { 0.86f + 0.14f * loupeShown }) { drawPage ->
+                    .glassLoupe(backdrop, style, alpha = { loupeShown }, scaleX = { loupeSx() }, scaleY = { loupeSy() }) { drawPage ->
                         val at = loupeLast
                         val tl = loupeTopLeft(at)
-                        // page point p is drawn at p - tl; move it to centre + zoom·(p - at)
+                        val sx = loupeSx()
+                        val sy = loupeSy()
+                        // page point p is drawn at p - tl; on screen it must land at centre + zoom·(p - at)
+                        // whatever shape the glass is in, so undo the layer's scale around the mapping
                         withTransform({
+                            scale(1f / sx, 1f / sy, center)
+                            translate(size.width / 2, size.height / 2)
+                            scale(LoupeZoom, LoupeZoom, Offset.Zero)
+                            translate(tl.x - at.x, tl.y - at.y)
+                            scale(sx, sy, center) // drawPage comes already un-scaled by the backdrop; redo that first
+                        }) {
+                            drawPage()
+                        }
+                        withTransform({
+                            scale(1f / sx, 1f / sy, center)
                             translate(size.width / 2, size.height / 2)
                             scale(LoupeZoom, LoupeZoom, Offset.Zero)
                             translate(tl.x - at.x, tl.y - at.y)
                         }) {
-                            drawPage()
                             translate(-tl.x, -tl.y) { paintSelection() }
                         }
                     },

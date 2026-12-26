@@ -706,8 +706,8 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, onSelect: 
 
 private val SegBounce = spring<Float>(dampingRatio = 0.6f, stiffness = 300f)
 /** Jelly spring: soft (slow to settle, about half a second a wobble) and only lightly damped. */
-private const val JellyK = 85f
-private const val JellyC = 6.6f
+internal const val JellyK = 85f
+internal const val JellyC = 6.6f
 
 /**
  * Free colour, iOS "spectrum": hue top to bottom, pale on the left, full in the middle, deep on the
