@@ -273,6 +273,8 @@ private fun Reader(
     var protectOpen by remember { mutableStateOf(false) }
     var protectPw by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
+    /** The scrollbar thumb is held: it shows the page number itself. */
+    var scrubbing by remember { mutableStateOf(false) }
 
     // ---- text recognition (OCR) for scanned pages ----
     var ocrJob by remember { mutableStateOf<Job?>(null) }
@@ -803,7 +805,7 @@ private fun Reader(
             },
         )
 
-        Scrubber(state, backdrop, style, onTap = { if (!searchOpen && !ink.active) chrome = !chrome })
+        Scrubber(state, backdrop, style, onTap = { if (!searchOpen && !ink.active) chrome = !chrome }, onGrabbed = { scrubbing = it })
 
         // ---- top bar ----
         AnimatedVisibility(
@@ -885,7 +887,7 @@ private fun Reader(
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = chrome || scrolledLately,
+                        visible = (chrome || scrolledLately) && !scrubbing,
                         enter = fadeIn(tween(160)),
                         exit = fadeOut(tween(300)),
                     ) {

@@ -58,12 +58,15 @@ fun BoxScope.Scrubber(
     backdrop: LayerBackdrop,
     style: GlassStyle,
     onTap: () -> Unit,
+    /** True while the thumb is held (the page bubble is showing). */
+    onGrabbed: (Boolean) -> Unit = {},
 ) {
     if (state.pageCount < 2) return
     val density = LocalDensity.current
     val view = LocalView.current
     var visible by remember { mutableStateOf(false) }
     var grabbed by remember { mutableStateOf(false) }
+    LaunchedEffect(grabbed) { onGrabbed(grabbed) }
 
     LaunchedEffect(state) {
         var first = true
@@ -92,7 +95,7 @@ fun BoxScope.Scrubber(
             backdrop, style,
             Modifier
                 .align(Alignment.TopEnd)
-                .offset { IntOffset(-with(density) { 34.dp.roundToPx() }, (thumbY() + thumbH / 2 - with(density) { 20.dp.toPx() }).roundToInt()) }
+                .offset { IntOffset(-with(density) { 34.dp.roundToPx() }, (thumbY() - with(density) { 46.dp.toPx() }).coerceAtLeast(state.padTop).roundToInt()) }
                 .height(40.dp),
         ) {
             BasicText(
