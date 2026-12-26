@@ -9,6 +9,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -505,13 +508,24 @@ fun TextSelectionLayer(
         androidx.compose.runtime.key(selector.picks) {
             // edit menu above the selection (below it when there is no room)
             var menuSize by remember { mutableStateOf(IntSize.Zero) }
+            // grows out of the selection (from its bottom edge when above it, top edge when below)
+            val below by remember {
+                androidx.compose.runtime.derivedStateOf {
+                    val cur = selector.sel ?: return@derivedStateOf false
+                    var t = Float.MAX_VALUE
+                    for (r in cur.rects) t = minOf(t, toScreen(cur.page, r.left, r.top).y)
+                    t - 18 * density.density - menuSize.height < topLimit
+                }
+            }
             val shown = remember { MutableTransitionState(false) }
             shown.targetState = selector.dragging == 0
+            val origin = TransformOrigin(0.5f, if (below) 0f else 1f)
             AnimatedVisibility(
                 visibleState = shown,
-                // a plain fade: the glass refracts live, and any scaling makes the rim's bending wobble
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(120)),
+                // quick and without overshoot: the glass refracts live, and a bounce makes the rim wobble
+                enter = scaleIn(spring(dampingRatio = 1f, stiffness = 1100f), initialScale = 0.55f, transformOrigin = origin) +
+                    fadeIn(tween(80)),
+                exit = scaleOut(tween(80), targetScale = 0.85f, transformOrigin = origin) + fadeOut(tween(80)),
                 modifier = Modifier
                     .onSizeChanged { menuSize = it }
                     .offset {
