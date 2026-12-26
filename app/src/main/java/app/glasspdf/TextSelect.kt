@@ -289,6 +289,7 @@ class TextSelector(private val doc: PdfDoc, private val scope: CoroutineScope) {
     private suspend fun refine(page: Int, s: PageSelection, x: Float, y: Float): TextSel? {
         val raw = rawText(s)
         val s0 = s.start.index
+        if (DEBUG) android.util.Log.d("GlassSel", "refine raw='$raw' s0=$s0 stop=${s.stop.index} startPt=${s.start.point} stopPt=${s.stop.point} rtl=${s.start.isRtl}")
         if (raw.length <= 1 || s0 < 0) return null
         val excl = stopExclusive ?: run {
             val one = range(page, s0, s0 + 1, true)?.let { rawText(it).length } ?: 1
@@ -305,6 +306,7 @@ class TextSelector(private val doc: PdfDoc, private val scope: CoroutineScope) {
             if (after) hi = mid else lo = mid + 1
         }
         val at = lo.coerceIn(0, raw.length - 1)
+        if (DEBUG) android.util.Log.d("GlassSel", "excl=$excl at=$at box0=${box(s0)} boxAt=${box(s0 + at)} one=${range(page, s0, s0 + 1, true)?.let { rawText(it) }} two=${range(page, s0, s0 + 2, true)?.let { rawText(it) }}")
         var (ws, we) = wordAround(raw, at)
         if (raw.substring(ws, we).isBlank()) { ws = at; we = at + 1 }
         if (ws == 0 && we == raw.length) return nativeSel(page, s)
