@@ -259,15 +259,19 @@ fun Modifier.glassThumb(
     backdrop = backdrop,
     shape = { CapsuleShape },
     effects = {
+        // same recipe as the buttons (glass()), except a gentler bend: the labels sit under this
+        // glass, and the buttons' 30 dp would pull them in from the middle and mirror them
+        vibrancy()
+        blur(0.5.dp.toPx())
         lens(
-            refractionHeight = 12.dp.toPx(),
+            refractionHeight = 11.dp.toPx(),
             refractionAmount = 9.dp.toPx(),
             depthEffect = false,
             chromaticAberration = true,
         )
     },
     highlight = { RimHighlight },
-    shadow = { Shadow(radius = 10.dp, color = Color.Black.copy(alpha = if (style.dark) 0.30f else 0.14f)) },
+    shadow = { Shadow(radius = 16.dp, color = Color.Black.copy(alpha = if (style.dark) 0.35f else 0.12f)) },
     layerBlock = {
         this.alpha = alpha()
         this.scaleX = scaleX()
