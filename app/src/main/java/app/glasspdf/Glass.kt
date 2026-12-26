@@ -226,8 +226,9 @@ fun Modifier.glassLoupe(
     shape = { CapsuleShape },
     effects = {
         lens(
-            refractionHeight = 14.dp.toPx(),
-            refractionAmount = 32.dp.toPx(),
+            // a thin decorative rim: the middle is what the loupe is for
+            refractionHeight = 7.dp.toPx(),
+            refractionAmount = 18.dp.toPx(),
             depthEffect = false,
             chromaticAberration = true,
         )
