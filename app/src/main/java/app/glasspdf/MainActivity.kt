@@ -12,8 +12,17 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -80,6 +89,27 @@ class MainActivity : ComponentActivity() {
         setContent {
             val prefs = remember { Prefs(this) }
             var current by remember { mutableStateOf(launchUri) }
+            // Reader slide: 0 = in place, 1 = off to the right (home shows underneath).
+            val slide = remember { Animatable(0f) }
+            val scope = rememberCoroutineScope()
+            var closing by remember { mutableStateOf(false) }
+            fun openDoc(u: Uri) {
+                scope.launch {
+                    slide.snapTo(1f)
+                    current = u
+                    slide.animateTo(0f, tween(340, easing = FastOutSlowInEasing))
+                }
+            }
+            fun closeDoc() {
+                if (closing) return
+                closing = true
+                scope.launch {
+                    slide.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
+                    current = null
+                    slide.snapTo(0f)
+                    closing = false
+                }
+            }
             val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
                 if (picked != null) {
                     runCatching {
@@ -90,23 +120,50 @@ class MainActivity : ComponentActivity() {
                     }.recoverCatching {
                         contentResolver.takePersistableUriPermission(picked, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    current = picked
+                    openDoc(picked)
                 }
             }
             val open = { picker.launch(arrayOf("application/pdf")) }
             val uri = current
+            val showHome by remember { derivedStateOf { slide.value > 0f } }
             if (uri == null) {
-                HomeScreen(prefs, onPick = open, onOpen = { current = it })
+                HomeScreen(prefs, onPick = open, onOpen = { openDoc(it) })
             } else {
-                // Back from a document always goes to the home list (the reader's own handlers,
-                // registered later, still close its popups and save markup first).
-                BackHandler { current = null }
-                key(uri) {
-                    ReaderScreen(
-                        uri, prefs,
-                        onBack = { current = null },
-                        onOpenOther = open,
-                    )
+                // Back from a document goes to the home list, following the finger (predictive
+                // back): the page slides off to the right over the home screen. The reader's own
+                // handlers, registered later, still close its popups and save markup first.
+                PredictiveBackHandler(enabled = !closing) { progress ->
+                    try {
+                        progress.collect { e -> slide.snapTo(e.progress * 0.8f) }
+                        closeDoc()
+                    } catch (e: CancellationException) {
+                        scope.launch { slide.animateTo(0f, tween(200, easing = FastOutSlowInEasing)) }
+                        throw e
+                    }
+                }
+                Box(Modifier.fillMaxSize()) {
+                    if (showHome) {
+                        Box(Modifier.fillMaxSize().graphicsLayer { translationX = -(1f - slide.value) * size.width * 0.28f }) {
+                            HomeScreen(prefs, onPick = open, onOpen = { openDoc(it) })
+                        }
+                        Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = 0.28f * (1f - slide.value))) })
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                translationX = slide.value * size.width
+                                shadowElevation = if (slide.value > 0f) 28.dp.toPx() else 0f
+                            },
+                    ) {
+                        key(uri) {
+                            ReaderScreen(
+                                uri, prefs,
+                                onBack = { closeDoc() },
+                                onOpenOther = open,
+                            )
+                        }
+                    }
                 }
             }
         }
