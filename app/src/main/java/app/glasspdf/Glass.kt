@@ -29,6 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
@@ -82,6 +84,47 @@ data class GlassStyle(
 
 val CapsuleShape: Shape = Capsule()
 
+/**
+ * Press highlight inside a piece of glass (iOS 26: the glass lights up from where it is touched).
+ * [center] is in the glass's own coordinates; [level] fades it in and out.
+ */
+@androidx.compose.runtime.Stable
+class GlassGlow {
+    var center by androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Unspecified)
+    val level = androidx.compose.animation.core.Animatable(0f)
+    /** Where the glass is on screen, so buttons inside can say where they are. */
+    var rect: Rect = Rect.Zero
+
+    suspend fun follow(pressed: Boolean, at: androidx.compose.ui.geometry.Offset = androidx.compose.ui.geometry.Offset.Unspecified) {
+        if (pressed) {
+            center = at
+            level.animateTo(1f, tween(110))
+        } else {
+            level.animateTo(0f, tween(520))
+        }
+    }
+}
+
+/** The glow of the glass toolbar an item sits in. */
+val LocalGlassGlow = staticCompositionLocalOf<GlassGlow?> { null }
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGlow(g: GlassGlow, dark: Boolean) {
+    val a = g.level.value
+    if (a <= 0.005f) return
+    val c = if (g.center.isSpecified) g.center else center
+    val r = maxOf(size.height * 1.7f, size.width * 0.45f)
+    val peak = if (dark) 0.30f else 0.55f
+    drawRect(
+        Brush.radialGradient(
+            0f to Color.White.copy(alpha = peak * a),
+            0.45f to Color.White.copy(alpha = peak * 0.35f * a),
+            1f to Color.Transparent,
+            center = c,
+            radius = r,
+        ),
+    )
+}
+
 /** Set by the reader so glass can see how bright the page under it is. */
 val LocalContentSampler = staticCompositionLocalOf<ContentSampler?> { null }
 
@@ -119,6 +162,7 @@ fun Modifier.glass(
     backdrop: LayerBackdrop,
     style: GlassStyle,
     shape: Shape = CapsuleShape,
+    glow: GlassGlow? = null,
     scale: () -> Float = { 1f },
 ): Modifier {
     val bits = remember { GlassBits() }
@@ -133,7 +177,7 @@ fun Modifier.glass(
         label = "film",
     )
     return this
-        .onGloballyPositioned { bits.rect = it.boundsInRoot() }
+        .onGloballyPositioned { bits.rect = it.boundsInRoot(); glow?.rect = bits.rect }
         .drawBackdrop(
             backdrop = backdrop,
             shape = { shape },
@@ -162,6 +206,7 @@ fun Modifier.glass(
                     if (next != bits.level) bits.level = next
                 }
                 if (film.alpha > 0f) drawRect(film)
+                glow?.let { drawGlow(it, style.dark) }
             },
         )
 }
@@ -213,10 +258,12 @@ fun GlassIconButton(
         spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
         label = "press",
     )
+    val glow = remember { GlassGlow() }
+    androidx.compose.runtime.LaunchedEffect(pressed) { glow.follow(pressed) }
     Box(
         modifier
             .size(size)
-            .glass(backdrop, style, CapsuleShape) { scale }
+            .glass(backdrop, style, CapsuleShape, glow) { scale }
             .clickable(interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -232,14 +279,17 @@ fun GlassToolbar(
     modifier: Modifier = Modifier,
     content: @Composable RowScope.() -> Unit,
 ) {
-    Row(
-        modifier
-            .height(50.dp)
-            .glass(backdrop, style, CapsuleShape)
-            .padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        content = content,
-    )
+    val glow = remember { GlassGlow() }
+    androidx.compose.runtime.CompositionLocalProvider(LocalGlassGlow provides glow) {
+        Row(
+            modifier
+                .height(50.dp)
+                .glass(backdrop, style, CapsuleShape, glow)
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+    }
 }
 
 @Composable
@@ -254,8 +304,14 @@ fun ToolbarItem(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val alpha by animateFloatAsState(if (!enabled) 0.3f else if (pressed) 0.45f else 1f, label = "itemPress")
+    val glow = LocalGlassGlow.current
+    var at by remember { androidx.compose.runtime.mutableStateOf(Rect.Zero) }
+    androidx.compose.runtime.LaunchedEffect(pressed) {
+        glow?.follow(pressed, at.center - glow.rect.topLeft)
+    }
     Box(
         Modifier
+            .onGloballyPositioned { at = it.boundsInRoot() }
             .size(width = 52.dp, height = 50.dp)
             .clickable(interaction, indication = null, enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -288,9 +344,11 @@ fun GlassBox(
         spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
         label = "boxPress",
     )
+    val glow = remember { GlassGlow() }
+    androidx.compose.runtime.LaunchedEffect(pressed) { glow.follow(pressed) }
     Box(
         modifier
-            .glass(backdrop, style, shape) { scale }
+            .glass(backdrop, style, shape, glow) { scale }
             .clickable(interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
         content = content,

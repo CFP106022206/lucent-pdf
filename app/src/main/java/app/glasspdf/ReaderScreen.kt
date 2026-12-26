@@ -857,7 +857,32 @@ private fun Reader(
             }
         }
 
-        // ---- bottom toolbars, page number between them ----
+        // ---- bottom toolbars ----
+        AnimatedVisibility(
+            visible = chrome && !searchOpen && !ink.active,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically { it / 2 },
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(horizontal = 12.dp, vertical = BarGap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // One item alone gets a round glass button (dark mode lives in the … menu).
+                GlassIconButton(backdrop, style, Glyphs.Markup, ::enterInk)
+                Spacer(Modifier.weight(1f))
+                GlassToolbar(backdrop, style) {
+                    ToolbarItem(style, Glyphs.Info, { infoOpen = true })
+                    ToolbarItem(style, Glyphs.Share, ::share)
+                    ToolbarItem(style, Glyphs.Search, { searchOpen = true; chrome = true })
+                }
+            }
+        }
+
+        // ---- page number: under the back button; also briefly while scrolling ----
         var scrolledLately by remember { mutableStateOf(false) }
         LaunchedEffect(state) {
             var first = true
@@ -868,49 +893,21 @@ private fun Reader(
                 scrolledLately = false
             }
         }
-        if (!searchOpen && !ink.active) {
-            Row(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                    .padding(horizontal = 12.dp, vertical = BarGap),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AnimatedVisibility(
-                    visible = chrome,
-                    enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
-                    exit = fadeOut(tween(160)) + slideOutVertically { it / 2 },
-                ) {
-                    // One item alone gets a round glass button (dark mode lives in the … menu).
-                    GlassIconButton(backdrop, style, Glyphs.Markup, ::enterInk)
-                }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = (chrome || scrolledLately) && !scrubbing,
-                        enter = fadeIn(tween(160)),
-                        exit = fadeOut(tween(300)),
-                    ) {
-                        GlassBox(backdrop, style, Modifier.height(36.dp)) {
-                            Txt(
-                                "${state.currentPage + 1} / ${doc.pageCount}",
-                                style.content, Modifier.padding(horizontal = 14.dp),
-                                size = 14.sp, weight = FontWeight.Medium, maxLines = 1,
-                            )
-                        }
-                    }
-                }
-                AnimatedVisibility(
-                    visible = chrome,
-                    enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
-                    exit = fadeOut(tween(160)) + slideOutVertically { it / 2 },
-                ) {
-                    GlassToolbar(backdrop, style) {
-                        ToolbarItem(style, Glyphs.Info, { infoOpen = true })
-                        ToolbarItem(style, Glyphs.Share, ::share)
-                        ToolbarItem(style, Glyphs.Search, { searchOpen = true; chrome = true })
-                    }
-                }
+        AnimatedVisibility(
+            visible = (chrome || searchOpen || scrolledLately) && !scrubbing,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .windowInsetsPadding(bars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                .padding(start = 12.dp, top = 8.dp + BarHeight + 10.dp),
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(300)),
+        ) {
+            GlassBox(backdrop, style, Modifier.height(32.dp)) {
+                Txt(
+                    "${state.currentPage + 1} / ${doc.pageCount}",
+                    style.content, Modifier.padding(horizontal = 12.dp),
+                    size = 13.sp, weight = FontWeight.Medium, maxLines = 1,
+                )
             }
         }
 
