@@ -9,11 +9,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.spring
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -150,6 +147,8 @@ class TextSelector(private val doc: PdfDoc, private val scope: CoroutineScope) {
     var sel by mutableStateOf<TextSel?>(null); private set
     /** 0 none, 1 start handle, 2 end handle. */
     var dragging by mutableStateOf(0); private set
+    /** Counts fresh selections (a long press), so the edit menu can fade in again for each. */
+    var picks by mutableStateOf(0); private set
     private val ocrCache = HashMap<Int, Pair<OcrPage, OcrChars>>()
     private val dragTarget = MutableStateFlow<Offset?>(null)
     private var fixed: SelectionBoundary? = null
@@ -186,6 +185,7 @@ class TextSelector(private val doc: PdfDoc, private val scope: CoroutineScope) {
             val (a, b) = wordAround(oc.chars.substring(oc.lineStart[oc.line[k]], oc.lineStart[oc.line[k] + 1]), k - oc.lineStart[oc.line[k]])
                 .let { (s, e) -> oc.lineStart[oc.line[k]] + s to oc.lineStart[oc.line[k]] + e - 1 }
             sel = ocrSel(page, oc, a, b)
+            picks++
             return true
         }
         // the word under the finger; on blank space, the nearest one (rings of growing radius)
@@ -202,6 +202,7 @@ class TextSelector(private val doc: PdfDoc, private val scope: CoroutineScope) {
         val r = raw ?: return false
         val t = nativeSel(page, r) ?: return false
         sel = refine(page, r, x) ?: t
+        picks++
         return true
     }
 
@@ -500,56 +501,48 @@ fun TextSelectionLayer(
             )
         }
 
-        // edit menu above the selection (below it when there is no room)
-        var menuSize by remember { mutableStateOf(IntSize.Zero) }
-        // springs out of the selection (from its bottom edge when above it, top edge when below)
-        val below by remember {
-            androidx.compose.runtime.derivedStateOf {
-                val cur = selector.sel ?: return@derivedStateOf false
-                var t = Float.MAX_VALUE
-                for (r in cur.rects) t = minOf(t, toScreen(cur.page, r.left, r.top).y)
-                t - 18 * density.density - menuSize.height < topLimit
-            }
-        }
-        val shown = remember { MutableTransitionState(false) }
-        shown.targetState = selector.dragging == 0
-        val origin = TransformOrigin(0.5f, if (below) 0f else 1f)
-        AnimatedVisibility(
-            visibleState = shown,
-            // no overshoot: the glass refracts live, and a bounce makes the rim's bending wobble
-            enter = scaleIn(spring(dampingRatio = 1f, stiffness = 420f), initialScale = 0.55f, transformOrigin = origin) +
-                fadeIn(tween(120)),
-            exit = scaleOut(tween(110), targetScale = 0.85f, transformOrigin = origin) + fadeOut(tween(110)),
-            modifier = Modifier
-                .onSizeChanged { menuSize = it }
-                .offset {
-                    val cur = selector.sel ?: return@offset IntOffset.Zero
-                    val p = cur.page
-                    var t = Float.MAX_VALUE
-                    var b = -Float.MAX_VALUE
-                    var l = Float.MAX_VALUE
-                    var rr = -Float.MAX_VALUE
-                    for (r in cur.rects) {
-                        val a = toScreen(p, r.left, r.top)
-                        val z = toScreen(p, r.right, r.bottom)
-                        t = minOf(t, a.y); b = maxOf(b, z.y); l = minOf(l, a.x); rr = maxOf(rr, z.x)
+        // a fresh selection (long press elsewhere) starts the menu over, so it fades in again
+        androidx.compose.runtime.key(selector.picks) {
+            // edit menu above the selection (below it when there is no room)
+            var menuSize by remember { mutableStateOf(IntSize.Zero) }
+            val shown = remember { MutableTransitionState(false) }
+            shown.targetState = selector.dragging == 0
+            AnimatedVisibility(
+                visibleState = shown,
+                // a plain fade: the glass refracts live, and any scaling makes the rim's bending wobble
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(120)),
+                modifier = Modifier
+                    .onSizeChanged { menuSize = it }
+                    .offset {
+                        val cur = selector.sel ?: return@offset IntOffset.Zero
+                        val p = cur.page
+                        var t = Float.MAX_VALUE
+                        var b = -Float.MAX_VALUE
+                        var l = Float.MAX_VALUE
+                        var rr = -Float.MAX_VALUE
+                        for (r in cur.rects) {
+                            val a = toScreen(p, r.left, r.top)
+                            val z = toScreen(p, r.right, r.bottom)
+                            t = minOf(t, a.y); b = maxOf(b, z.y); l = minOf(l, a.x); rr = maxOf(rr, z.x)
+                        }
+                        val gap = 18.dp.toPx()
+                        var y = t - gap - menuSize.height
+                        if (y < topLimit) y = b + gap + 6.dp.toPx()
+                        y = y.coerceIn(topLimit, maxOf(topLimit, bottomLimit - menuSize.height))
+                        val m = 10.dp.toPx()
+                        val x = ((l + rr) / 2 - menuSize.width / 2).coerceIn(m, maxOf(m, state.viewportW - m - menuSize.width))
+                        IntOffset(x.roundToInt(), y.roundToInt())
+                    },
+            ) {
+                GlassBox(backdrop, style, Modifier.height(44.dp)) {
+                    Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
+                        MenuItem(style, "拷贝") { onCopy(s.text) }
+                        MenuSep(style)
+                        MenuItem(style, "全选") { selector.selectAll() }
+                        MenuSep(style)
+                        MenuItem(style, "搜索") { onSearch(s.text) }
                     }
-                    val gap = 18.dp.toPx()
-                    var y = t - gap - menuSize.height
-                    if (y < topLimit) y = b + gap + 6.dp.toPx()
-                    y = y.coerceIn(topLimit, maxOf(topLimit, bottomLimit - menuSize.height))
-                    val m = 10.dp.toPx()
-                    val x = ((l + rr) / 2 - menuSize.width / 2).coerceIn(m, maxOf(m, state.viewportW - m - menuSize.width))
-                    IntOffset(x.roundToInt(), y.roundToInt())
-                },
-        ) {
-            GlassBox(backdrop, style, Modifier.height(44.dp)) {
-                Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-                    MenuItem(style, "拷贝") { onCopy(s.text) }
-                    MenuSep(style)
-                    MenuItem(style, "全选") { selector.selectAll() }
-                    MenuSep(style)
-                    MenuItem(style, "搜索") { onSearch(s.text) }
                 }
             }
         }
