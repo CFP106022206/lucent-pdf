@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.net.Uri
 
-data class RecentFile(val uri: Uri, val name: String)
+data class RecentFile(val uri: Uri, val name: String, val size: Long = -1)
 
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("glasspdf", Context.MODE_PRIVATE)
@@ -35,16 +35,33 @@ class Prefs(context: Context) {
 
     fun recents(): List<RecentFile> =
         (sp.getString("recents", "") ?: "").lines().filter { it.contains('\t') }.map {
-            RecentFile(Uri.parse(it.substringBefore('\t')), it.substringAfter('\t'))
+            val f = it.split('\t')
+            RecentFile(Uri.parse(f[0]), f[1], f.getOrNull(2)?.toLongOrNull() ?: -1L)
         }
 
-    fun addRecent(uri: Uri, name: String) {
-        val list = listOf(RecentFile(uri, name)) + recents().filter { it.uri != uri }
-        sp.edit().putString("recents", list.take(12).joinToString("\n") { "${it.uri}\t${it.name}" }).apply()
+    private fun saveRecents(list: List<RecentFile>) {
+        sp.edit().putString("recents", list.take(12).joinToString("\n") { "${it.uri}\t${it.name}\t${it.size}" }).apply()
     }
 
-    fun removeRecent(uri: Uri) {
-        sp.edit().putString("recents", recents().filter { it.uri != uri }.joinToString("\n") { "${it.uri}\t${it.name}" }).apply()
+    /**
+     * Puts the file first. The same file reached another way (another folder view in the picker
+     * gives another address) is recognised by name and size, so it is listed once.
+     */
+    fun addRecent(uri: Uri, name: String, size: Long = -1) {
+        val same = { r: RecentFile -> r.uri == uri || (size >= 0 && r.size == size && r.name == name) }
+        saveRecents(listOf(RecentFile(uri, name, size)) + recents().filterNot(same))
+    }
+
+    fun removeRecent(uri: Uri) = saveRecents(recents().filter { it.uri != uri })
+
+    /** The entry for [old] now lives at [uri] under [name] (after a rename); keeps its place. */
+    fun replaceRecent(old: Uri, uri: Uri, name: String) =
+        saveRecents(recents().map { if (it.uri == old) RecentFile(uri, name, it.size) else it })
+
+    /** Reading position follows a renamed file. */
+    fun movePosition(oldName: String, newName: String, size: Long) {
+        val v = sp.getString(posKey(oldName, size), null) ?: return
+        sp.edit().putString(posKey(newName, size), v).remove(posKey(oldName, size)).apply()
     }
 
     /** Saved signatures (newest first): strokes split by ';', numbers by ','. */

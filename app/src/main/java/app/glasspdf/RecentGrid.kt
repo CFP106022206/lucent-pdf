@@ -30,6 +30,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,22 +84,33 @@ object Thumbs {
     }
 }
 
-/** Recent files as page icons, three to a row; tap opens, long-press takes one off the list. */
+/** Recent files as page icons, three to a row; tap opens, long-press gives the file's menu. */
 @Composable
 fun RecentGrid(
     style: GlassStyle,
     recents: List<RecentFile>,
     onOpen: (RecentFile) -> Unit,
-    onRemove: (RecentFile) -> Unit,
+    onLongPress: (RecentFile, androidx.compose.ui.geometry.Rect) -> Unit,
 ) {
+    val context = LocalContext.current
+    val view = androidx.compose.ui.platform.LocalView.current
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         recents.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 row.forEach { r ->
+                    var rect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+                    // size as the file is now (markup saves change it), the stored one until then
+                    val size by androidx.compose.runtime.produceState(r.size, r.uri) {
+                        value = withContext(Dispatchers.IO) { FileInfo.basics(context, r.uri).size.takeIf { it >= 0 } ?: r.size }
+                    }
                     Column(
                         Modifier
                             .weight(1f)
-                            .pressable(style.press, RoundedRectangle(14.dp), onLongClick = { onRemove(r) }) { onOpen(r) }
+                            .onGloballyPositioned { rect = it.boundsInRoot() }
+                            .pressable(style.press, RoundedRectangle(14.dp), onLongClick = {
+                                view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                                onLongPress(r, rect)
+                            }) { onOpen(r) }
                             .padding(6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -106,6 +119,10 @@ fun RecentGrid(
                         }
                         Spacer(Modifier.height(8.dp))
                         Txt(r.name.removeSuffix(".pdf").removeSuffix(".PDF"), style.content, size = 13.sp, maxLines = 2, center = true)
+                        if (size >= 0) {
+                            Spacer(Modifier.height(2.dp))
+                            Txt(FileInfo.formatSize(size), style.secondary, size = 11.sp, maxLines = 1, center = true)
+                        }
                     }
                 }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }

@@ -223,6 +223,22 @@ object Glyphs {
         }
     }
 
+    /** Rename: a pencil writing on a line. */
+    val Pencil = icon("pencil") {
+        stroke(1.8f) {
+            moveTo(14.8f, 5.2f); lineTo(18.8f, 9.2f)
+            moveTo(16.6f, 3.4f)
+            arcTo(1.6f, 1.6f, 0f, false, true, 18.9f, 3.4f); lineTo(20.6f, 5.1f)
+            arcTo(1.6f, 1.6f, 0f, false, true, 20.6f, 7.4f); lineTo(9.5f, 18.5f)
+            lineTo(4.5f, 19.5f); lineTo(5.5f, 14.5f); close()
+        }
+    }
+
+    /** Remove from a list: minus in a circle. */
+    val Remove = icon("remove") {
+        stroke(1.8f) { circle(12f, 12f, 8.5f); moveTo(8f, 12f); lineTo(16f, 12f) }
+    }
+
     /** Text recognition: a viewfinder around lines of text. */
     val TextScan = icon("textscan") {
         stroke(1.9f) {

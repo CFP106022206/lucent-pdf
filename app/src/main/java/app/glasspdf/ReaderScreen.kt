@@ -177,7 +177,7 @@ fun ReaderScreen(uri: Uri, prefs: Prefs, onBack: () -> Unit, onOpenOther: () -> 
             LaunchedEffect(l.doc) {
                 val persisted = uri.scheme == "file" ||
                     context.contentResolver.persistedUriPermissions.any { it.uri == uri }
-                if (persisted) prefs.addRecent(uri, basics.name)
+                if (persisted) prefs.addRecent(uri, basics.name, basics.size)
             }
             Reader(l.doc, l.w0, l.h0, uri, basics, prefs, onBack, onOpenOther)
         }
@@ -1272,7 +1272,7 @@ private fun Reader(
 
 /** Full-screen layer: tap outside the content to dismiss; keeps content composed while it animates out. */
 @Composable
-private fun Overlay(open: Boolean, onDismiss: () -> Unit, dim: Boolean = true, content: @Composable BoxScope.(() -> Float) -> Unit) {
+internal fun Overlay(open: Boolean, onDismiss: () -> Unit, dim: Boolean = true, content: @Composable BoxScope.(() -> Float) -> Unit) {
     // Same motion as the "…" menu: out past full size, back once; calm on the way in.
     val anim = remember { Animatable(0f) }
     LaunchedEffect(open) {
@@ -1293,24 +1293,33 @@ private fun Overlay(open: Boolean, onDismiss: () -> Unit, dim: Boolean = true, c
     ) { content { anim.value } }
 }
 
-private fun Modifier.swallowTaps() = pointerInput(Unit) { detectTapGestures { } }
+internal fun Modifier.swallowTaps() = pointerInput(Unit) { detectTapGestures { } }
 
 @Composable
-internal fun MenuRow(style: GlassStyle, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, checked: Boolean? = null, onClick: () -> Unit) {
+internal fun MenuRow(
+    style: GlassStyle,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    checked: Boolean? = null,
+    tint: Color? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
             .height(46.dp)
-            .pressable(style.press, insetX = 6.dp, insetY = 1.dp, onClick = onClick)
+            .then(if (enabled) Modifier.pressable(style.press, insetX = 6.dp, insetY = 1.dp, onClick = onClick) else Modifier)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val c = (tint ?: style.content).copy(alpha = if (enabled) 1f else 0.3f)
         Box(Modifier.width(24.dp)) {
-            if (checked == true) Glyph(Glyphs.Check, style.content, size = 16.dp)
+            if (checked == true) Glyph(Glyphs.Check, c, size = 16.dp)
         }
-        Glyph(icon, style.content, size = 21.dp)
+        Glyph(icon, c, size = 21.dp)
         Spacer(Modifier.width(12.dp))
-        Txt(label, style.content, size = 15.sp)
+        Txt(label, c, size = 15.sp)
     }
 }
 

@@ -57,6 +57,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import kotlin.math.roundToInt
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -212,7 +216,49 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
     val backdrop = rememberLayerBackdrop()
     val style = systemStyle()
     var recents by remember { mutableStateOf(prefs.recents()) }
-    Box(Modifier.fillMaxSize()) {
+    val scope = rememberCoroutineScope()
+    fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+
+    // long-press menu and what it opens
+    var menuFor by remember { mutableStateOf<RecentFile?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var menuAt by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    var caps by remember { mutableStateOf(RecentOps.Caps(false, false)) }
+    var infoFor by remember { mutableStateOf<RecentFile?>(null) }
+    var renameFor by remember { mutableStateOf<RecentFile?>(null) }
+    var deleteFor by remember { mutableStateOf<RecentFile?>(null) }
+    var copyFrom by remember { mutableStateOf<RecentFile?>(null) }
+    var rootSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    var menuSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    val copier = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { dest ->
+        val src = copyFrom ?: return@rememberLauncherForActivityResult
+        copyFrom = null
+        if (dest == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching { RecentOps.copy(context, src.uri, dest) }
+                .onSuccess {
+                    runCatching {
+                        context.contentResolver.takePersistableUriPermission(
+                            dest, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                        )
+                    }
+                    val b = FileInfo.basics(context, dest)
+                    prefs.addRecent(dest, b.name, b.size)
+                    recents = prefs.recents()
+                    toast("已复制")
+                }
+                .onFailure { toast("复制失败：${it.message ?: it.javaClass.simpleName}") }
+        }
+    }
+    androidx.activity.compose.BackHandler(enabled = menuOpen || infoFor != null || renameFor != null || deleteFor != null) {
+        when {
+            renameFor != null -> renameFor = null
+            deleteFor != null -> deleteFor = null
+            infoFor != null -> infoFor = null
+            else -> menuOpen = false
+        }
+    }
+    Box(Modifier.fillMaxSize().onSizeChanged { rootSize = it }) {
         GlassBackground(backdrop, style.dark)
         Column(
             Modifier
@@ -250,14 +296,104 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                             Toast.makeText(context, "文件已不可访问", Toast.LENGTH_SHORT).show()
                         }
                     },
-                    onRemove = { r ->
-                        prefs.removeRecent(r.uri)
-                        recents = prefs.recents()
-                        Toast.makeText(context, "已从最近打开中移除", Toast.LENGTH_SHORT).show()
+                    onLongPress = { r, rect ->
+                        menuFor = r
+                        menuAt = rect
+                        caps = RecentOps.caps(context, r.uri)
+                        menuOpen = true
                     },
                 )
             }
             Spacer(Modifier.height(30.dp))
+        }
+
+        // ---- long-press menu: under the tile, or above it near the bottom ----
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val below = with(density) { menuAt.bottom + 8.dp.toPx() + menuSize.height < rootSize.height - 24.dp.toPx() }
+        Overlay(menuOpen, { menuOpen = false }) { p ->
+            val f = menuFor
+            if (f != null) RecentMenu(
+                backdrop, style, caps, p,
+                TransformOrigin(0.2f, if (below) 0f else 1f),
+                Modifier
+                    .onSizeChanged { menuSize = it }
+                    .offset {
+                        val m = 12.dp.toPx()
+                        val x = menuAt.left.coerceIn(m, maxOf(m, rootSize.width - m - menuSize.width))
+                        val y = if (below) menuAt.bottom + 8.dp.toPx() else menuAt.top - 8.dp.toPx() - menuSize.height
+                        androidx.compose.ui.unit.IntOffset(x.roundToInt(), y.roundToInt())
+                    },
+                onInfo = { menuOpen = false; infoFor = f },
+                onRename = { menuOpen = false; renameFor = f },
+                onCopy = { menuOpen = false; copyFrom = f; copier.launch(RecentOps.copyName(f.name)) },
+                onRemove = {
+                    menuOpen = false
+                    prefs.removeRecent(f.uri)
+                    recents = prefs.recents()
+                },
+                onDelete = { menuOpen = false; deleteFor = f },
+            )
+        }
+        Overlay(infoFor != null, { infoFor = null }) { p ->
+            var last by remember { mutableStateOf(infoFor) }
+            infoFor?.let { last = it }
+            last?.let { f ->
+                RecentInfoSheet(
+                    backdrop, style, f, p,
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(12.dp),
+                    onClose = { infoFor = null },
+                )
+            }
+        }
+        Overlay(renameFor != null, { renameFor = null }) { p ->
+            var last by remember { mutableStateOf(renameFor) }
+            renameFor?.let { last = it }
+            last?.let { f ->
+                RenameDialog(
+                    backdrop, style, f.name, p,
+                    Modifier.align(Alignment.Center).windowInsetsPadding(WindowInsets.ime),
+                    onConfirm = { name ->
+                        renameFor = null
+                        scope.launch {
+                            runCatching { RecentOps.rename(context, f.uri, name) }
+                                .onSuccess { next ->
+                                    prefs.replaceRecent(f.uri, next, name)
+                                    prefs.movePosition(f.name, name, f.size)
+                                    recents = prefs.recents()
+                                }
+                                .onFailure { toast("无法重命名：${it.message ?: "这个位置不支持"}") }
+                        }
+                    },
+                    onCancel = { renameFor = null },
+                )
+            }
+        }
+        Overlay(deleteFor != null, { deleteFor = null }) { p ->
+            var last by remember { mutableStateOf(deleteFor) }
+            deleteFor?.let { last = it }
+            last?.let { f ->
+                DeleteDialog(
+                    backdrop, style, f.name, p,
+                    Modifier.align(Alignment.Center),
+                    onConfirm = {
+                        deleteFor = null
+                        scope.launch {
+                            val ok = runCatching { RecentOps.delete(context, f.uri) }.getOrDefault(false)
+                            if (ok) {
+                                prefs.removeRecent(f.uri)
+                                recents = prefs.recents()
+                                toast("已删除")
+                            } else {
+                                toast("无法删除这个文件（这个位置不允许）")
+                            }
+                        }
+                    },
+                    onCancel = { deleteFor = null },
+                )
+            }
         }
     }
 }
