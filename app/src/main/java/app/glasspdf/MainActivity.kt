@@ -57,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -220,10 +221,8 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 28.dp),
         ) {
-            Txt("Glass PDF", style.content, size = 34.sp, weight = FontWeight.Bold)
-            Spacer(Modifier.height(4.dp))
-            Txt("轻量 PDF 阅读器", style.secondary, size = 15.sp)
-            Spacer(Modifier.height(28.dp))
+            Txt(stringResource(R.string.app_name), style.content, size = 34.sp, weight = FontWeight.Bold)
+            Spacer(Modifier.height(24.dp))
             GlassBox(
                 backdrop, style,
                 Modifier.fillMaxWidth().height(58.dp),
@@ -259,10 +258,6 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                 )
             }
             Spacer(Modifier.height(30.dp))
-            Txt(
-                "提示：在文件管理器里打开 PDF 时选择 Glass PDF 并设为默认，以后点 PDF 就直接用它打开。",
-                style.secondary, Modifier.padding(horizontal = 6.dp), size = 13.sp,
-            )
         }
     }
 }
