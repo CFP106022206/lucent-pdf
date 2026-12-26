@@ -77,34 +77,6 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 class MainActivity : ComponentActivity() {
 
-    // TEMP self-test: rotate pages, add a stroke on the rotated page, save, log page sizes.
-    private fun rotSelfTest() {
-        val dir = getExternalFilesDir(null)!!
-        val src = java.io.File(dir, "rt.pdf")
-        kotlinx.coroutines.MainScope().launch {
-            try {
-                val doc = PdfDoc.open(this@MainActivity, Uri.fromFile(src), null)
-                doc.rotate(this@MainActivity, mapOf(1 to 90, 2 to 180, 3 to 270))
-                android.util.Log.d("ROT", "sizes " + doc.pageSizes(0, 4).joinToString())
-                val list = (0 until 4).flatMap { pg ->
-                    listOf(
-                        InkStroke(pg, InkTool.Pen, 0xFFFF0000.toInt(), 4f, floatArrayOf(20f, 60f, 20f, 20f, 120f, 20f), smooth = false),
-                        InkStroke(pg, InkTool.Pen, 0xFF0000FF.toInt(), 2f, floatArrayOf(200f, 100f, 250f, 150f), smooth = false),
-                    )
-                }
-                val out = java.io.File(dir, "rt_out.pdf").apply { createNewFile() }
-                doc.saveInk(this@MainActivity, list, Uri.fromFile(src), Uri.fromFile(out))
-                list.forEach { android.util.Log.d("ROT", "orig p${it.page} " + it.bounds.toShortString()) }
-                val doc2 = PdfDoc.open(this@MainActivity, Uri.fromFile(out), null)
-                for (pg in 0 until 4) doc2.takeInk(pg).forEach { android.util.Log.d("ROT", "back p$pg " + it.bounds.toShortString() + " w=" + it.width) }
-                doc2.close()
-                doc.close()
-            } catch (e: Throwable) {
-                android.util.Log.e("ROT", "fail", e)
-            }
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AColor.TRANSPARENT),
@@ -114,7 +86,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val launchUri = intentUri(intent)
-        if (intent.getBooleanExtra("rotTest", false)) rotSelfTest() // TEMP self-test
         setContent {
             val prefs = remember { Prefs(this) }
             var current by remember { mutableStateOf(launchUri) }
