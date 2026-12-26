@@ -95,31 +95,19 @@ private class OcrChars(page: OcrPage) {
 
     val size get() = chars.length
 
-    /** Nearest character: the line closest vertically, then the closest character on it. */
+    /** Nearest character (distance to its box), or -1 when none is within [maxDist] points. */
     fun nearest(x: Float, y: Float, maxDist: Float = Float.MAX_VALUE): Int {
-        if (size == 0) return -1
-        var bestLine = -1
-        var bestDy = Float.MAX_VALUE
-        for (li in 0 until lineStart.size - 1) {
-            val s = lineStart[li]
-            val e = lineStart[li + 1]
-            if (s == e) continue
-            var top = Float.MAX_VALUE
-            var bottom = -Float.MAX_VALUE
-            for (k in s until e) { top = minOf(top, rects[k].top); bottom = maxOf(bottom, rects[k].bottom) }
-            val dy = if (y < top) top - y else if (y > bottom) y - bottom else 0f
-            if (dy < bestDy) { bestDy = dy; bestLine = li }
-        }
-        if (DEBUG) android.util.Log.d("GlassSel", "nearest($x,$y) line=$bestLine dy=$bestDy lines=${lineStart.size - 1} n=$size")
-        if (bestLine < 0 || bestDy > maxDist) return -1
         var best = -1
-        var bestDx = Float.MAX_VALUE
-        for (k in lineStart[bestLine] until lineStart[bestLine + 1]) {
+        var bestD = Float.MAX_VALUE
+        for (k in 0 until size) {
             val r = rects[k]
             val dx = if (x < r.left) r.left - x else if (x > r.right) x - r.right else 0f
-            if (dx < bestDx) { bestDx = dx; best = k }
+            val dy = if (y < r.top) r.top - y else if (y > r.bottom) y - r.bottom else 0f
+            // a line's own characters win over a neighbouring line at the same distance
+            val d = dx * dx + 4f * dy * dy
+            if (d < bestD) { bestD = d; best = k }
         }
-        return if (bestDx > maxDist) -1 else best
+        return if (best < 0 || bestD > maxDist * maxDist * 4f) -1 else best
     }
 
     fun text(a: Int, b: Int): String {
@@ -207,7 +195,6 @@ class TextSelector(private val doc: PdfDoc, private val scope: CoroutineScope) {
         val r = raw ?: return false
         val t = nativeSel(page, r) ?: return false
         sel = refine(page, r, x) ?: t
-        if (DEBUG) android.util.Log.d("GlassSel", "p$page (${x.toInt()},${y.toInt()}) pdfium='${t.text}' -> '${sel?.text}'")
         return true
     }
 
@@ -306,7 +293,6 @@ class TextSelector(private val doc: PdfDoc, private val scope: CoroutineScope) {
             val got = runCatching { doc.selectText(page, SelectionBoundary(a), SelectionBoundary(b)) }.getOrNull() ?: continue
             if (rawText(got) == want) return nativeSel(page, got)
         }
-        if (DEBUG) android.util.Log.d("GlassSel", "refine failed raw='$raw' want='$want'")
         return null
     }
 
@@ -325,8 +311,6 @@ class TextSelector(private val doc: PdfDoc, private val scope: CoroutineScope) {
         return start to end
     }
 }
-
-internal const val DEBUG = true
 
 private val SelTint = Color(0xFF0A84FF)
 private val SelFill = Color(0x400A84FF)

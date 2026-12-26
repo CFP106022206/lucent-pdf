@@ -8,7 +8,6 @@ import android.view.WindowInsetsController
 import android.graphics.Color as AColor
 import android.net.Uri
 import android.os.Bundle
-import kotlinx.coroutines.launch
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -77,7 +76,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val launchUri = intentUri(intent)
-        if (intent?.getBooleanExtra("selTest", false) == true) selSelfTest() // TEMP
         setContent {
             val prefs = remember { Prefs(this) }
             var current by remember { mutableStateOf(launchUri) }
@@ -108,51 +106,6 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
-        }
-    }
-
-    // TEMP self-test of long-press word selection: logs to GlassSel
-    private fun selSelfTest() {
-        val scope = kotlinx.coroutines.MainScope()
-        scope.launch {
-            val L = { m: String -> android.util.Log.d("GlassSel", m) }
-            for (name in listOf("sel.pdf", "scan.pdf")) {
-                val f = java.io.File(getExternalFilesDir(null), name)
-                if (!f.exists()) { L("missing $name"); continue }
-                val doc = PdfDoc.open(this@MainActivity, Uri.fromFile(f), null)
-                if (name == "scan.pdf") {
-                    val sz = doc.pageSizes(0, 1)
-                    val k = Ocr.scaleFor(sz[0], sz[1])
-                    val bmp = doc.renderFull(0, (sz[0] * k).toInt(), (sz[1] * k).toInt())
-                    val c = Ocr.client()
-                    doc.ocr = mapOf(0 to Ocr.recognize(c, bmp, k) {})
-                    c.close()
-                }
-                val sel = TextSelector(doc, scope)
-                val lines: List<android.graphics.RectF> = if (name == "scan.pdf") {
-                    doc.ocr[0]!!.lines.take(4).map { l -> android.graphics.RectF(l.words.first().box).also { r -> l.words.forEach { r.union(it.box) } } }
-                } else listOf(
-                    android.graphics.RectF(43f, 45f, 219f, 54f), android.graphics.RectF(43f, 67f, 241f, 89f),
-                    android.graphics.RectF(43f, 101f, 407f, 113f), android.graphics.RectF(43f, 119f, 417f, 130f),
-                    android.graphics.RectF(56f, 162f, 389f, 173f),
-                )
-                L("== $name lines=${lines.size} " + lines.joinToString { it.toShortString() })
-                for (r in lines) {
-                    for (fr in floatArrayOf(0.05f, 0.3f, 0.55f, 0.8f)) {
-                        val x = r.left + r.width() * fr
-                        sel.selectWord(0, x, r.centerY())
-                        L("  $name x=${x.toInt()} y=${r.centerY().toInt()} -> '${sel.sel?.text}' rects=${sel.sel?.rects?.size}")
-                    }
-                }
-                // blank space just right of the first line and between lines
-                lines.firstOrNull()?.let { r ->
-                    sel.selectWord(0, r.right + 6f, r.centerY()); L("  gap-right -> '${sel.sel?.text}'")
-                    sel.clear()
-                    sel.selectWord(0, r.centerX(), r.bottom + 3f); L("  gap-below -> '${sel.sel?.text}'")
-                }
-                doc.close()
-            }
-            L("selftest done")
         }
     }
 
