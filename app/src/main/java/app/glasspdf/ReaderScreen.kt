@@ -506,6 +506,50 @@ private fun Reader(
         }
     }
 
+    fun saveUnlocked() {
+        unlockSaver.launch(basics.name.removeSuffix(".pdf").removeSuffix(".PDF") + "_unlocked.pdf")
+    }
+
+    fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+
+    lateinit var requestWrite: () -> Unit
+
+    /** Writes pending strokes into the PDF. False when it could not (write access is then requested if [interactive]). */
+    suspend fun saveInk(interactive: Boolean): Boolean {
+        val list = ink.pending()
+        if (list.isEmpty() && !doc.rotationDirty) return true
+        if (!ink.dirty && !doc.rotationDirty) {
+            // Only loaded for editing, nothing changed: put it back in memory, leave the file alone.
+            doc.putBackInk(list)
+            val g = doc.editGen + 1
+            ink.markSaved(list, g)
+            doc.editGen = g
+            return true
+        }
+        return try {
+            doc.saveInk(context, list, uri, saveTarget)
+            val g = doc.editGen + 1
+            ink.markSaved(list, g)
+            doc.editGen = g
+            true
+        } catch (e: SecurityException) {
+            if (interactive) requestWrite()
+            false
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (interactive) toast("标注保存失败：${e.message ?: e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    /** Save, then run [after]; if write access has to be asked for first, [after] waits for it. */
+    fun commit(after: () -> Unit) {
+        scope.launch {
+            if (saveInk(interactive = true)) after() else afterSave = after
+        }
+    }
+
     /** Renames the open file (markup is saved first); the reader reopens it under the new name. */
     fun renameDoc(name: String) {
         commit {
@@ -571,49 +615,6 @@ private fun Reader(
         }
     }
 
-    fun saveUnlocked() {
-        unlockSaver.launch(basics.name.removeSuffix(".pdf").removeSuffix(".PDF") + "_unlocked.pdf")
-    }
-
-    fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-
-    lateinit var requestWrite: () -> Unit
-
-    /** Writes pending strokes into the PDF. False when it could not (write access is then requested if [interactive]). */
-    suspend fun saveInk(interactive: Boolean): Boolean {
-        val list = ink.pending()
-        if (list.isEmpty() && !doc.rotationDirty) return true
-        if (!ink.dirty && !doc.rotationDirty) {
-            // Only loaded for editing, nothing changed: put it back in memory, leave the file alone.
-            doc.putBackInk(list)
-            val g = doc.editGen + 1
-            ink.markSaved(list, g)
-            doc.editGen = g
-            return true
-        }
-        return try {
-            doc.saveInk(context, list, uri, saveTarget)
-            val g = doc.editGen + 1
-            ink.markSaved(list, g)
-            doc.editGen = g
-            true
-        } catch (e: SecurityException) {
-            if (interactive) requestWrite()
-            false
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (interactive) toast("标注保存失败：${e.message ?: e.javaClass.simpleName}")
-            false
-        }
-    }
-
-    /** Save, then run [after]; if write access has to be asked for first, [after] waits for it. */
-    fun commit(after: () -> Unit) {
-        scope.launch {
-            if (saveInk(interactive = true)) after() else afterSave = after
-        }
-    }
 
     val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { dest ->
         if (dest == null) {
