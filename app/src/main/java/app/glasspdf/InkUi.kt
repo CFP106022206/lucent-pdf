@@ -678,14 +678,6 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, onSelect: 
                     .graphicsLayer { alpha = 1f - lift.value; scaleX = fx(); scaleY = fy() }
                     .background(if (style.dark) Color(0x40FFFFFF) else Color.White, CapsuleShape),
             )
-            Row(Modifier.matchParentSize().padding(3.dp)) {
-                labels.forEachIndexed { i, label ->
-                    val sel = i == shown
-                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                        Txt(label, if (sel) style.content else style.secondary, size = 14.sp, weight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
-                    }
-                }
-            }
         }
         // lifted thumb: a glass lens that swells over what is under it (no magnifying)
         if (lift.value > 0.01f) {
@@ -700,6 +692,15 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, onSelect: 
                         scaleY = { (1f + 0.30f * lift.value) * fy() },
                     ),
             )
+        }
+        // labels on top of the glass (like a button's icon), so the lens only bends the track
+        Row(Modifier.matchParentSize().padding(3.dp)) {
+            labels.forEachIndexed { i, label ->
+                val sel = i == shown
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    Txt(label, if (sel) style.content else style.secondary, size = 14.sp, weight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
         }
     }
 }

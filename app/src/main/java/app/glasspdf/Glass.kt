@@ -247,7 +247,7 @@ fun Modifier.glassLoupe(
 
 /**
  * Lifted segmented-control thumb (iOS 26): grows into a lens over the control's own track and labels.
- * Wide rim, but a gentle bend: a strong one would pull the label in from the middle and mirror it.
+ * Labels sit above it, like a button's icon.
  */
 fun Modifier.glassThumb(
     backdrop: LayerBackdrop,
@@ -259,13 +259,12 @@ fun Modifier.glassThumb(
     backdrop = backdrop,
     shape = { CapsuleShape },
     effects = {
-        // same recipe as the buttons (glass()), except a gentler bend: the labels sit under this
-        // glass, and the buttons' 30 dp would pull them in from the middle and mirror them
+        // same recipe as the buttons (glass()); the labels are drawn on top, so nothing to mirror
         vibrancy()
         blur(0.5.dp.toPx())
         lens(
             refractionHeight = 11.dp.toPx(),
-            refractionAmount = 9.dp.toPx(),
+            refractionAmount = 30.dp.toPx(),
             depthEffect = false,
             chromaticAberration = true,
         )

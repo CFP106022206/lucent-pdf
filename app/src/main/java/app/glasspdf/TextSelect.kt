@@ -422,15 +422,15 @@ fun TextSelectionLayer(
                 prev = tl
                 val hitX = loupeAt != null && kotlin.math.abs(raw.x - tl.x) > 0.5f
                 val hitY = loupeAt != null && kotlin.math.abs(raw.y - tl.y) > 0.5f
-                if (hitX && !wallX) dx -= (0.0015f * kotlin.math.abs(vx)).coerceIn(0.6f, 2.2f)
-                if (hitY && !wallY) dy -= (0.0015f * kotlin.math.abs(vy)).coerceIn(0.6f, 2.2f)
+                if (hitX && !wallX) dx -= (0.0025f * kotlin.math.abs(vx)).coerceIn(1.0f, 3.4f)
+                if (hitY && !wallY) dy -= (0.0025f * kotlin.math.abs(vy)).coerceIn(1.0f, 3.4f)
                 wallX = hitX; wallY = hitY
-                val tx = if (hitX) 0f else (kotlin.math.abs(vx) * 0.0002f).coerceAtMost(0.18f)
-                val ty = if (hitY) 0f else (kotlin.math.abs(vy) * 0.0002f).coerceAtMost(0.18f)
+                val tx = if (hitX) 0f else (kotlin.math.abs(vx) * 0.00038f).coerceAtMost(0.30f)
+                val ty = if (hitY) 0f else (kotlin.math.abs(vy) * 0.00038f).coerceAtMost(0.30f)
                 dx += (-JellyK * (jx - tx) - JellyC * dx) * dt
                 dy += (-JellyK * (jy - ty) - JellyC * dy) * dt
-                jx = (jx + dx * dt).coerceIn(-0.25f, 0.22f)
-                jy = (jy + dy * dt).coerceIn(-0.25f, 0.22f)
+                jx = (jx + dx * dt).coerceIn(-0.34f, 0.34f)
+                jy = (jy + dy * dt).coerceIn(-0.34f, 0.34f)
             }
         }
     }
