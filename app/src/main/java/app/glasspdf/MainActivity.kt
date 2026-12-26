@@ -12,6 +12,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -97,11 +98,13 @@ class MainActivity : ComponentActivity() {
             if (uri == null) {
                 HomeScreen(prefs, onPick = open, onOpen = { current = it })
             } else {
+                // Back from a document always goes to the home list (the reader's own handlers,
+                // registered later, still close its popups and save markup first).
+                BackHandler { current = null }
                 key(uri) {
                     ReaderScreen(
                         uri, prefs,
-                        // Opened from another app: back returns there. Opened in-app: back to the list.
-                        onBack = { if (launchUri != null) finish() else current = null },
+                        onBack = { current = null },
                         onOpenOther = open,
                     )
                 }
