@@ -78,7 +78,8 @@ class PdfDoc private constructor(
                     off += n
                 }
                 PdfRotate.pageRotations(buf)
-            }.getOrNull()
+            }.onFailure { android.util.Log.w("GlassPDF", "page rotations", it) }.getOrNull()
+            android.util.Log.d("ROT", "rotations " + rotations?.joinToString())
         }
         return rotations?.getOrNull(index) ?: 0
     }
