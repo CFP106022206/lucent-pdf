@@ -142,6 +142,26 @@ public final class PdfRotate {
         return bo.toByteArray();
     }
 
+    /** Each page's /Rotate (0, 90, 180, 270), or null when the page tree cannot be read. */
+    public static int[] pageRotations(byte[] pdf) {
+        try {
+            Parser p = new Parser(pdf);
+            p.keepStreams = false;
+            p.parseFile();
+            if (p.trailer == null) return null;
+            if (!p.trailer.map.containsKey("/Encrypt")) p.unpackObjectStreams();
+            Dict catalog = dict(p, p.trailer.map.get("/Root"));
+            if (catalog == null) return null;
+            List<int[]> pages = new ArrayList<>();
+            collect(p, catalog.map.get("/Pages"), 0, pages, new HashSet<>());
+            int[] out = new int[pages.size()];
+            for (int k = 0; k < out.length; k++) out[k] = pages.get(k)[1];
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private static Obj resolve(Parser p, Obj o) {
         for (int k = 0; k < 8 && o instanceof Ref; k++) {
             Indirect io = p.objects.get(((Ref) o).n);

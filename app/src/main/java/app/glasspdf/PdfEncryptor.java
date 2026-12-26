@@ -296,6 +296,8 @@ public final class PdfEncryptor {
         final byte[] b;
         int i;
         final TreeMap<Integer, Indirect> objects = new TreeMap<>();
+        /** False: only object streams keep their data (enough to read the page tree, far less memory). */
+        boolean keepStreams = true;
         Dict trailer;
 
         Parser(byte[] b) { this.b = b; }
@@ -399,7 +401,7 @@ public final class PdfEncryptor {
                 int len = streamLength((Dict) o.value);
                 int end = dataStart + len;
                 if (len < 0 || end > b.length || !endstreamAt(end)) end = findEndstream(dataStart);
-                o.stream = Arrays.copyOfRange(b, dataStart, end);
+                if (keepStreams || isType((Dict) o.value, "/ObjStm")) o.stream = Arrays.copyOfRange(b, dataStart, end);
                 i = end;
                 skipWs();
                 word(); // endstream

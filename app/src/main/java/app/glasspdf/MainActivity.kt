@@ -94,6 +94,10 @@ class MainActivity : ComponentActivity() {
                 }
                 val out = java.io.File(dir, "rt_out.pdf").apply { createNewFile() }
                 doc.saveInk(this@MainActivity, list, Uri.fromFile(src), Uri.fromFile(out))
+                list.forEach { android.util.Log.d("ROT", "orig p${it.page} " + it.bounds.toShortString()) }
+                val doc2 = PdfDoc.open(this@MainActivity, Uri.fromFile(out), null)
+                for (pg in 0 until 4) doc2.takeInk(pg).forEach { android.util.Log.d("ROT", "back p$pg " + it.bounds.toShortString() + " w=" + it.width) }
+                doc2.close()
                 doc.close()
             } catch (e: Throwable) {
                 android.util.Log.e("ROT", "fail", e)

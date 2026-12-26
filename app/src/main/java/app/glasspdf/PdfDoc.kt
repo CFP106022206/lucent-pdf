@@ -59,6 +59,30 @@ class PdfDoc private constructor(
     /** Pages were turned since the last save: the open copy differs from the file (see [rotate]). */
     var rotationDirty by mutableStateOf(false)
 
+    /** Each page's /Rotate in the file the renderer reads; read when markup is first written. */
+    private var rotations: IntArray? = null
+    private var rotationsRead = false
+
+    private fun rotationOf(index: Int): Int {
+        if (!rotationsRead) {
+            rotationsRead = true
+            rotations = runCatching {
+                val fd = pfd.fileDescriptor
+                val size = Os.fstat(fd).st_size
+                if (size > Int.MAX_VALUE / 2) return@runCatching null
+                val buf = ByteArray(size.toInt())
+                var off = 0
+                while (off < buf.size) {
+                    val n = Os.pread(fd, buf, off, buf.size - off, off.toLong())
+                    if (n <= 0) break
+                    off += n
+                }
+                PdfRotate.pageRotations(buf)
+            }.getOrNull()
+        }
+        return rotations?.getOrNull(index) ?: 0
+    }
+
     /** Working copy in the cache that the renderer reads after a rotation (until the next save). */
     private var workFile: File? = null
     private var workSeq = 0
@@ -175,6 +199,7 @@ class PdfDoc private constructor(
         }
         pfd = seekablePfd(context, target)
         renderer = openRenderer(pfd, password)
+        rotationsRead = false
         applied.clear()
         tmp.delete()
         workFile?.delete()
@@ -209,6 +234,7 @@ class PdfDoc private constructor(
         runCatching { pfd.close() }
         pfd = nextPfd
         renderer = next
+        rotationsRead = false
         workFile?.delete()
         workFile = f
         withContext(Dispatchers.Main) { rotationDirty = true }
@@ -302,6 +328,26 @@ class PdfDoc private constructor(
                 // Path coordinates get rounded to whole units on the way into the page, which turns
                 // curves into staircases: write them 100× larger and scale back with the object matrix.
                 val up = Matrix(toPdf).apply { postScale(PRECISION, PRECISION) }
+                // On a turned page the platform maps the path points with the page's rotation but
+                // rebuilds the object matrix as if the page were upright, which shifts our 1/100
+                // matrix by a constant. Shift the points the other way (display space, points).
+                val rot = rotationOf(index)
+                if (rot != 0) {
+                    val wd = page.width.toFloat()
+                    val hd = page.height.toFloat()
+                    val wu = if (rot == 90 || rot == 270) hd else wd
+                    val hu = if (rot == 90 || rot == 270) wd else hd
+                    // display → PDF user space: u = L·d + t (L is its own inverse for these four)
+                    val (l, t) = when (rot) {
+                        90 -> floatArrayOf(0f, 1f, 1f, 0f) to floatArrayOf(0f, 0f)
+                        180 -> floatArrayOf(-1f, 0f, 0f, 1f) to floatArrayOf(wu, 0f)
+                        else -> floatArrayOf(0f, -1f, -1f, 0f) to floatArrayOf(wu, hu)
+                    }
+                    val k = 1f - 1f / PRECISION
+                    val dx = k * t[0]
+                    val dy = k * (t[1] - hd)
+                    up.preTranslate(l[0] * dx + l[1] * dy, l[2] * dx + l[3] * dy)
+                }
                 val down = Matrix().apply { setScale(1f / PRECISION, 1f / PRECISION) }
                 for (s in list) {
                     val path = android.graphics.Path(s.path).apply { transform(up) }
