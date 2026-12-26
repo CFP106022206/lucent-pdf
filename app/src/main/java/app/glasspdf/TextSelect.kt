@@ -9,6 +9,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.MutableTransitionState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -464,10 +469,23 @@ fun TextSelectionLayer(
 
         // edit menu above the selection (below it when there is no room)
         var menuSize by remember { mutableStateOf(IntSize.Zero) }
+        // springs out of the selection (from its bottom edge when above it, top edge when below)
+        val below by remember {
+            androidx.compose.runtime.derivedStateOf {
+                val cur = selector.sel ?: return@derivedStateOf false
+                var t = Float.MAX_VALUE
+                for (r in cur.rects) t = minOf(t, toScreen(cur.page, r.left, r.top).y)
+                t - 18 * density.density - menuSize.height < topLimit
+            }
+        }
+        val shown = remember { MutableTransitionState(false) }
+        shown.targetState = selector.dragging == 0
+        val origin = TransformOrigin(0.5f, if (below) 0f else 1f)
         AnimatedVisibility(
-            visible = selector.dragging == 0,
-            enter = fadeIn(tween(140)),
-            exit = fadeOut(tween(90)),
+            visibleState = shown,
+            enter = scaleIn(spring(dampingRatio = 0.6f, stiffness = 520f), initialScale = 0.55f, transformOrigin = origin) +
+                fadeIn(tween(120)),
+            exit = scaleOut(tween(110), targetScale = 0.85f, transformOrigin = origin) + fadeOut(tween(110)),
             modifier = Modifier
                 .onSizeChanged { menuSize = it }
                 .offset {
