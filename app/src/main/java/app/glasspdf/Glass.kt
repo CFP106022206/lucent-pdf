@@ -287,16 +287,16 @@ fun Modifier.glassPanel(
     style: GlassStyle,
     shape: Shape,
     layer: (androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit)? = null,
-): Modifier = glassPanel(backdrop, style, { shape }, layer)
+): Modifier = glassPanel(backdrop, style, { shape }, null, layer)
 
 /** Same, with a shape that may change every frame (used by the morphing menu). */
 fun Modifier.glassPanel(
     backdrop: LayerBackdrop,
     style: GlassStyle,
     shape: () -> Shape,
-    layer: (androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit)? = null,
     /** Also record the finished panel glass here, for glass inside the panel to look through. */
     export: LayerBackdrop? = null,
+    layer: (androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit)? = null,
 ): Modifier = drawBackdrop(
     backdrop = backdrop,
     shape = shape,
