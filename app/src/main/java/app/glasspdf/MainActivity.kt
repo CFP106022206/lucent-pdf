@@ -64,7 +64,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -183,19 +182,14 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Soft gradient so glass on the non-document screens has something to refract. */
+/** Plain iOS-style background for the non-document screens, following the system light/dark setting. */
 @Composable
 private fun GlassBackground(backdrop: LayerBackdrop, dark: Boolean) {
     Box(
         Modifier
             .fillMaxSize()
             .layerBackdrop(backdrop)
-            .background(
-                Brush.linearGradient(
-                    if (dark) listOf(Color(0xFF1B2A4A), Color(0xFF0B0B12), Color(0xFF2A1840))
-                    else listOf(Color(0xFFD6E2F7), Color(0xFFF5F5F8), Color(0xFFE6DAF4)),
-                ),
-            ),
+            .background(if (dark) Color(0xFF1C1C1E) else Color(0xFFEEEEF0)),
     )
 }
 

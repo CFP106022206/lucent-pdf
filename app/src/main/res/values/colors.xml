@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- home screen / window background, light mode (iOS grouped background) -->
+    <color name="home_bg">#FFEEEEF0</color>
+</resources>
