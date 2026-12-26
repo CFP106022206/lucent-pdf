@@ -9,6 +9,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.TransformOrigin
@@ -512,20 +514,12 @@ fun TextSelectionLayer(
         val shown = remember { MutableTransitionState(false) }
         shown.targetState = selector.dragging == 0
         val origin = TransformOrigin(0.5f, if (below) 0f else 1f)
-        // the scale lives in the glass itself, so its bending is worked out once for where it ends up
-        val popScale = remember { androidx.compose.animation.core.Animatable(0.55f) }
-        androidx.compose.runtime.LaunchedEffect(shown.targetState) {
-            if (shown.targetState) {
-                popScale.snapTo(0.55f)
-                popScale.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 520f))
-            } else {
-                popScale.animateTo(0.85f, tween(110))
-            }
-        }
         AnimatedVisibility(
             visibleState = shown,
-            enter = fadeIn(tween(120)),
-            exit = fadeOut(tween(110)),
+            // no overshoot: the glass refracts live, and a bounce makes the rim's bending wobble
+            enter = scaleIn(spring(dampingRatio = 1f, stiffness = 420f), initialScale = 0.55f, transformOrigin = origin) +
+                fadeIn(tween(120)),
+            exit = scaleOut(tween(110), targetScale = 0.85f, transformOrigin = origin) + fadeOut(tween(110)),
             modifier = Modifier
                 .onSizeChanged { menuSize = it }
                 .offset {
@@ -549,7 +543,7 @@ fun TextSelectionLayer(
                     IntOffset(x.roundToInt(), y.roundToInt())
                 },
         ) {
-            GlassBox(backdrop, style, Modifier.height(44.dp), scale = { popScale.value }, origin = origin) {
+            GlassBox(backdrop, style, Modifier.height(44.dp)) {
                 Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
                     MenuItem(style, "拷贝") { onCopy(s.text) }
                     MenuSep(style)

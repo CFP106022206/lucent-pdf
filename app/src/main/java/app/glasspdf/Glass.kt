@@ -9,8 +9,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -169,12 +167,6 @@ fun Modifier.glass(
     /** Extra non-uniform scale on top of [scale] (jelly). */
     stretchX: () -> Float = { 1f },
     stretchY: () -> Float = { 1f },
-    origin: androidx.compose.ui.graphics.TransformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center,
-    /**
-     * While scaling, show what lies behind the final (unscaled) glass, scaled along with it, instead
-     * of what is behind it right now: the rim's bending doesn't sweep over the text as it pops in.
-     */
-    frozen: Boolean = false,
 ): Modifier {
     val bits = remember { GlassBits() }
     val sampler = LocalContentSampler.current
@@ -209,16 +201,6 @@ fun Modifier.glass(
                 val s = scale()
                 scaleX = s * stretchX()
                 scaleY = s * stretchY()
-                transformOrigin = origin
-            },
-            onDrawBackdrop = { draw ->
-                if (frozen) {
-                    // the backdrop arrives un-scaled (it stays put on screen); scale it with the glass
-                    val s = scale()
-                    scale(s * stretchX(), s * stretchY(), Offset(origin.pivotFractionX * size.width, origin.pivotFractionY * size.height)) { draw() }
-                } else {
-                    draw()
-                }
             },
             onDrawSurface = {
                 drawRect(style.tint)
@@ -421,17 +403,10 @@ fun GlassBox(
     modifier: Modifier = Modifier,
     shape: Shape = CapsuleShape,
     onClick: (() -> Unit)? = null,
-    /** Pop-in scale (non-clickable boxes only), with [origin] and a [frozen][glass] backdrop. */
-    scale: () -> Float = { 1f },
-    origin: androidx.compose.ui.graphics.TransformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center,
     content: @Composable BoxScope.() -> Unit,
 ) {
     if (onClick == null) {
-        Box(
-            modifier.glass(backdrop, style, shape, scale = scale, origin = origin, frozen = true),
-            contentAlignment = Alignment.Center,
-            content = content,
-        )
+        Box(modifier.glass(backdrop, style, shape), contentAlignment = Alignment.Center, content = content)
         return
     }
     // Same feel as GlassIconButton: the glass itself swells a little, no flat overlay.
