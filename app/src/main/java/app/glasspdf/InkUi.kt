@@ -31,6 +31,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -580,18 +581,45 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, onSelect: 
     }
     val thumbW = with(density) { cell().toDp() }
     val thumbH = 32.dp
-    // Jelly: past an end the thumb squashes against the wall (shorter, a bit taller) instead of
-    // leaving the track; moving fast stretches it along the way.
+    // Jelly, as a soft damped spring: moving fast stretches the thumb along the way; reaching an end
+    // knocks it into a squash (shorter, a bit taller) that springs back by itself, even while the
+    // finger keeps pushing. jelly > 0 stretches, < 0 squashes.
     val last = (n - 1).toFloat()
     fun over() = pos.value.let { if (it < 0f) it else if (it > last) it - last else 0f }
-    fun squash() = (kotlin.math.abs(over()) * 1.1f).coerceAtMost(0.32f)
-    fun stretch() = if (squash() > 0f) 0f else (kotlin.math.abs(pos.velocity) * 0.022f).coerceAtMost(0.24f)
-    fun fx() = (1f - squash()) * (1f + stretch())
-    fun fy() = (1f + squash() * 0.55f) * (1f - stretch() * 0.45f)
+    var jelly by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var wallSide by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    LaunchedEffect(n) {
+        var dv = 0f
+        var wasWall = false
+        var lastT = 0L
+        while (true) {
+            if (kotlin.math.abs(jelly) < 0.002f && kotlin.math.abs(dv) < 0.01f && !pos.isRunning) {
+                jelly = 0f; dv = 0f; lastT = 0L
+                androidx.compose.runtime.snapshotFlow { pos.isRunning }.first { it }
+            }
+            androidx.compose.runtime.withFrameNanos { t ->
+                val dt = if (lastT == 0L) 1f / 60f else ((t - lastT) / 1e9f).coerceIn(0.001f, 0.05f)
+                lastT = t
+                val v = kotlin.math.abs(pos.velocity)
+                val o = over()
+                val wall = o != 0f
+                if (wall && !wasWall) {
+                    wallSide = kotlin.math.sign(o)
+                    dv -= (0.5f * v).coerceIn(1.2f, 4.5f)
+                }
+                wasWall = wall
+                val target = if (wall) 0f else (v * 0.02f).coerceAtMost(0.22f)
+                dv += (-JellyK * (jelly - target) - JellyC * dv) * dt
+                jelly = (jelly + dv * dt).coerceIn(-0.34f, 0.3f)
+            }
+        }
+    }
+    fun fx() = 1f + jelly
+    fun fy() = 1f - jelly * 0.55f
     val thumbAt: androidx.compose.ui.unit.Density.() -> IntOffset = {
         val c = cell()
-        // pressed against a wall, the far side gives way: keep the wall side where it is
-        val shift = if (squash() > 0f) kotlin.math.sign(over()) * c * (1f - fx()) / 2f else 0f
+        // squashed against a wall, the far side gives way: keep the wall side where it is
+        val shift = if (jelly < 0f) wallSide * c * (-jelly) / 2f else 0f
         IntOffset((pad + pos.value.coerceIn(0f, last) * c + shift).roundToInt(), pad.roundToInt())
     }
     val shown = pos.value.roundToInt().coerceIn(0, n - 1)
@@ -676,7 +704,10 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, onSelect: 
     }
 }
 
-private val SegBounce = spring<Float>(dampingRatio = 0.55f, stiffness = 420f)
+private val SegBounce = spring<Float>(dampingRatio = 0.6f, stiffness = 300f)
+/** Jelly spring: soft (slow to settle, about half a second a wobble) and only lightly damped. */
+private const val JellyK = 110f
+private const val JellyC = 7.5f
 
 /**
  * Free colour, iOS "spectrum": hue top to bottom, pale on the left, full in the middle, deep on the
