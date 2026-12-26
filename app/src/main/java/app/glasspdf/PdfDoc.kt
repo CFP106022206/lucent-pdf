@@ -261,7 +261,8 @@ class PdfDoc private constructor(
                 val a = pair.second as? StampAnnotation ?: continue
                 val objs = a.objects
                 if (objs.isEmpty() || objs.any { it !is PdfPagePathObject }) continue
-                val strokes = objs.mapNotNull { toStroke(index, it as PdfPagePathObject) }
+                val shift = rotationShift(index, page)
+                val strokes = objs.mapNotNull { toStroke(index, it as PdfPagePathObject, shift) }
                 if (strokes.size != objs.size) continue
                 out += strokes
                 remove += pair.first
@@ -271,8 +272,33 @@ class PdfDoc private constructor(
         }
     }
 
+    /**
+     * On a turned page the platform maps path points with the page's rotation but rebuilds the
+     * object matrix as if the page were upright, so our 1/100 matrix comes out shifted by a
+     * constant. Writing shifts the points by this much (display space, points) to cancel it; reading
+     * back sees the same amount added. Null for an upright page.
+     */
+    private fun rotationShift(index: Int, page: PdfRenderer.Page): Pair<Float, Float>? {
+        val rot = rotationOf(index)
+        if (rot == 0) return null
+        val wd = page.width.toFloat()
+        val hd = page.height.toFloat()
+        val wu = if (rot == 90 || rot == 270) hd else wd
+        val hu = if (rot == 90 || rot == 270) wd else hd
+        // display → PDF user space: u = L·d + t (L is its own inverse for these four)
+        val (l, t) = when (rot) {
+            90 -> floatArrayOf(0f, 1f, 1f, 0f) to floatArrayOf(0f, 0f)
+            180 -> floatArrayOf(-1f, 0f, 0f, 1f) to floatArrayOf(wu, 0f)
+            else -> floatArrayOf(0f, -1f, -1f, 0f) to floatArrayOf(wu, hu)
+        }
+        val k = 1f - 1f / PRECISION
+        val dx = k * t[0]
+        val dy = k * (t[1] - hd)
+        return (l[0] * dx + l[1] * dy) to (l[2] * dx + l[3] * dy)
+    }
+
     @SuppressLint("NewApi")
-    private fun toStroke(page: Int, o: PdfPagePathObject): InkStroke? {
+    private fun toStroke(page: Int, o: PdfPagePathObject, shift: Pair<Float, Float>?): InkStroke? {
         val path = o.toPath()
         // Our paths are stored 100× with a 1/100 object matrix; apply the matrix when the raw path
         // is clearly in that enlarged space (older saves and other tools' stamps have none).
@@ -285,11 +311,13 @@ class PdfDoc private constructor(
                 else -> null
             }
         }
-        if (m != null && !m.isIdentity && maxOf(raw.right, raw.bottom) > 3000f) {
+        val extent = maxOf(maxOf(kotlin.math.abs(raw.left), kotlin.math.abs(raw.right)), maxOf(kotlin.math.abs(raw.top), kotlin.math.abs(raw.bottom)))
+        if (m != null && !m.isIdentity && extent > 3000f) {
             path.transform(m)
+            shift?.let { (qx, qy) -> path.offset(-qx, -qy) }
             val vals = FloatArray(9).also { m.getValues(it) }
             k = kotlin.math.sqrt(kotlin.math.abs(vals[Matrix.MSCALE_X] * vals[Matrix.MSCALE_Y]))
-        } else if (maxOf(raw.right, raw.bottom) > 3000f) {
+        } else if (extent > 3000f) {
             path.transform(Matrix().apply { setScale(1f / PRECISION, 1f / PRECISION) })
             k = 1f / PRECISION
         }
@@ -332,23 +360,7 @@ class PdfDoc private constructor(
                 // On a turned page the platform maps the path points with the page's rotation but
                 // rebuilds the object matrix as if the page were upright, which shifts our 1/100
                 // matrix by a constant. Shift the points the other way (display space, points).
-                val rot = rotationOf(index)
-                if (rot != 0) {
-                    val wd = page.width.toFloat()
-                    val hd = page.height.toFloat()
-                    val wu = if (rot == 90 || rot == 270) hd else wd
-                    val hu = if (rot == 90 || rot == 270) wd else hd
-                    // display → PDF user space: u = L·d + t (L is its own inverse for these four)
-                    val (l, t) = when (rot) {
-                        90 -> floatArrayOf(0f, 1f, 1f, 0f) to floatArrayOf(0f, 0f)
-                        180 -> floatArrayOf(-1f, 0f, 0f, 1f) to floatArrayOf(wu, 0f)
-                        else -> floatArrayOf(0f, -1f, -1f, 0f) to floatArrayOf(wu, hu)
-                    }
-                    val k = 1f - 1f / PRECISION
-                    val dx = k * t[0]
-                    val dy = k * (t[1] - hd)
-                    up.preTranslate(l[0] * dx + l[1] * dy, l[2] * dx + l[3] * dy)
-                }
+                rotationShift(index, page)?.let { (qx, qy) -> up.preTranslate(qx, qy) }
                 val down = Matrix().apply { setScale(1f / PRECISION, 1f / PRECISION) }
                 for (s in list) {
                     val path = android.graphics.Path(s.path).apply { transform(up) }
