@@ -167,7 +167,7 @@ fun InkPalette(
                         ) {
                             Canvas(
                                 Modifier
-                                    .size(width = 28.dp, height = 64.dp)
+                                    .size(width = 28.dp, height = 80.dp)
                                     .offset(y = (16 - 10 * lift).dp),
                             ) { drawTool(t, ink.color(t), style) }
                         }
@@ -419,7 +419,8 @@ private fun lerpDp(a: Dp, b: Dp, t: Float) = (a.value + (b.value - a.value) * t)
  */
 private fun DrawScope.drawTool(tool: InkTool, color: Int, style: GlassStyle) {
     val w = size.width
-    val h = size.height
+    // tips keep their 28:64 proportions; a taller canvas just gets a longer barrel
+    val h = min(size.height, w * 64f / 28f)
     if (w < 1f || h < 1f) return
     val ink = Color(color)
     val bodyW = w * 0.74f
@@ -431,7 +432,7 @@ private fun DrawScope.drawTool(tool: InkTool, color: Int, style: GlassStyle) {
         0f to Color(0xFF2B2B2F), 0.30f to Color(0xFF55555B), 0.55f to Color(0xFF3B3B40), 1f to Color(0xFF26262A),
         startX = bx, endX = br,
     )
-    fun body(top: Float) = drawRect(barrel, Offset(bx, top), Size(bodyW, h - top + 2f))
+    fun body(top: Float) = drawRect(barrel, Offset(bx, top), Size(bodyW, size.height - top + 2f))
     fun band(y: Float, hh: Float, c: Color = ink) = drawRect(c, Offset(bx, y), Size(bodyW, hh))
     when (tool) {
         InkTool.Pen -> {
@@ -658,7 +659,7 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, onSelect: 
                 }
             }
         }
-        // lifted thumb: a glass lens that swells and magnifies what is under it
+        // lifted thumb: a glass lens that swells over what is under it (no magnifying)
         if (lift.value > 0.01f) {
             Box(
                 Modifier
@@ -669,7 +670,6 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, onSelect: 
                         alpha = { lift.value.coerceIn(0f, 1f) },
                         scaleX = { (1f + 0.30f * lift.value) * fx() },
                         scaleY = { (1f + 0.30f * lift.value) * fy() },
-                        zoom = { 1f + 0.38f * lift.value },
                     ),
             )
         }
