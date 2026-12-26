@@ -136,15 +136,6 @@ fun InkPalette(
         ) {
             // expanded content
             if (c < 0.6f) {
-                // grabber: hints that the card can be swiped down into a ball
-                Box(
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 6.dp)
-                        .size(width = 36.dp, height = 5.dp)
-                        .graphicsLayer { alpha = (1f - c * 2.5f).coerceIn(0f, 1f) }
-                        .background(style.secondary.copy(alpha = 0.45f), CapsuleShape),
-                )
                 Row(
                     Modifier
                         // fixed width while the capsule shrinks: clipped, never squeezed to 0
@@ -426,7 +417,7 @@ private fun DrawScope.drawTool(tool: InkTool, color: Int, style: GlassStyle) {
     val cx = w / 2
     // cylinder shading: dark edges, soft highlight a third of the way across
     val barrel = Brush.horizontalGradient(
-        0f to Color(0xFF151517), 0.30f to Color(0xFF3A3A3E), 0.55f to Color(0xFF242427), 1f to Color(0xFF111113),
+        0f to Color(0xFF2B2B2F), 0.30f to Color(0xFF55555B), 0.55f to Color(0xFF3B3B40), 1f to Color(0xFF26262A),
         startX = bx, endX = br,
     )
     fun body(top: Float) = drawRect(barrel, Offset(bx, top), Size(bodyW, h - top + 2f))
@@ -460,7 +451,7 @@ private fun DrawScope.drawTool(tool: InkTool, color: Int, style: GlassStyle) {
             drawRoundRect(barrel, Offset(cx - s1 / 2, h * 0.33f), Size(s1, top - h * 0.33f + 2f), CornerRadius(w * 0.06f))
             val s2 = bodyW * 0.36f
             drawRoundRect(barrel, Offset(cx - s2 / 2, h * 0.21f), Size(s2, h * 0.12f + 2f), CornerRadius(w * 0.04f))
-            drawRect(Color(0xFF2C2C2E), Offset(cx - w * 0.045f, h * 0.12f), Size(w * 0.09f, h * 0.09f + 1f))
+            drawRect(Color(0xFF45454A), Offset(cx - w * 0.045f, h * 0.12f), Size(w * 0.09f, h * 0.09f + 1f))
             drawRoundRect(ink, Offset(cx - w * 0.05f, h * 0.035f), Size(w * 0.10f, h * 0.09f), CornerRadius(w * 0.05f))
             band(h * 0.80f, h * 0.04f)
         }
@@ -512,7 +503,7 @@ private fun DrawScope.drawTool(tool: InkTool, color: Int, style: GlassStyle) {
                 val gap = (w * 0.17f).coerceAtLeast(1f) // never 0: that would loop forever
                 var x = -h
                 while (x < w + h) {
-                    drawLine(Color(0xFF4A4A4F), Offset(x, top), Offset(x + h * 0.5f, 0f), strokeWidth = w * 0.065f)
+                    drawLine(Color(0xFF66666C), Offset(x, top), Offset(x + h * 0.5f, 0f), strokeWidth = w * 0.065f)
                     x += gap
                 }
             }

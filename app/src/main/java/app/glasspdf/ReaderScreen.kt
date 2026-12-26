@@ -917,7 +917,11 @@ private fun Reader(
                 GlassIconButton(
                     backdrop, style, Glyphs.More, { menuOpen = true },
                     // Hands over to the menu that grows out of it.
-                    Modifier.graphicsLayer { alpha = 1f - (menuAnim.value * 5f).coerceIn(0f, 1f) },
+                    // alpha per draw call: an offscreen layer would cut its shadow off at a square
+                    Modifier.graphicsLayer {
+                        alpha = 1f - (menuAnim.value * 5f).coerceIn(0f, 1f)
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                    },
                 )
                 }
             }
