@@ -333,6 +333,19 @@ private fun Reader(
         }
     }
     val menuVisible by remember { derivedStateOf { menuOpen || menuAnim.value > 0.001f } }
+    // Same morph for the title menu, out of the title capsule.
+    val titleAnim = remember { Animatable(0f) }
+    var titleMenuSize by remember { mutableStateOf(IntSize(1, 1)) }
+    var titleSize by remember { mutableStateOf(IntSize(1, 1)) }
+    LaunchedEffect(titleMenuOpen) {
+        if (titleMenuOpen) {
+            titleAnim.animateTo(1.06f, tween(230, easing = FastOutSlowInEasing))
+            titleAnim.animateTo(1f, spring(dampingRatio = 1f, stiffness = 420f))
+        } else {
+            titleAnim.animateTo(0f, spring(dampingRatio = 1f, stiffness = 650f))
+        }
+    }
+    val titleMenuVisible by remember { derivedStateOf { titleMenuOpen || titleAnim.value > 0.001f } }
 
     // Real page sizes, in chunks, without blocking the first frame.
     LaunchedEffect(doc) {
@@ -902,7 +915,18 @@ private fun Reader(
                 } else {
                 // Title takes all the room between the two buttons, but only as wide as it needs.
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    GlassBox(backdrop, style, Modifier.height(BarHeight), onClick = { titleMenuOpen = true }) {
+                    GlassBox(
+                        backdrop, style,
+                        Modifier
+                            .height(BarHeight)
+                            .onSizeChanged { titleSize = it }
+                            // hands over to the menu that grows out of it, like the "…" button
+                            .graphicsLayer {
+                                alpha = 1f - (titleAnim.value * 5f).coerceIn(0f, 1f)
+                                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                            },
+                        onClick = { titleMenuOpen = true },
+                    ) {
                         Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                             Txt(
                                 basics.name.removeSuffix(".pdf").removeSuffix(".PDF"),
@@ -1058,26 +1082,50 @@ private fun Reader(
             }
         }
 
-        // ---- title menu: grows out of the file name ----
-        Overlay(titleMenuOpen, { titleMenuOpen = false }, dim = false) { p ->
-            Column(
+        // ---- title menu: the title capsule itself swells into it (same morph as the "…" menu) ----
+        if (titleMenuVisible) {
+            Box(
                 Modifier
-                    .align(Alignment.TopStart)
-                    .windowInsetsPadding(bars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                    .padding(start = 12.dp + BarHeight + 10.dp, top = 8.dp + BarHeight + MenuGap)
-                    .width(230.dp)
-                    .morphPanel(backdrop, style, p, TransformOrigin(0.15f, 0f))
-                    .swallowTaps()
-                    .padding(vertical = 6.dp),
+                    .fillMaxSize()
+                    .then(if (titleMenuOpen) Modifier.pointerInput(Unit) { detectTapGestures { titleMenuOpen = false } } else Modifier),
             ) {
-                MenuRow(style, Glyphs.Info, "文件信息") { titleMenuOpen = false; infoOpen = true }
-                MenuRow(style, Glyphs.Pencil, "重命名…", enabled = renameCaps.rename) { titleMenuOpen = false; renameOpen = true }
-                MenuDivider(style)
-                if (doc.pageCount > 1) {
-                    MenuRow(style, Glyphs.Image, "本页导出为图片") { titleMenuOpen = false; exportImages(false) }
-                    MenuRow(style, Glyphs.Image, "全部 ${doc.pageCount} 页导出为图片") { titleMenuOpen = false; exportImages(true) }
-                } else {
-                    MenuRow(style, Glyphs.Image, "导出为图片") { titleMenuOpen = false; exportImages(false) }
+                Column(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .windowInsetsPadding(bars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                        .padding(start = 12.dp + BarHeight + 10.dp, top = 8.dp + BarHeight + MenuGap)
+                        .width(230.dp)
+                        .onSizeChanged { titleMenuSize = it }
+                        .glassPanel(
+                            backdrop, style,
+                            shape = {
+                                val v = titleAnim.value.coerceIn(0f, 1f)
+                                val full = with(density) { (minOf(titleMenuSize.width, titleMenuSize.height) / 2f).toDp() }
+                                RoundedRectangle(lerp(full, 26.dp, v))
+                            },
+                        ) {
+                            val v = titleAnim.value
+                            val w = this.size.width.coerceAtLeast(1f)
+                            val h = this.size.height.coerceAtLeast(1f)
+                            transformOrigin = TransformOrigin(0f, 0f)
+                            scaleX = lerp(titleSize.width.toFloat() / w, 1f, v)
+                            scaleY = lerp(titleSize.height.toFloat() / h, 1f, v)
+                            translationY = -(BarHeight + MenuGap).toPx() * (1f - v)
+                            alpha = (v * 4f).coerceIn(0f, 1f)
+                        }
+                        .swallowTaps()
+                        .graphicsLayer { alpha = ((titleAnim.value - 0.45f) / 0.4f).coerceIn(0f, 1f) }
+                        .padding(vertical = 6.dp),
+                ) {
+                    MenuRow(style, Glyphs.Info, "文件信息") { titleMenuOpen = false; infoOpen = true }
+                    MenuRow(style, Glyphs.Pencil, "重命名…", enabled = renameCaps.rename) { titleMenuOpen = false; renameOpen = true }
+                    MenuDivider(style)
+                    if (doc.pageCount > 1) {
+                        MenuRow(style, Glyphs.Image, "本页导出为图片") { titleMenuOpen = false; exportImages(false) }
+                        MenuRow(style, Glyphs.Image, "全部 ${doc.pageCount} 页导出为图片") { titleMenuOpen = false; exportImages(true) }
+                    } else {
+                        MenuRow(style, Glyphs.Image, "导出为图片") { titleMenuOpen = false; exportImages(false) }
+                    }
                 }
             }
         }
