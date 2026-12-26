@@ -136,7 +136,7 @@ class MainActivity : ComponentActivity() {
                     android.graphics.RectF(43f, 101f, 407f, 113f), android.graphics.RectF(43f, 119f, 417f, 130f),
                     android.graphics.RectF(56f, 162f, 389f, 173f),
                 )
-                L("== $name lines=${lines.size}")
+                L("== $name lines=${lines.size} " + lines.joinToString { it.toShortString() })
                 for (r in lines) {
                     for (fr in floatArrayOf(0.05f, 0.3f, 0.55f, 0.8f)) {
                         val x = r.left + r.width() * fr

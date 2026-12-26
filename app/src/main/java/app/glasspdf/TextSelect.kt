@@ -110,6 +110,7 @@ private class OcrChars(page: OcrPage) {
             val dy = if (y < top) top - y else if (y > bottom) y - bottom else 0f
             if (dy < bestDy) { bestDy = dy; bestLine = li }
         }
+        if (DEBUG) android.util.Log.d("GlassSel", "nearest($x,$y) line=$bestLine dy=$bestDy lines=${lineStart.size - 1} n=$size")
         if (bestLine < 0 || bestDy > maxDist) return -1
         var best = -1
         var bestDx = Float.MAX_VALUE
