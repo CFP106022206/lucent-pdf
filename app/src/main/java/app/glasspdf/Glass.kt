@@ -247,10 +247,10 @@ fun Modifier.glassLoupe(
 
 /**
  * Lifted segmented-control thumb (iOS 26): grows into a lens over the control's own track and labels.
- * Labels sit above it, like a button's icon.
+ * It looks through the panel glass, the track and the labels, the way a button looks at the page.
  */
 fun Modifier.glassThumb(
-    backdrop: LayerBackdrop,
+    backdrop: com.kyant.backdrop.Backdrop,
     style: GlassStyle,
     alpha: () -> Float,
     scaleX: () -> Float,
@@ -259,12 +259,13 @@ fun Modifier.glassThumb(
     backdrop = backdrop,
     shape = { CapsuleShape },
     effects = {
-        // same recipe as the buttons (glass()); the labels are drawn on top, so nothing to mirror
+        // the buttons' recipe (glass()). The rim band is the buttons' 11 dp once lifted (×1.3); the
+        // bend is scaled down for a 32 dp thumb, so the label in the middle is not pulled out to the rim
         vibrancy()
         blur(0.5.dp.toPx())
         lens(
-            refractionHeight = 11.dp.toPx(),
-            refractionAmount = 30.dp.toPx(),
+            refractionHeight = 8.5.dp.toPx(),
+            refractionAmount = 14.dp.toPx(),
             depthEffect = false,
             chromaticAberration = true,
         )
@@ -294,6 +295,8 @@ fun Modifier.glassPanel(
     style: GlassStyle,
     shape: () -> Shape,
     layer: (androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit)? = null,
+    /** Also record the finished panel glass here, for glass inside the panel to look through. */
+    export: LayerBackdrop? = null,
 ): Modifier = drawBackdrop(
     backdrop = backdrop,
     shape = shape,
@@ -305,6 +308,7 @@ fun Modifier.glassPanel(
     highlight = { PanelHighlight },
     shadow = { Shadow(radius = 28.dp, color = Color.Black.copy(alpha = if (style.dark) 0.45f else 0.18f)) },
     layerBlock = layer,
+    exportedBackdrop = export,
     onDrawSurface = { drawRect(style.panelTint) },
 )
 

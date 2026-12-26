@@ -263,10 +263,11 @@ fun InkWidthPanel(
     p: () -> Float,
     modifier: Modifier = Modifier,
 ) {
+    val under = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
     Column(
         modifier
             .width(280.dp)
-            .morphPanel(backdrop, style, p, androidx.compose.ui.graphics.TransformOrigin(0.15f, 1f))
+            .morphPanel(backdrop, style, p, androidx.compose.ui.graphics.TransformOrigin(0.15f, 1f), export = under)
             .pointerInput(Unit) { detectTapGestures { } }
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -274,7 +275,7 @@ fun InkWidthPanel(
         val t = ink.tool
         Txt(t.label, style.content, size = 15.sp, weight = FontWeight.SemiBold)
         if (t == InkTool.Eraser) {
-            Segmented(style, listOf("笔画橡皮擦", "像素橡皮擦"), if (ink.pixelEraser) 1 else 0) { ink.pixelEraser = it == 1 }
+            Segmented(style, listOf("笔画橡皮擦", "像素橡皮擦"), if (ink.pixelEraser) 1 else 0, under) { ink.pixelEraser = it == 1 }
         }
         val cur = ink.width(t)
         val dot = if (t == InkTool.Eraser) style.secondary else Color(ink.color())
@@ -316,16 +317,17 @@ fun InkColorPanel(
     origin: androidx.compose.ui.graphics.TransformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.85f, 1f),
     onPick: (Int) -> Unit,
 ) {
+    val under = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
     Column(
         modifier
             .width(300.dp)
-            .morphPanel(backdrop, style, p, origin)
+            .morphPanel(backdrop, style, p, origin, export = under)
             .pointerInput(Unit) { detectTapGestures { } }
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Txt(title, style.content, size = 15.sp, weight = FontWeight.SemiBold)
-        Segmented(style, listOf("常用色", "光谱", "滑块"), mode, onMode)
+        Segmented(style, listOf("常用色", "光谱", "滑块"), mode, under, onMode)
         Box(Modifier.fillMaxWidth().height(ColorTabH)) {
             when (mode) {
                 1 -> Column(Modifier.fillMaxSize()) {
@@ -535,6 +537,7 @@ fun Modifier.morphPanel(
     p: () -> Float,
     origin: androidx.compose.ui.graphics.TransformOrigin,
     radius: Dp = 26.dp,
+    export: LayerBackdrop? = null,
 ): Modifier {
     var sz by remember { mutableStateOf(androidx.compose.ui.unit.IntSize(1, 1)) }
     val density = LocalDensity.current
@@ -547,6 +550,7 @@ fun Modifier.morphPanel(
                 val full = with(density) { (kotlin.math.min(sz.width, sz.height) / 2f).toDp() }
                 com.kyant.shapes.RoundedRectangle(lerpDp(full, radius, v))
             },
+            export = export,
         ) {
             val v = p()
             val btn = 48.dp.toPx()
@@ -559,12 +563,14 @@ fun Modifier.morphPanel(
 }
 
 @Composable
-fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, under: com.kyant.backdrop.Backdrop? = null, onSelect: (Int) -> Unit) {
     val n = labels.size
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     // the track and labels, for the lifted glass thumb to look through
     val seg = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
+    // what the lifted thumb sees: the panel glass behind (blurred page and all), then track + labels
+    val behind = if (under != null) com.kyant.backdrop.backdrops.rememberCombinedBackdrop(under, seg) else seg
     var widthPx by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     val pad = with(density) { 3.dp.toPx() }
     fun cell() = ((widthPx - 2 * pad) / n).coerceAtLeast(1f)
@@ -678,29 +684,28 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, onSelect: 
                     .graphicsLayer { alpha = 1f - lift.value; scaleX = fx(); scaleY = fy() }
                     .background(if (style.dark) Color(0x40FFFFFF) else Color.White, CapsuleShape),
             )
+            Row(Modifier.matchParentSize().padding(3.dp)) {
+                labels.forEachIndexed { i, label ->
+                    val sel = i == shown
+                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        Txt(label, if (sel) style.content else style.secondary, size = 14.sp, weight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
+                    }
+                }
+            }
         }
-        // lifted thumb: a glass lens that swells over what is under it (no magnifying)
+        // lifted thumb: a glass lens that swells over what is under it (no magnifying), like a button over the page
         if (lift.value > 0.01f) {
             Box(
                 Modifier
                     .offset(thumbAt)
                     .size(thumbW, thumbH)
                     .glassThumb(
-                        seg, style,
+                        behind, style,
                         alpha = { lift.value.coerceIn(0f, 1f) },
                         scaleX = { (1f + 0.30f * lift.value) * fx() },
                         scaleY = { (1f + 0.30f * lift.value) * fy() },
                     ),
             )
-        }
-        // labels on top of the glass (like a button's icon), so the lens only bends the track
-        Row(Modifier.matchParentSize().padding(3.dp)) {
-            labels.forEachIndexed { i, label ->
-                val sel = i == shown
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    Txt(label, if (sel) style.content else style.secondary, size = 14.sp, weight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
-                }
-            }
         }
     }
 }
