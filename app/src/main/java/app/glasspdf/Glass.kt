@@ -10,6 +10,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -254,7 +255,8 @@ fun Modifier.glassThumb(
     backdrop: LayerBackdrop,
     style: GlassStyle,
     alpha: () -> Float,
-    scale: () -> Float,
+    scaleX: () -> Float,
+    scaleY: () -> Float,
     zoom: () -> Float,
 ): Modifier = drawBackdrop(
     backdrop = backdrop,
@@ -271,14 +273,16 @@ fun Modifier.glassThumb(
     shadow = { Shadow(radius = 10.dp, color = Color.Black.copy(alpha = if (style.dark) 0.30f else 0.14f)) },
     layerBlock = {
         this.alpha = alpha()
-        val s = scale()
-        scaleX = s
-        scaleY = s
+        this.scaleX = scaleX()
+        this.scaleY = scaleY()
         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
     },
     onDrawBackdrop = { draw ->
         val z = zoom()
-        scale(z, z, center) { draw() }
+        // only what lies under the thumb itself: the rim must not pull in the neighbouring labels
+        clipRect(0f, 0f, size.width, size.height) {
+            scale(z, z, center) { draw() }
+        }
     },
     onDrawSurface = { drawRect(if (style.dark) Color(0x12FFFFFF) else Color(0x30FFFFFF)) },
 )

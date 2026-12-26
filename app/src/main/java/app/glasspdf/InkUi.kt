@@ -576,7 +576,20 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, onSelect: 
     }
     val thumbW = with(density) { cell().toDp() }
     val thumbH = 32.dp
-    val thumbAt: androidx.compose.ui.unit.Density.() -> IntOffset = { IntOffset((pad + pos.value * cell()).roundToInt(), pad.roundToInt()) }
+    // Jelly: past an end the thumb squashes against the wall (shorter, a bit taller) instead of
+    // leaving the track; moving fast stretches it along the way.
+    val last = (n - 1).toFloat()
+    fun over() = pos.value.let { if (it < 0f) it else if (it > last) it - last else 0f }
+    fun squash() = (kotlin.math.abs(over()) * 1.1f).coerceAtMost(0.32f)
+    fun stretch() = if (squash() > 0f) 0f else (kotlin.math.abs(pos.velocity) * 0.022f).coerceAtMost(0.24f)
+    fun fx() = (1f - squash()) * (1f + stretch())
+    fun fy() = (1f + squash() * 0.55f) * (1f - stretch() * 0.45f)
+    val thumbAt: androidx.compose.ui.unit.Density.() -> IntOffset = {
+        val c = cell()
+        // pressed against a wall, the far side gives way: keep the wall side where it is
+        val shift = if (squash() > 0f) kotlin.math.sign(over()) * c * (1f - fx()) / 2f else 0f
+        IntOffset((pad + pos.value.coerceIn(0f, last) * c + shift).roundToInt(), pad.roundToInt())
+    }
     val shown = pos.value.roundToInt().coerceIn(0, n - 1)
     Box(
         Modifier
@@ -601,7 +614,14 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, onSelect: 
                         if (!moved && kotlin.math.abs(ch.position.x - d.position.x) > viewConfiguration.touchSlop) moved = true
                         if (moved) {
                             // the thumb rides under the finger
-                            val t = ((ch.position.x - pad) / cell() - 0.5f).coerceIn(0f, (n - 1).toFloat())
+                            val raw = (ch.position.x - pad) / cell() - 0.5f
+                            // rubber band past the ends (shows as the squash)
+                            fun band(e: Float) = e * 0.3f / (1f + e * 0.8f)
+                            val t = when {
+                                raw < 0f -> -band(-raw)
+                                raw > last -> last + band(raw - last)
+                                else -> raw
+                            }
                             scope.launch { pos.animateTo(t, spring(dampingRatio = 0.85f, stiffness = 1500f)) }
                         }
                     }
@@ -623,7 +643,7 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, onSelect: 
                 Modifier
                     .offset(thumbAt)
                     .size(thumbW, thumbH)
-                    .graphicsLayer { alpha = 1f - lift.value }
+                    .graphicsLayer { alpha = 1f - lift.value; scaleX = fx(); scaleY = fy() }
                     .background(if (style.dark) Color(0x40FFFFFF) else Color.White, CapsuleShape),
             )
             Row(Modifier.matchParentSize().padding(3.dp)) {
@@ -644,8 +664,9 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, onSelect: 
                     .glassThumb(
                         seg, style,
                         alpha = { lift.value.coerceIn(0f, 1f) },
-                        scale = { 1f + 0.16f * lift.value },
-                        zoom = { 1f + 0.22f * lift.value },
+                        scaleX = { (1f + 0.30f * lift.value) * fx() },
+                        scaleY = { (1f + 0.30f * lift.value) * fy() },
+                        zoom = { 1f + 0.38f * lift.value },
                     ),
             )
         }
