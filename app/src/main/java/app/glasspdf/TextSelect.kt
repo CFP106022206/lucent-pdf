@@ -326,10 +326,6 @@ private val LoupeH = 82.dp
 /** From the point being looked at up to the loupe's centre. */
 private val LoupeLift = 74.dp
 private const val LoupeZoom = 1.4f
-/** Trailing-side spring of the loupe (soft, moderately damped) and how much of its lag shows as stretch. */
-private const val LagK = 60f
-private const val LagC = 9.5f // damping ratio ≈ 0.6: catches up with one small overshoot
-private const val LagStretch = 0.6f
 
 /**
  * Highlight, the two handles (drag to stretch, with a glass loupe) and the edit menu, drawn above the
@@ -395,74 +391,23 @@ fun TextSelectionLayer(
         return Offset(x, y)
     }
 
-    // Jelly. The loupe's leading side goes exactly where the finger takes it; its trailing side is a
-    // soft spring that lags behind and gets dragged along. So it stretches one-sidedly along the way
-    // it moves (and thins across), most when the speed changes, and wobbles a little as it catches
-    // up. A screen edge knocks it into a squash that springs back by itself.
-    var lagX by remember { androidx.compose.runtime.mutableFloatStateOf(0f) } // dp, leading - trailing
-    var lagY by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    var jx by remember { androidx.compose.runtime.mutableFloatStateOf(0f) } // wall squash (< 0)
-    var jy by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    // Jelly: drags behind one-sidedly along the way it moves, squashes against screen edges.
+    val jelly = remember { DragJelly(LoupeW.value, LoupeH.value) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
-        var tail = Offset.Unspecified // trailing point, dp
-        var tv = Offset.Zero
-        var dx = 0f; var dy = 0f
-        var prev = Offset.Unspecified
-        var vx = 0f; var vy = 0f
-        var lastT = 0L
-        var wallX = false; var wallY = false
         val d = density.density
-        while (true) {
-            if (loupeAt == null && kotlin.math.abs(lagX) < 0.05f && kotlin.math.abs(lagY) < 0.05f &&
-                kotlin.math.abs(jx) < 0.002f && kotlin.math.abs(jy) < 0.002f &&
-                tv.getDistance() < 0.5f && kotlin.math.abs(dx) < 0.01f && kotlin.math.abs(dy) < 0.01f
-            ) {
-                lagX = 0f; lagY = 0f; jx = 0f; jy = 0f; dx = 0f; dy = 0f
-                tail = Offset.Unspecified; tv = Offset.Zero; prev = Offset.Unspecified
-                vx = 0f; vy = 0f; lastT = 0L; wallX = false; wallY = false
-                androidx.compose.runtime.snapshotFlow { loupeAt }.first { it != null }
-            }
-            androidx.compose.runtime.withFrameNanos { t ->
-                val dt = if (lastT == 0L) 1f / 60f else ((t - lastT) / 1e9f).coerceIn(0.001f, 0.05f)
-                lastT = t
+        jelly.run(
+            d,
+            head = { loupeTopLeft(loupeLast) },
+            walls = {
                 val tl = loupeTopLeft(loupeLast)
-                val head = Offset(tl.x / d, tl.y / d)
-                if (tail == Offset.Unspecified) tail = head
-                // trailing side: damped spring towards the leading side
-                val acc = (head - tail) * LagK - tv * LagC
-                tv += acc * dt
-                tail += tv * dt
-                lagX = head.x - tail.x
-                lagY = head.y - tail.y
-                // screen edges
-                if (prev != Offset.Unspecified && loupeAt != null) {
-                    vx += ((head.x - prev.x) / dt - vx) * 0.35f
-                    vy += ((head.y - prev.y) / dt - vy) * 0.35f
-                }
-                prev = head
                 val raw = Offset(loupeLast.x - LoupeW.value * d / 2, loupeLast.y - LoupeLift.value * d - LoupeH.value * d / 2)
-                val hitX = loupeAt != null && kotlin.math.abs(raw.x - tl.x) > 0.5f
-                val hitY = loupeAt != null && kotlin.math.abs(raw.y - tl.y) > 0.5f
-                if (hitX && !wallX) dx -= (0.003f * kotlin.math.abs(vx)).coerceIn(1.2f, 4.0f)
-                if (hitY && !wallY) dy -= (0.003f * kotlin.math.abs(vy)).coerceIn(1.2f, 4.0f)
-                wallX = hitX; wallY = hitY
-                dx += (-JellyK * jx - JellyC * dx) * dt
-                dy += (-JellyK * jy - JellyC * dy) * dt
-                jx = (jx + dx * dt).coerceIn(-0.4f, 0.4f)
-                jy = (jy + dy * dt).coerceIn(-0.4f, 0.4f)
-            }
-        }
+                (loupeAt != null && kotlin.math.abs(raw.x - tl.x) > 0.5f) to (loupeAt != null && kotlin.math.abs(raw.y - tl.y) > 0.5f)
+            },
+        )
     }
-    /** Stretch along each axis from the lag (fraction of the loupe's size), capped. */
-    fun ex() = (kotlin.math.abs(lagX) * LagStretch / LoupeW.value).coerceAtMost(0.45f)
-    fun ey() = (kotlin.math.abs(lagY) * LagStretch / LoupeH.value).coerceAtMost(0.45f)
-    fun loupeSx() = (0.86f + 0.14f * loupeShown) * (1f + ex()) * (1f - 0.4f * ey()) * (1f + jx) * (1f - 0.55f * jy)
-    fun loupeSy() = (0.86f + 0.14f * loupeShown) * (1f + ey()) * (1f - 0.4f * ex()) * (1f + jy) * (1f - 0.55f * jx)
-    /** The stretch grows backwards only: move the centre back by half of it (px). */
-    fun loupeShift() = Offset(
-        -kotlin.math.sign(lagX) * ex() * LoupeW.value * density.density / 2f,
-        -kotlin.math.sign(lagY) * ey() * LoupeH.value * density.density / 2f,
-    )
+    fun loupeSx() = (0.86f + 0.14f * loupeShown) * jelly.scaleX()
+    fun loupeSy() = (0.86f + 0.14f * loupeShown) * jelly.scaleY()
+    fun loupeShift() = jelly.shift(density.density)
 
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) { paintSelection() }

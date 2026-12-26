@@ -119,14 +119,31 @@ fun InkPalette(
             ballX.updateBounds(-maxX, maxX)
             ballY.updateBounds(-maxUp, 0f)
         }
+        // ball jelly, like the text loupe: drags behind along the way it moves, squashes on the edges
+        val jelly = remember { DragJelly(BallSize.value, BallSize.value) }
+        val dens = LocalDensity.current.density
+        LaunchedEffect(maxX, maxUp) {
+            jelly.run(
+                dens,
+                head = { Offset(ballX.value, ballY.value) },
+                walls = {
+                    (kotlin.math.abs(ballX.value) >= maxX - 0.5f) to (ballY.value <= -maxUp + 0.5f || ballY.value >= -0.5f)
+                },
+            )
+        }
         Box(
             Modifier
                 .offset {
-                    IntOffset((ballX.value * c).roundToInt(), (ballY.value * c).roundToInt())
+                    val sh = jelly.shift(dens)
+                    IntOffset(((ballX.value + sh.x) * c).roundToInt(), ((ballY.value + sh.y) * c).roundToInt())
                 }
                 .width(w)
                 .height(h)
-                .glass(backdrop, style, CapsuleShape)
+                .glass(
+                    backdrop, style, CapsuleShape,
+                    stretchX = { 1f + (jelly.scaleX() - 1f) * c },
+                    stretchY = { 1f + (jelly.scaleY() - 1f) * c },
+                )
                 .clip(CapsuleShape)
                 .pointerInput(collapsed) {
                     if (collapsed) return@pointerInput

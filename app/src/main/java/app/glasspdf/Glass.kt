@@ -164,6 +164,9 @@ fun Modifier.glass(
     shape: Shape = CapsuleShape,
     glow: GlassGlow? = null,
     scale: () -> Float = { 1f },
+    /** Extra non-uniform scale on top of [scale] (jelly). */
+    stretchX: () -> Float = { 1f },
+    stretchY: () -> Float = { 1f },
 ): Modifier {
     val bits = remember { GlassBits() }
     val sampler = LocalContentSampler.current
@@ -196,8 +199,8 @@ fun Modifier.glass(
             shadow = { Shadow(radius = 16.dp, color = Color.Black.copy(alpha = if (style.dark) 0.35f else 0.12f)) },
             layerBlock = {
                 val s = scale()
-                scaleX = s
-                scaleY = s
+                scaleX = s * stretchX()
+                scaleY = s * stretchY()
             },
             onDrawSurface = {
                 drawRect(style.tint)
