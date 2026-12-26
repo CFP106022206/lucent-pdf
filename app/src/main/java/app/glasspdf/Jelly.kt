@@ -97,9 +97,9 @@ class DragJelly(private val w: Float, private val h: Float) {
     }
 
     private companion object {
-        /** Trailing-side spring: soft, damping ratio ≈ 0.55. */
+        /** Trailing-side spring: soft, damping ratio ≈ 0.62. */
         const val LagK = 60f
-        const val LagC = 8.5f
+        const val LagC = 9.6f
         /** How much of the lag shows as stretch. */
         const val LagStretch = 0.6f
     }

@@ -243,6 +243,11 @@ fun InkPalette(
                     Canvas(
                         Modifier
                             .size(width = 22.dp, height = 52.dp)
+                            // the glass wobbles, the pen inside keeps its shape
+                            .graphicsLayer {
+                                scaleX = 1f / (1f + (jelly.scaleX() - 1f) * c)
+                                scaleY = 1f / (1f + (jelly.scaleY() - 1f) * c)
+                            }
                             .graphicsLayer { rotationZ = 35f },
                     ) { drawTool(ink.tool, ink.color(), style) }
                 }
