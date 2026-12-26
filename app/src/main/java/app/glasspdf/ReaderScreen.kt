@@ -884,7 +884,7 @@ private fun Reader(
                     GlassIconButton(backdrop, style, Glyphs.Markup, ::enterInk)
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = chrome || scrolledLately,
                         enter = fadeIn(tween(160)),
                         exit = fadeOut(tween(300)),
