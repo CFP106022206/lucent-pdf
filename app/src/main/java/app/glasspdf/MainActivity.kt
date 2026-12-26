@@ -84,16 +84,16 @@ class MainActivity : ComponentActivity() {
         kotlinx.coroutines.MainScope().launch {
             try {
                 val doc = PdfDoc.open(this@MainActivity, Uri.fromFile(src), null)
-                android.util.Log.d("ROT", "before " + doc.pageSizes(0, 2).joinToString())
-                doc.rotate(this@MainActivity, mapOf(0 to 90, 1 to -90))
-                android.util.Log.d("ROT", "after " + doc.pageSizes(0, 2).joinToString())
-                doc.rotate(this@MainActivity, mapOf(1 to 90))
-                android.util.Log.d("ROT", "after2 " + doc.pageSizes(0, 2).joinToString())
-                // L-shaped mark near the top-left corner of the page as displayed
-                val st = InkStroke(0, InkTool.Pen, 0xFFFF0000.toInt(), 4f, floatArrayOf(20f, 60f, 20f, 20f, 120f, 20f), smooth = false)
+                doc.rotate(this@MainActivity, mapOf(1 to 90, 2 to 180, 3 to 270))
+                android.util.Log.d("ROT", "sizes " + doc.pageSizes(0, 4).joinToString())
+                val list = (0 until 4).flatMap { pg ->
+                    listOf(
+                        InkStroke(pg, InkTool.Pen, 0xFFFF0000.toInt(), 4f, floatArrayOf(20f, 60f, 20f, 20f, 120f, 20f), smooth = false),
+                        InkStroke(pg, InkTool.Pen, 0xFF0000FF.toInt(), 2f, floatArrayOf(200f, 100f, 250f, 150f), smooth = false),
+                    )
+                }
                 val out = java.io.File(dir, "rt_out.pdf").apply { createNewFile() }
-                doc.saveInk(this@MainActivity, listOf(st), Uri.fromFile(src), Uri.fromFile(out))
-                android.util.Log.d("ROT", "saved dirty=" + doc.rotationDirty)
+                doc.saveInk(this@MainActivity, list, Uri.fromFile(src), Uri.fromFile(out))
                 doc.close()
             } catch (e: Throwable) {
                 android.util.Log.e("ROT", "fail", e)
