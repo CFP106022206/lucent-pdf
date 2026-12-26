@@ -9,6 +9,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -243,6 +244,43 @@ fun Modifier.glassLoupe(
         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
     },
     onDrawBackdrop = content,
+)
+
+/**
+ * Lifted segmented-control thumb (iOS 26): a lens over the control's own track and labels. Wide
+ * refracting rim like the buttons, and the middle magnified by [zoom].
+ */
+fun Modifier.glassThumb(
+    backdrop: LayerBackdrop,
+    style: GlassStyle,
+    alpha: () -> Float,
+    scale: () -> Float,
+    zoom: () -> Float,
+): Modifier = drawBackdrop(
+    backdrop = backdrop,
+    shape = { CapsuleShape },
+    effects = {
+        lens(
+            refractionHeight = 10.dp.toPx(),
+            refractionAmount = 26.dp.toPx(),
+            depthEffect = false,
+            chromaticAberration = true,
+        )
+    },
+    highlight = { RimHighlight },
+    shadow = { Shadow(radius = 10.dp, color = Color.Black.copy(alpha = if (style.dark) 0.30f else 0.14f)) },
+    layerBlock = {
+        this.alpha = alpha()
+        val s = scale()
+        scaleX = s
+        scaleY = s
+        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+    },
+    onDrawBackdrop = { draw ->
+        val z = zoom()
+        scale(z, z, center) { draw() }
+    },
+    onDrawSurface = { drawRect(if (style.dark) Color(0x12FFFFFF) else Color(0x30FFFFFF)) },
 )
 
 /** Large glass for menus / sheets: more blur than the buttons so text on top stays readable. */

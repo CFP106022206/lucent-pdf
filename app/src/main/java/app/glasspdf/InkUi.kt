@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import com.kyant.backdrop.backdrops.LayerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
 import kotlin.math.min
 
 /** Everyday colours, four rows: greys, strong, deep, soft (soft ones suit the highlighter). */
@@ -67,8 +68,12 @@ val InkSwatches = listOf(
     0xFF1C1C1E, 0xFF48484A, 0xFF8E8E93, 0xFFC7C7CC, 0xFFFFFFFF, 0xFFA2845E,
     0xFFFF3B30, 0xFFFF9500, 0xFFFFD60A, 0xFF34C759, 0xFF00C7BE, 0xFF0A84FF,
     0xFFB3261E, 0xFFC45500, 0xFF1F7A3A, 0xFF0B4F9C, 0xFF5E5CE6, 0xFFAF52DE,
+    0xFF7D1F4E, 0xFF8A5A00, 0xFF4F7A28, 0xFF006D6F, 0xFF3634A3, 0xFF6E2C91,
     0xFFFF8FA3, 0xFFFFC48C, 0xFFFFF08A, 0xFFA8E6A1, 0xFF9ED8FF, 0xFFD3B8FF,
 ).map { it.toInt() }
+
+/** All three colour tabs are this tall, so switching tabs doesn't make the panel jump. */
+private val ColorTabH = 236.dp
 
 private val PaletteH = 76.dp
 /** The collapsed ball is as tall as the open palette. */
@@ -320,23 +325,29 @@ fun InkColorPanel(
     ) {
         Txt(title, style.content, size = 15.sp, weight = FontWeight.SemiBold)
         Segmented(style, listOf("常用色", "光谱", "滑块"), mode, onMode)
-        when (mode) {
-            1 -> ColorSpectrum(color, Modifier.fillMaxWidth().height(170.dp), onPick)
-            2 -> RgbSliders(style, color, onPick)
-            else -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                InkSwatches.chunked(6).forEach { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        row.forEach { col ->
-                            val sel = color == col
-                            Box(
-                                Modifier
-                                    .size(34.dp)
-                                    .border(if (sel) 2.5.dp else 0.dp, if (sel) style.content else Color.Transparent, CapsuleShape)
-                                    .padding(if (sel) 4.dp else 0.dp)
-                                    .background(Color(col), CapsuleShape)
-                                    .border(0.7.dp, style.separator, CapsuleShape)
-                                    .pointerInput(col) { detectTapGestures { onPick(col) } },
-                            )
+        Box(Modifier.fillMaxWidth().height(ColorTabH)) {
+            when (mode) {
+                1 -> Column(Modifier.fillMaxSize()) {
+                    ColorSpectrum(color, Modifier.fillMaxWidth().weight(1f), onPick)
+                    Spacer(Modifier.height(12.dp))
+                    HexField(style, color, onPick)
+                }
+                2 -> RgbSliders(style, color, onPick, Modifier.fillMaxSize())
+                else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                    InkSwatches.chunked(6).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            row.forEach { col ->
+                                val sel = color == col
+                                Box(
+                                    Modifier
+                                        .size(36.dp)
+                                        .border(if (sel) 2.5.dp else 0.dp, if (sel) style.content else Color.Transparent, CapsuleShape)
+                                        .padding(if (sel) 4.dp else 0.dp)
+                                        .background(Color(col), CapsuleShape)
+                                        .border(0.7.dp, style.separator, CapsuleShape)
+                                        .pointerInput(col) { detectTapGestures { onPick(col) } },
+                                )
+                            }
                         }
                     }
                 }
@@ -547,20 +558,101 @@ fun Modifier.morphPanel(
 
 @Composable
 fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().height(38.dp).background(style.press, CapsuleShape).padding(3.dp)) {
-        labels.forEachIndexed { i, label ->
-            val sel = i == selected
+    val n = labels.size
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    // the track and labels, for the lifted glass thumb to look through
+    val seg = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
+    var widthPx by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val pad = with(density) { 3.dp.toPx() }
+    fun cell() = ((widthPx - 2 * pad) / n).coerceAtLeast(1f)
+    /** Thumb position in cells (0 = first segment), bouncy when it moves. */
+    val pos = remember { Animatable(selected.toFloat()) }
+    /** 0 = resting white pill, 1 = lifted glass lens (pressed or travelling). */
+    val lift = remember { Animatable(0f) }
+    var held by remember { mutableStateOf(false) }
+    LaunchedEffect(selected) {
+        if (!held && pos.targetValue != selected.toFloat()) pos.animateTo(selected.toFloat(), SegBounce)
+    }
+    val thumbW = with(density) { cell().toDp() }
+    val thumbH = 32.dp
+    val thumbAt: androidx.compose.ui.unit.Density.() -> IntOffset = { IntOffset((pad + pos.value * cell()).roundToInt(), pad.roundToInt()) }
+    val shown = pos.value.roundToInt().coerceIn(0, n - 1)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(38.dp)
+            .onSizeChanged { widthPx = it.width.toFloat() }
+            .pointerInput(n) {
+                awaitEachGesture {
+                    val d = awaitFirstDown()
+                    d.consume()
+                    held = true
+                    fun cellAt(x: Float) = ((x - pad) / cell()).toInt().coerceIn(0, n - 1)
+                    val start = cellAt(d.position.x)
+                    scope.launch { lift.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 520f)) }
+                    scope.launch { pos.animateTo(start.toFloat(), SegBounce) }
+                    var moved = false
+                    while (true) {
+                        val e = awaitPointerEvent()
+                        val ch = e.changes.firstOrNull { it.id == d.id } ?: break
+                        if (!ch.pressed) break
+                        ch.consume()
+                        if (!moved && kotlin.math.abs(ch.position.x - d.position.x) > viewConfiguration.touchSlop) moved = true
+                        if (moved) {
+                            // the thumb rides under the finger
+                            val t = ((ch.position.x - pad) / cell() - 0.5f).coerceIn(0f, (n - 1).toFloat())
+                            scope.launch { pos.animateTo(t, spring(dampingRatio = 0.85f, stiffness = 1500f)) }
+                        }
+                    }
+                    val fin = if (moved) pos.value.roundToInt().coerceIn(0, n - 1) else start
+                    held = false
+                    if (fin != selected) onSelect(fin)
+                    scope.launch {
+                        launch { pos.animateTo(fin.toFloat(), SegBounce) }
+                        kotlinx.coroutines.delay(140)
+                        lift.animateTo(0f, spring(dampingRatio = 0.9f, stiffness = 380f))
+                    }
+                }
+            },
+    ) {
+        Box(Modifier.matchParentSize().layerBackdrop(seg)) {
+            Box(Modifier.matchParentSize().background(style.press, CapsuleShape))
+            // resting thumb: plain pill under the label
             Box(
                 Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .background(if (sel) (if (style.dark) Color(0x40FFFFFF) else Color.White) else Color.Transparent, CapsuleShape)
-                    .pointerInput(i) { detectTapGestures { onSelect(i) } },
-                contentAlignment = Alignment.Center,
-            ) { Txt(label, if (sel) style.content else style.secondary, size = 14.sp, weight = if (sel) FontWeight.SemiBold else FontWeight.Normal) }
+                    .offset(thumbAt)
+                    .size(thumbW, thumbH)
+                    .graphicsLayer { alpha = 1f - lift.value }
+                    .background(if (style.dark) Color(0x40FFFFFF) else Color.White, CapsuleShape),
+            )
+            Row(Modifier.matchParentSize().padding(3.dp)) {
+                labels.forEachIndexed { i, label ->
+                    val sel = i == shown
+                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        Txt(label, if (sel) style.content else style.secondary, size = 14.sp, weight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
+                    }
+                }
+            }
+        }
+        // lifted thumb: a glass lens that swells and magnifies what is under it
+        if (lift.value > 0.01f) {
+            Box(
+                Modifier
+                    .offset(thumbAt)
+                    .size(thumbW, thumbH)
+                    .glassThumb(
+                        seg, style,
+                        alpha = { lift.value.coerceIn(0f, 1f) },
+                        scale = { 1f + 0.16f * lift.value },
+                        zoom = { 1f + 0.22f * lift.value },
+                    ),
+            )
         }
     }
 }
+
+private val SegBounce = spring<Float>(dampingRatio = 0.55f, stiffness = 420f)
 
 /**
  * Free colour, iOS "spectrum": hue top to bottom, pale on the left, full in the middle, deep on the
@@ -613,37 +705,43 @@ fun ColorSpectrum(color: Int, modifier: Modifier = Modifier, onPick: (Int) -> Un
 
 /** Red, green, blue sliders (each track shows the colour it would give) and an editable hex code. */
 @Composable
-fun RgbSliders(style: GlassStyle, color: Int, onPick: (Int) -> Unit) {
+fun RgbSliders(style: GlassStyle, color: Int, onPick: (Int) -> Unit, modifier: Modifier = Modifier) {
     val r = (color shr 16) and 0xFF
     val g = (color shr 8) and 0xFF
     val b = color and 0xFF
     fun argb(rr: Int, gg: Int, bb: Int) = (0xFF shl 24) or (rr shl 16) or (gg shl 8) or bb
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.SpaceBetween) {
         ChannelSlider(style, "红色", r, argb(0, g, b), argb(255, g, b), color) { onPick(argb(it, g, b)) }
         ChannelSlider(style, "绿色", g, argb(r, 0, b), argb(r, 255, b), color) { onPick(argb(r, it, b)) }
         ChannelSlider(style, "蓝色", b, argb(r, g, 0), argb(r, g, 255), color) { onPick(argb(r, g, it)) }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-            Txt("Hex #", Color(0xFF0A84FF), size = 15.sp)
-            Spacer(Modifier.width(10.dp))
-            var text by remember(color) { mutableStateOf("%06X".format(color and 0xFFFFFF)) }
-            androidx.compose.foundation.text.BasicTextField(
-                text,
-                { v ->
-                    val clean = v.uppercase().filter { it in "0123456789ABCDEF" }.take(6)
-                    text = clean
-                    if (clean.length == 6) onPick((0xFF shl 24) or clean.toInt(16))
-                },
-                Modifier
-                    .width(104.dp)
-                    .background(if (style.dark) Color(0x66000000) else Color(0x14000000), CapsuleShape)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                singleLine = true,
-                textStyle = androidx.compose.ui.text.TextStyle(
-                    color = style.content, fontSize = 17.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                ),
-                cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFF0A84FF)),
-            )
-        }
+        HexField(style, color, onPick)
+    }
+}
+
+/** "Hex #RRGGBB" row, right-aligned; typing six digits picks the colour. */
+@Composable
+fun HexField(style: GlassStyle, color: Int, onPick: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+        Txt("Hex #", Color(0xFF0A84FF), size = 15.sp)
+        Spacer(Modifier.width(10.dp))
+        var text by remember(color) { mutableStateOf("%06X".format(color and 0xFFFFFF)) }
+        androidx.compose.foundation.text.BasicTextField(
+            text,
+            { v ->
+                val clean = v.uppercase().filter { it in "0123456789ABCDEF" }.take(6)
+                text = clean
+                if (clean.length == 6) onPick((0xFF shl 24) or clean.toInt(16))
+            },
+            Modifier
+                .width(104.dp)
+                .background(if (style.dark) Color(0x66000000) else Color(0x14000000), CapsuleShape)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            singleLine = true,
+            textStyle = androidx.compose.ui.text.TextStyle(
+                color = style.content, fontSize = 17.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            ),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFF0A84FF)),
+        )
     }
 }
 
