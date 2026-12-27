@@ -61,8 +61,8 @@ def blur(arr, sigma):
 
 
 # ---------------------------------------------------------------- background
-top = np.array([0x33, 0x1A, 0x21]) / 255   # deep wine (#31191F at the centre, user's pick)
-bottom = np.array([0x2F, 0x18, 0x1D]) / 255
+top = np.array([0x3E, 0x39, 0x5D]) / 255   # dusky indigo (#3C375A at the centre, user's pick)
+bottom = np.array([0x3A, 0x35, 0x57]) / 255
 img = top * (1 - yy[..., None]) + bottom * yy[..., None]
 # cool halo behind the page, like the soft light around the object in the reference
 halo = np.exp(-(((xx - 0.50) / 0.30) ** 2 + ((yy - 0.50) / 0.34) ** 2))
@@ -130,7 +130,7 @@ for path in ["/System/Library/Fonts/SFNSRounded.ttf", "/System/Library/Fonts/SFN
         try:
             font = ImageFont.truetype(path, int(W * 0.086))
             try:
-                font.set_variation_by_name("Bold")
+                font.set_variation_by_name("Heavy")
             except Exception:
                 pass
             break
@@ -204,7 +204,7 @@ if "--preview" in sys.argv:
     vis = pv.crop((72, 72, 360, 360)).resize((576, 576), Image.LANCZOS)
     mask = Image.new("L", (576, 576), 0)
     ImageDraw.Draw(mask).rounded_rectangle((0, 0, 575, 575), radius=150, fill=255)
-    bg = Image.new("RGB", (640, 640), (0x31, 0x19, 0x1F))
+    bg = Image.new("RGB", (640, 640), (0x3C, 0x37, 0x5A))
     bg.paste(vis, (32, 32), mask)
     bg.save(os.path.join(ROOT, "build", "icon-preview.png"))
 print("ok")
