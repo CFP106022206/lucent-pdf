@@ -334,9 +334,9 @@ private fun Reader(
     var menuSize by remember { mutableStateOf(IntSize(1, 1)) }
     LaunchedEffect(menuOpen) {
         if (menuOpen) {
-            // Grow a little past full size, then settle back once: exactly one bounce.
-            menuAnim.animateTo(1.06f, tween(230, easing = FastOutSlowInEasing))
-            menuAnim.animateTo(1f, spring(dampingRatio = 1f, stiffness = 420f))
+            // one underdamped spring: overshoots ~5% and settles in a single motion (a tween to
+            // 1.06 followed by a separate spring back stalled at the peak)
+            menuAnim.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 400f))
         } else {
             menuAnim.animateTo(0f, spring(dampingRatio = 1f, stiffness = 650f))
         }
@@ -348,8 +348,9 @@ private fun Reader(
     var titleSize by remember { mutableStateOf(IntSize(1, 1)) }
     LaunchedEffect(titleMenuOpen) {
         if (titleMenuOpen) {
-            titleAnim.animateTo(1.06f, tween(230, easing = FastOutSlowInEasing))
-            titleAnim.animateTo(1f, spring(dampingRatio = 1f, stiffness = 420f))
+            // one underdamped spring: overshoots ~5% and settles in a single motion (a tween to
+            // 1.06 followed by a separate spring back stalled at the peak)
+            titleAnim.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 400f))
         } else {
             titleAnim.animateTo(0f, spring(dampingRatio = 1f, stiffness = 650f))
         }
@@ -1481,12 +1482,13 @@ private fun Reader(
 /** Full-screen layer: tap outside the content to dismiss; keeps content composed while it animates out. */
 @Composable
 internal fun Overlay(open: Boolean, onDismiss: () -> Unit, dim: Boolean = true, content: @Composable BoxScope.(() -> Float) -> Unit) {
-    // Same motion as the "…" menu: out past full size, back once; calm on the way in.
+    // Same motion as the "…" menu: one springy swell past full size and back; calm on the way in.
     val anim = remember { Animatable(0f) }
     LaunchedEffect(open) {
         if (open) {
-            anim.animateTo(1.06f, tween(230, easing = FastOutSlowInEasing))
-            anim.animateTo(1f, spring(dampingRatio = 1f, stiffness = 420f))
+            // one underdamped spring: overshoots ~5% and settles in a single motion (a tween to
+            // 1.06 followed by a separate spring back stalled at the peak)
+            anim.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 400f))
         } else {
             anim.animateTo(0f, spring(dampingRatio = 1f, stiffness = 650f))
         }
