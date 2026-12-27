@@ -1,34 +1,131 @@
-# Glass PDF
+# 流璃PDF
 
-轻量的 Android PDF 阅读器，界面仿 iOS 26 的「液态玻璃」：按钮悬浮在页面上方，透过按钮能看到实时折射、模糊的页面内容，尽量不挡视线。
+轻量的 Android PDF 阅读器，界面仿 iOS 26 的「液态玻璃」。按钮和菜单悬浮在页面上，透过它们能看到实时折射的页面内容，尽量不挡视线。
+渲染用系统自带的 PDF 引擎，APK 里不带原生 PDF 库，安装包只有几 MB。
+
+*A lightweight Android PDF reader with an iOS 26–style liquid-glass interface: reading, search, text selection, offline OCR, markup that is written into the PDF, page rotation, password protection. Uses the platform PdfRenderer, so the APK carries no native PDF library. UI is in Simplified Chinese.*
+
+## 下载
+
+在 [Releases](../../releases) 下载 APK：
+
+| 版本 | 适合 | 文字识别模型 |
+| --- | --- | --- |
+| `GlassPDF-N.apk` | 有 Google Play 服务的手机 | 由 Play 服务下载一次，不占安装包 |
+| `GlassPDF-N-full.apk` | 没有 Google 服务的手机 | 打包在 APK 里（只含 arm64-v8a），体积更大 |
+
+两个版本的包名都是 `app.glasspdf`，签名相同，可以互相覆盖安装。
+
+**系统要求：Android 15 及以上**（`minSdk 35`）。开发和日常测试都在 Android 17（小米 17 / HyperOS）上进行；Android 15、16 能安装，但没有实机测过。
 
 ## 功能
 
-- 连续竖向滚动、双指缩放（最高 8×）、双击放大 / 还原、惯性滑动
-- 放大后停下约 0.1 秒，会按屏幕分辨率重绘可见区域，文字始终清晰
-- **i 文件信息**：名称、大小、页数、页面尺寸（识别 A4 等纸张）、修改时间、PDF 版本、标题/作者/生成器/创建时间（尽量从文件里读）、位置
-- **搜索**：全文搜索，结果高亮，上一个 / 下一个，边打字边搜
-- **深色背景**：反转页面亮度但保留颜色色相（和 iOS 一样），背景变纯黑
-- **可拖动滚动条**：滚动时右侧出现滚动条，按住约 0.25 秒会震动一下表示抓住，然后拖动即可快速翻到任意位置，旁边显示页码
-- 前往页面、分享、打开其他文件、加密 PDF 输入密码
-- 单击页面隐藏 / 显示所有按钮和系统状态栏（全屏阅读）
-- 记住每个文件上次读到的位置；应用内打开过的文件会出现在「最近打开」
+### 阅读
 
-## 技术取舍
+- 连续竖向滚动，双指缩放（最高 8×），双击放大或还原，惯性滑动
+- 放大后停手约 0.1 秒，按屏幕分辨率重绘可见区域，文字始终清晰
+- 单击页面：隐藏或显示所有按钮和状态栏（全屏阅读）
+- 可拖动的滚动条：滚动时出现在右侧，按住约 0.25 秒会震动一下表示抓住，拖动可快速翻到任意位置，旁边显示页码
+- 左上角显示当前页码。顶部标题胶囊显示「文件名 | 页码」，点按出菜单
+- 深色背景：反转页面亮度但保留色相（同 iOS），背景变纯黑。界面玻璃跟随系统深浅色，页面是否反转单独开关
+- 记住每个文件上次读到的位置
+- 返回手势回到首页，页面跟着手势向右滑出（预测性返回）
 
-- **渲染**：用系统自带的 `android.graphics.pdf.PdfRenderer`（系统内置 pdfium），APK 里不带任何原生库，安装包很小。
-  Android 15 起它自带文字搜索（`Page.searchText`），所以 `minSdk = 35`。
-- **界面**：Jetpack Compose，只用 foundation + ui，不引入 Material 库；图标是自己画的细线矢量图。
-- **液态玻璃**：[Kyant0/AndroidLiquidGlass（backdrop）](https://github.com/Kyant0/AndroidLiquidGlass)，
-  用 RuntimeShader 实时做透镜折射 + 模糊 + 鲜艳度，每帧跟着页面内容更新（Apache-2.0）。
-- **内存**：每页按屏幕宽度渲染一张底图（LRU，约 160 MB 上限，只保留可见页附近的），放大时只额外渲染屏幕可见的那一块。
+### 搜索、选取文字、文字识别
+
+- **全文搜索**：边打字边搜，结果高亮，可跳上一个或下一个
+- **选取文字**：长按选中一个词，中文按词典分词。拖动两端手柄调整范围，拖动时有液态玻璃放大镜。弹出菜单可拷贝、全选或搜索选中的文字
+- **文字识别（OCR）**：扫描版 PDF 可在 … 菜单「识别文字」，离线识别中文和英文。识别结果按文档保存，之后可以搜索、选取、拷贝，不用重新识别
+
+### 标注
+
+点左下角的标注按钮进入。
+
+- **工具**：钢笔、细笔、荧光笔、橡皮擦、框选
+  - 粗细：点笔具打开粗细面板，可无级调节，另有 5 档快捷粗细
+  - 颜色：点色环打开调色盘，有三个标签页：常用色（30 色）、光谱、RGB 滑块。光谱和滑块页可输入 Hex 色值
+  - 每个工具分别记住自己的颜色和粗细
+- **画规则图形**：画完一笔后按住不放，会自动变成规则图形（直线、圆或椭圆、三角形、矩形或正方形），之后还能调整端点
+- **橡皮擦**：可擦整笔或局部，按住时显示擦除范围
+- **框选**：圈中标注后可以移动、拖角缩放（可锁定比例）、改颜色、拷贝、删除。圆角矩形可用滑块调圆角大小
+- **+ 菜单**：
+  - 添加文本：用系统字体转成轮廓，支持中文
+  - 添加签名：签名卡片管理，全屏签名板
+  - 添加形状：矩形、圆角矩形、椭圆、直线、箭头
+
+  插入后自动选中，可直接调整
+- 撤销和重做。调色盘可往下拖，收成一个可拖动、带惯性的小球
+- **保存**：标注以矢量页面对象写进 PDF 本身（不是另存的批注层），别的阅读器也能看到。重新打开后可以继续编辑
+  - 原文件不可写时，会请求修改权限，或让你选择另存位置
+
+### 页面与文件
+
+- **旋转页面**：… 菜单里本页向左或向右旋转，写回 PDF（增量更新），可撤销或重做
+- **导出为图片**：本页或全部页面导出为 JPEG，保存到「图片/流璃PDF」
+- **文件信息**：名称、大小、页数、页面尺寸（识别 A4 等纸张）、修改时间、PDF 版本、标题、作者、生成器、创建时间、加密状态、位置。长按一栏可复制它的内容
+- **重命名**：在标题菜单里（文件所在位置支持时）
+- **加密 PDF**：打开时输入密码
+- **解除限制另存**：另存一份去掉密码和权限限制的副本
+- **添加密码另存**：用 AES-256（PDF 2.0 / R6）加密另存一份副本。用的是自带的轻量 PDF 重写器，支持对象流和增量更新
+- 分享、打开其他文件。也可以从文件管理器或其他应用用「打开方式 / 分享」直接打开 PDF
+
+### 首页
+
+- 最近打开的文件以缩略图网格显示，文件名下显示大小。同名且同大小的文件只显示一份
+- 长按文件：显示简介、重命名、复制、从列表移除、删除文件
+- 背景跟随系统深浅色
+
+## 隐私与权限
+
+- 没有账号，没有统计，没有广告。应用自己的代码不联网
+- 文件只通过系统的文件选择器或「打开方式」访问，不申请存储权限
+- 合并后的 APK 清单里有 `INTERNET` 权限，这是 Google ML Kit 文字识别库自带的
+  - play 版：识别模型由 Google Play 服务下载
+  - 两个版本的识别都在本机完成，页面图片不会上传
+
+## 技术实现
+
+- **渲染**：`android.graphics.pdf.PdfRenderer`，即系统内置的 pdfium。它自带文字搜索（`Page.searchText`）和页面对象编辑（`android.graphics.pdf.component`）。标注、去限制都直接用它写回 PDF；旋转由 [`PdfRotate.java`](app/src/main/java/app/glasspdf/PdfRotate.java) 以增量更新写入
+- **界面**：Jetpack Compose，只用 foundation 和 ui，没有引入 Material 库。图标都是自己画的细线矢量图
+- **液态玻璃**：[Kyant0/AndroidLiquidGlass（backdrop）](https://github.com/Kyant0/AndroidLiquidGlass)
+  - 用 RuntimeShader 实时做透镜折射、模糊、色散和鲜艳度，每帧跟着页面内容更新
+  - 分段控件滑块和文字放大镜是不加模糊的透明玻璃，只折射边缘
+  - 菜单从按钮变形展开；放大镜和标注小球拖动时有拖尾拉伸和撞边回弹（[`Jelly.kt`](app/src/main/java/app/glasspdf/Jelly.kt)）
+- **文字识别**：Google ML Kit Text Recognition（中文模型，同时识别拉丁字母）
+- **内存**：每页按屏幕宽度渲染一张底图（LRU 缓存，上限约 160 MB，只保留可见页附近的）。放大时只额外渲染屏幕可见的那一块
+- **加密**：[`PdfEncryptor.java`](app/src/main/java/app/glasspdf/PdfEncryptor.java) 是一个不依赖第三方库的 PDF 解析和重写器，用来写 AES-256 加密
+- **应用图标**：由 [`tools/make_icon.py`](tools/make_icon.py) 渲染生成
 
 ## 编译
 
-推送到 `main` 后 GitHub Actions 会自动编译签名好的 release APK，在 Actions 页面对应运行的 Artifacts 里下载。
-推送 `v*` 标签（如 `v0.1.0`）还会发一个 GitHub Release。
+需要 JDK 17 及以上，以及 Android SDK Platform 37（37.2）。
 
-签名用仓库 Secrets：`SIGNING_KEY`（PKCS12 的 base64）、`KEY_STORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。
-密钥文件不在仓库里。
+```sh
+./gradlew assemblePlayDebug        # 调试版（play）
+./gradlew assembleFullRelease      # 内置 OCR 模型的发布版
+```
 
-本地编译：`./gradlew assembleRelease`（没有 `app/keystore.properties` 时用 debug 签名）。
+没有 `app/keystore.properties` 时，release 版用 debug 签名。
+
+### GitHub Actions
+
+见 [`.github/workflows/build.yml`](.github/workflows/build.yml)：
+
+- 推送 `main`：编译签名好的 play 版 APK，在对应运行的 Artifacts 里下载（保留 30 天）
+- 推送 `v*` 标签（如 `v0.1.0`）或手动触发：同时编译 play 和 full 版，标签时会发布 GitHub Release
+
+签名用仓库 Secrets：`SIGNING_KEY`（PKCS12 文件的 base64）、`KEY_STORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。密钥文件不在仓库里。
+Fork 后如果想用 Actions 编译，需要配置自己的这四个 Secrets，否则签名步骤会报错退出。
+
+## 已知限制
+
+- 只支持 Android 15 及以上，因为依赖新版 PdfRenderer 的搜索和编辑接口
+- 界面只有简体中文
+- 渲染效果和 PDF 兼容性取决于系统 pdfium 的版本
+- 标注是写进页面内容的矢量图形，不是 PDF 批注（Annotation）对象。其他阅读器能看到，但不能当批注编辑
+
+## 致谢
+
+- [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)：backdrop 与 shapes，Apache-2.0
+- [Jetpack Compose](https://developer.android.com/compose)：Apache-2.0
+- [Google ML Kit Text Recognition](https://developers.google.com/ml-kit/vision/text-recognition/v2)：受 [ML Kit 服务条款](https://developers.google.com/ml-kit/terms) 约束
