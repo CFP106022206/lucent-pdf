@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- To see which app opens PDFs by default (home screen's "set as default" row). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/pdf" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:enableOnBackInvokedCallback="true"
@@ -33,5 +41,11 @@
                 <data android:mimeType="application/pdf" />
             </intent-filter>
         </activity>
+        <!-- Serves the sample PDF used to bring up the system's "open with ... always" sheet. -->
+        <provider
+            android:name=".ProbeProvider"
+            android:authorities="${applicationId}.probe"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

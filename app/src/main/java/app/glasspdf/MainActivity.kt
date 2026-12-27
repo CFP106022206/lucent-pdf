@@ -90,6 +90,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val launchUri = intentUri(intent)
+        // Our own sample PDF from the home screen's "set as default": nothing to open, just report.
+        if (DefaultPdf.isProbe(this, launchUri)) {
+            val ours = DefaultPdf.status(this) is PdfDefault.Ours
+            Toast.makeText(this, if (ours) "已设为默认 PDF 阅读器" else "要设为默认，请在打开方式里选「总是」", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
         setContent {
             val prefs = remember { Prefs(this) }
             var current by remember { mutableStateOf(launchUri) }
@@ -276,6 +283,7 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                     Txt("打开 PDF 文件", style.content, size = 17.sp, weight = FontWeight.SemiBold)
                 }
             }
+            DefaultPdfBar(backdrop, style)
             if (recents.isNotEmpty()) {
                 Spacer(Modifier.height(30.dp))
                 Txt("最近打开", style.secondary, Modifier.padding(start = 6.dp), size = 14.sp)
