@@ -182,9 +182,9 @@ class TextSelector(private val doc: PdfDoc, private val scope: CoroutineScope) {
     /** Selects the word at ([x], [y]) in page points; false when there is no text there. */
     suspend fun selectWord(page: Int, x: Float, y: Float): Boolean {
         val oc = ocrOf(page)
-        if (oc != null) {
-            val k = oc.nearest(x, y, maxDist = 12f)
-            if (k < 0) return false
+        // Recognised text first (a scan, or the pictures on a text page); else the text layer.
+        val k = oc?.nearest(x, y, maxDist = 12f) ?: -1
+        if (oc != null && k >= 0) {
             val (a, b) = wordAround(oc.chars.substring(oc.lineStart[oc.line[k]], oc.lineStart[oc.line[k] + 1]), k - oc.lineStart[oc.line[k]])
                 .let { (s, e) -> oc.lineStart[oc.line[k]] + s to oc.lineStart[oc.line[k]] + e - 1 }
             sel = ocrSel(page, oc, a, b)
@@ -213,8 +213,9 @@ class TextSelector(private val doc: PdfDoc, private val scope: CoroutineScope) {
     fun selectAll() {
         val s = sel ?: return
         scope.launch {
+            // A page with its own text selects that; recognised text only on a scanned page.
             val oc = ocrOf(s.page)
-            if (oc != null) {
+            if (oc != null && (s.ocrA >= 0 || doc.pageText(s.page).isBlank())) {
                 if (oc.size > 0) sel = ocrSel(s.page, oc, 0, oc.size - 1)
                 return@launch
             }

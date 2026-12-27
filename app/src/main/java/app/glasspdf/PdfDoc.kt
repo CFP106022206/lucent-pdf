@@ -150,6 +150,19 @@ class PdfDoc private constructor(
         page.textContents.joinToString("\n") { it.text ?: "" }.trim()
     }
 
+    /**
+     * What [index] needs from recognition: nothing, the whole page (no text layer), or its
+     * pictures. Pictures are only counted, never decoded (the image list carries alt text only).
+     */
+    suspend fun ocrKind(index: Int): OcrKind = withPage(index) { page ->
+        val text = page.textContents.sumOf { it.text?.count { c -> !c.isWhitespace() } ?: 0 }
+        when {
+            text < 8 -> OcrKind.Scan
+            runCatching { page.imageContents.isNotEmpty() }.getOrDefault(false) -> OcrKind.Mixed
+            else -> OcrKind.None
+        }
+    }
+
     /** The page's text, from its text layer or else from recognition; null when there is none. */
     suspend fun anyText(index: Int): String? =
         pageText(index).ifBlank { null } ?: ocr[index]?.text?.ifBlank { null }

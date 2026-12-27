@@ -16,6 +16,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
@@ -111,6 +113,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -187,14 +190,15 @@ fun ReaderScreen(uri: Uri, prefs: Prefs, onBack: () -> Unit, onOpenOther: () -> 
     }
 }
 
+/** Documents up to this many pages are recognised in full automatically; longer ones page by page. */
+private const val OcrAutoAllPages = 20
+
 @Stable
 private class SearchController(private val doc: PdfDoc, private val scope: CoroutineScope) {
     var query by mutableStateOf("")
     val matches = mutableStateListOf<SearchMatch>()
     var current by mutableIntStateOf(-1)
     var running by mutableStateOf(false)
-    /** Last search found nothing and the document looks scanned (no text layer, nothing recognised). */
-    var noTextLayer by mutableStateOf(false)
     private var job: Job? = null
 
     fun run(q: String, fromPage: Int, onSelect: (SearchMatch) -> Unit) {
@@ -220,9 +224,6 @@ private class SearchController(private val doc: PdfDoc, private val scope: Corou
             if (current < 0 && matches.isNotEmpty()) {
                 current = 0
                 onSelect(matches[0])
-            }
-            if (matches.isEmpty() && doc.ocr.isEmpty()) {
-                noTextLayer = (0 until minOf(3, doc.pageCount)).all { doc.pageText(it).length < 8 }
             }
             running = false
         }
@@ -290,9 +291,17 @@ private fun Reader(
     var ocrDone by remember { mutableIntStateOf(0) }
     var ocrTotal by remember { mutableIntStateOf(0) }
     var ocrWaiting by remember { mutableStateOf(false) }
-    LaunchedEffect(doc) {
-        val saved = Ocr.load(context, basics.name, basics.size)
-        if (saved.isNotEmpty()) doc.ocr = saved + doc.ocr
+    // One engine per document, shared by automatic and menu recognition; the lock keeps them from
+    // doing the same page twice (and from rendering two big pages at once).
+    val ocrEngine = remember(doc) { lazy { Ocr.engine() } }
+    val ocrLock = remember(doc) { kotlinx.coroutines.sync.Mutex() }
+    val ocrKinds = remember(doc) { HashMap<Int, OcrKind>() }
+    /** Recognised pages since the last save. */
+    var ocrUnsaved by remember(doc) { mutableIntStateOf(0) }
+    /** Pages that may still hold unrecognised text (scans, pictures), counted after a search. */
+    var ocrPending by remember(doc) { mutableIntStateOf(0) }
+    DisposableEffect(doc) {
+        onDispose { if (ocrEngine.isInitialized()) runCatching { ocrEngine.value.close() } }
     }
 
     // ---- markup ----
@@ -474,36 +483,61 @@ private fun Reader(
         }
     }
 
+    suspend fun ocrKind(i: Int): OcrKind = ocrKinds[i] ?: doc.ocrKind(i).also { ocrKinds[i] = it }
+
+    suspend fun needsOcr(i: Int) = doc.ocr[i] == null && ocrKind(i) != OcrKind.None
+
+    suspend fun saveOcr() {
+        if (ocrUnsaved == 0) return
+        ocrUnsaved = 0
+        runCatching { Ocr.save(context, basics.name, basics.size, doc.ocr) }
+    }
+
     /**
-     * Recognises every page that has no text layer yet, starting at the current one; results are
-     * kept per document (so search and copy work next time too) and saved as it goes.
+     * Recognises page [i] unless it is done already. A scanned page keeps everything; a page with
+     * its own text keeps only what its text layer lacks (the text inside its pictures). Pages that
+     * turn out to hold nothing are stored too, so they are not tried again.
+     */
+    suspend fun recognizePage(i: Int, onWaiting: (Boolean) -> Unit): Boolean = ocrLock.withLock {
+        if (doc.ocr[i] != null) return@withLock false
+        val kind = ocrKind(i)
+        if (kind == OcrKind.None) return@withLock false
+        val engine = ocrEngine.value
+        val sz = doc.pageSizes(i, i + 1)
+        val k = engine.scaleFor(sz[0], sz[1])
+        val bmp = doc.renderFull(i, (sz[0] * k).roundToInt().coerceAtLeast(1), (sz[1] * k).roundToInt().coerceAtLeast(1))
+        var page = try { engine.recognize(bmp, k, onWaiting) } finally { bmp.recycle() }
+        if (kind == OcrKind.Mixed) page = Ocr.withoutText(page, doc.pageText(i))
+        doc.ocr = doc.ocr + (i to page)
+        ocrUnsaved++
+        true
+    }
+
+    /**
+     * Recognises every page that may hold unrecognised text (scans, pictures), starting at the
+     * current one, with a progress pill. The automatic pass only does the pages being read.
      */
     fun runOcr() {
         if (ocrJob?.isActive == true) return
         ocrJob = scope.launch {
-            var client: com.google.mlkit.vision.text.TextRecognizer? = null
             try {
-                client = Ocr.client()
                 val start = state.currentPage
                 val order = (0 until doc.pageCount).map { (start + it) % doc.pageCount }
-                val todo = order.filter { doc.ocr[it] == null && doc.pageText(it).length < 8 }
+                val todo = order.filter { needsOcr(it) }
                 if (todo.isEmpty()) {
-                    Toast.makeText(context, if (doc.ocr.isEmpty()) "这份文档本身有文字，可直接搜索和拷贝" else "已全部识别", Toast.LENGTH_SHORT).show()
+                    val any = (0 until doc.pageCount).any { ocrKind(it) != OcrKind.None }
+                    Toast.makeText(context, if (any) "已全部识别" else "这份文档本身有文字，可直接搜索和拷贝", Toast.LENGTH_SHORT).show()
+                    ocrPending = 0
                     return@launch
                 }
                 ocrTotal = todo.size
                 ocrDone = 0
-                var unsaved = 0
                 for (i in todo) {
-                    val sz = doc.pageSizes(i, i + 1)
-                    val k = Ocr.scaleFor(sz[0], sz[1])
-                    val bmp = doc.renderFull(i, (sz[0] * k).roundToInt().coerceAtLeast(1), (sz[1] * k).roundToInt().coerceAtLeast(1))
-                    val page = try { Ocr.recognize(client!!, bmp, k) { ocrWaiting = it } } finally { bmp.recycle() }
-                    doc.ocr = doc.ocr + (i to page)
+                    recognizePage(i) { ocrWaiting = it }
                     ocrDone++
-                    if (++unsaved >= 5) { Ocr.save(context, basics.name, basics.size, doc.ocr); unsaved = 0 }
+                    if (ocrUnsaved >= 5) saveOcr()
                 }
-                search.noTextLayer = false
+                ocrPending = 0
                 Toast.makeText(context, "已识别 ${todo.size} 页，现在可以搜索和拷贝文字", Toast.LENGTH_SHORT).show()
                 if (search.query.isNotBlank()) search.run(search.query, state.currentPage) { jumpTo(it) }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -512,13 +546,46 @@ private fun Reader(
                 android.util.Log.e("GlassPDF", "OCR failed", e)
                 Toast.makeText(context, "识别失败：" + (e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
             } finally {
-                runCatching { client?.close() }
                 ocrWaiting = false
-                withContext(kotlinx.coroutines.NonCancellable) {
-                    if (doc.ocr.isNotEmpty()) runCatching { Ocr.save(context, basics.name, basics.size, doc.ocr) }
-                }
+                withContext(kotlinx.coroutines.NonCancellable) { saveOcr() }
             }
         }
+    }
+
+    // Automatic recognition, quietly in the background: once reading settles on a page, that page
+    // and its neighbours (a short document: all of it, from here on). Saved results load first.
+    LaunchedEffect(doc) {
+        val saved = Ocr.load(context, basics.name, basics.size)
+        if (saved.isNotEmpty()) doc.ocr = saved + doc.ocr
+        var failed = false
+        snapshotFlow { state.currentPage }.collectLatest { p ->
+            if (failed) return@collectLatest
+            delay(900)
+            val n = doc.pageCount
+            val order = if (n <= OcrAutoAllPages) (0 until n).map { (p + it) % n }
+                else listOf(p, p + 1, p - 1).filter { it in 0 until n }
+            try {
+                for (i in order) {
+                    if (!needsOcr(i)) continue
+                    recognizePage(i) { }
+                    if (ocrUnsaved >= 5) saveOcr()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // e.g. no model available: stay quiet, the menu still offers it (and reports why)
+                android.util.Log.w("GlassPDF", "auto OCR stopped", e)
+                failed = true
+            } finally {
+                withContext(kotlinx.coroutines.NonCancellable) { saveOcr() }
+            }
+        }
+    }
+
+    // After a search: how many pages might still hold text it could not look at yet.
+    LaunchedEffect(search.running, search.query) {
+        if (search.running || search.query.isBlank()) return@LaunchedEffect
+        ocrPending = (0 until doc.pageCount).count { needsOcr(it) }
     }
 
     fun saveUnlocked() {
@@ -794,12 +861,6 @@ private fun Reader(
         prefs.dark = dark
     }
 
-    LaunchedEffect(search.noTextLayer) {
-        if (search.noTextLayer && ocrJob?.isActive != true) {
-            Toast.makeText(context, "这份文档是扫描图片，没有文字。可在 … 菜单「识别文字」后再搜索", Toast.LENGTH_LONG).show()
-        }
-    }
-
     LaunchedEffect(search) {
         snapshotFlow { search.query }.collectLatest { q ->
             delay(300)
@@ -1002,6 +1063,8 @@ private fun Reader(
         ) {
             SearchBar(
                 backdrop, style, search,
+                pending = if (ocrJob?.isActive == true) 0 else ocrPending,
+                onRecognize = { runOcr() },
                 onPrev = { search.step(-1)?.let(::jumpTo) },
                 onNext = { search.step(1)?.let(::jumpTo) },
                 onClose = { searchOpen = false; search.clear() },
@@ -1501,6 +1564,9 @@ private fun SearchBar(
     backdrop: LayerBackdrop,
     style: GlassStyle,
     search: SearchController,
+    /** Pages that may hold text not recognised yet (offered above the bar). */
+    pending: Int,
+    onRecognize: () -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onClose: () -> Unit,
@@ -1509,7 +1575,23 @@ private fun SearchBar(
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { focus.requestFocus() }
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Column(modifier.fillMaxWidth()) {
+    AnimatedVisibility(
+        visible = pending > 0 && search.query.isNotBlank() && !search.running,
+        enter = fadeIn(tween(160)) + expandVertically(),
+        exit = fadeOut(tween(120)) + shrinkVertically(),
+    ) {
+        GlassBox(backdrop, style, Modifier.padding(bottom = 8.dp).height(40.dp), onClick = onRecognize) {
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Glyph(Glyphs.TextScan, style.content, size = 18.dp)
+                Spacer(Modifier.width(8.dp))
+                Txt("还有 $pending 页扫描或图片内容未识别", style.content, size = 14.sp, maxLines = 1)
+                Spacer(Modifier.width(8.dp))
+                Txt("识别", Color(0xFF0A84FF), size = 14.sp, weight = FontWeight.SemiBold)
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         GlassBox(backdrop, style, Modifier.weight(1f).height(BarHeight)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Glyph(Glyphs.Search, style.secondary, size = 19.dp)
@@ -1548,6 +1630,7 @@ private fun SearchBar(
         Spacer(Modifier.width(8.dp))
         GlassIconButton(backdrop, style, Glyphs.Close, onClose)
     }
+    }
 }
 
 @Composable
@@ -1580,7 +1663,7 @@ private fun InfoSheet(
         basics.modified?.let { add("文件修改" to FileInfo.formatTime(it)) }
         addAll(meta)
         add("加密" to if (doc.encrypted) "已加密（可在 … 菜单解除限制另存）" else "无")
-        if (doc.ocr.isNotEmpty()) add("文字识别" to "已识别 ${doc.ocr.size} 页")
+        doc.ocr.count { it.value.lines.isNotEmpty() }.takeIf { it > 0 }?.let { add("文字识别" to "已识别 $it 页") }
         add("位置" to basics.location)
     }
     Column(

@@ -67,24 +67,33 @@ class OcrPage(val lines: List<OcrLine>) {
 }
 
 /**
+ * A text recogniser for one rendered page. The app only talks to this, so the engine can be
+ * swapped (ML Kit today; e.g. a PP-OCR model later for a finer "careful recognition").
+ */
+interface OcrEngine : AutoCloseable {
+    /** Render scale (px per point) this engine wants for a page of [wPt]×[hPt] points. */
+    fun scaleFor(wPt: Float, hPt: Float): Float
+
+    /**
+     * Recognises [bmp], rendered at [scale] px per point; boxes come back in page points.
+     * [onWaiting] is told while the engine is still getting its model ready.
+     */
+    suspend fun recognize(bmp: Bitmap, scale: Float, onWaiting: (Boolean) -> Unit): OcrPage
+}
+
+/**
  * On-device text recognition (ML Kit, Chinese + Latin script). The "play" build uses the model in
  * Google Play services (downloaded once, shared between apps, nothing in the APK); the "full" build
  * bundles it. Same API either way.
  */
-object Ocr {
+class MlKitEngine : OcrEngine {
+    private val client: TextRecognizer = TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
 
-    private const val LONG_SIDE_PX = 2400f
+    /** Small text needs ~20 px per line. */
+    override fun scaleFor(wPt: Float, hPt: Float) = (LONG_SIDE_PX / maxOf(wPt, hPt)).coerceIn(1f, 4f)
 
-    fun client(): TextRecognizer = TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
-
-    /** Render scale (px per point) for recognition: small text needs ~20 px per line. */
-    fun scaleFor(wPt: Float, hPt: Float) = (LONG_SIDE_PX / maxOf(wPt, hPt)).coerceIn(1f, 4f)
-
-    /**
-     * Recognises [bmp] ([scale] px per point). While Play services is still fetching the model the
-     * recognizer reports UNAVAILABLE: [onWaiting] is told and the call is retried for up to ~2 min.
-     */
-    suspend fun recognize(client: TextRecognizer, bmp: Bitmap, scale: Float, onWaiting: (Boolean) -> Unit): OcrPage {
+    /** While Play services is still fetching the model it reports UNAVAILABLE: retried for up to ~2 min. */
+    override suspend fun recognize(bmp: Bitmap, scale: Float, onWaiting: (Boolean) -> Unit): OcrPage {
         val image = InputImage.fromBitmap(bmp, 0)
         var tries = 0
         while (true) {
@@ -110,6 +119,50 @@ object Ocr {
                 delay(2000)
             }
         }
+    }
+
+    override fun close() = client.close()
+
+    private companion object {
+        const val LONG_SIDE_PX = 2400f
+    }
+}
+
+/** What a page needs from recognition. */
+enum class OcrKind {
+    /** Has its own text and no pictures: nothing to do. */
+    None,
+    /** No text layer: a scan or a picture of a page. */
+    Scan,
+    /** Has text, but also pictures, which may hold text of their own (screenshots, scanned figures). */
+    Mixed,
+}
+
+object Ocr {
+
+    /** The engine used for automatic and menu recognition. */
+    fun engine(): OcrEngine = MlKitEngine()
+
+    /**
+     * Lines of [page] that the page's own text layer ([native]) does not already have, for a page
+     * with both text and pictures: what is left is the text inside the pictures. A line counts as
+     * already there when it appears in the text layer, or most of its character pairs do (the
+     * recogniser may get a character wrong).
+     */
+    fun withoutText(page: OcrPage, native: String): OcrPage {
+        val nat = native.filterNot { it.isWhitespace() }.lowercase()
+        if (nat.isEmpty()) return page
+        val pairs = HashSet<Int>()
+        for (k in 0 until nat.length - 1) pairs.add(nat[k].code shl 16 or nat[k + 1].code)
+        val keep = page.lines.filter { l ->
+            val t = l.text.filterNot { it.isWhitespace() }.lowercase()
+            if (t.isEmpty() || nat.contains(t)) return@filter false
+            if (t.length < 2) return@filter true
+            val n = t.length - 1
+            val hit = (0 until n).count { pairs.contains(t[it].code shl 16 or t[it + 1].code) }
+            hit < 0.6f * n
+        }
+        return OcrPage(keep)
     }
 
     // ---- per-document store: filesDir/ocr/<sha1(name|size)>.json ----
