@@ -55,7 +55,7 @@
 
   插入后自动选中，可直接调整
 - 撤销和重做。调色盘可往下拖，收成一个可拖动、带惯性的小球
-- **保存**：标注以矢量页面对象写进 PDF 本身（不是另存的批注层），别的阅读器也能看到。重新打开后可以继续编辑
+- **保存**：标注写进 PDF 文件本身，每一笔是一个装着矢量路径的图章批注（Stamp Annotation），别的阅读器也能看到。在流璃PDF里重新打开后可以继续编辑
   - 原文件不可写时，会请求修改权限，或让你选择另存位置
 
 ### 页面与文件
@@ -85,7 +85,7 @@
 
 ## 技术实现
 
-- **渲染**：`android.graphics.pdf.PdfRenderer`，即系统内置的 pdfium。它自带文字搜索（`Page.searchText`）和页面对象编辑（`android.graphics.pdf.component`）。标注、去限制都直接用它写回 PDF；旋转由 [`PdfRotate.java`](app/src/main/java/app/glasspdf/PdfRotate.java) 以增量更新写入
+- **渲染**：`android.graphics.pdf.PdfRenderer`，即系统内置的 pdfium。它自带文字搜索（`Page.searchText`）和页面对象编辑（`android.graphics.pdf.component`）。标注（图章批注 + 路径对象）、去限制都直接用它写回 PDF；旋转由 [`PdfRotate.java`](app/src/main/java/app/glasspdf/PdfRotate.java) 以增量更新写入
 - **界面**：Jetpack Compose，只用 foundation 和 ui，没有引入 Material 库。图标都是自己画的细线矢量图
 - **液态玻璃**：[Kyant0/AndroidLiquidGlass（backdrop）](https://github.com/Kyant0/AndroidLiquidGlass)
   - 用 RuntimeShader 实时做透镜折射、模糊、色散和鲜艳度，每帧跟着页面内容更新
@@ -122,7 +122,7 @@ Fork 后如果想用 Actions 编译，需要配置自己的这四个 Secrets，�
 - 只支持 Android 15 及以上，因为依赖新版 PdfRenderer 的搜索和编辑接口
 - 界面只有简体中文
 - 渲染效果和 PDF 兼容性取决于系统 pdfium 的版本
-- 标注是写进页面内容的矢量图形，不是 PDF 批注（Annotation）对象。其他阅读器能看到，但不能当批注编辑
+- 标注以图章批注保存。在其他阅读器里能看到，也能整体移动或删除，但不能当手写笔迹（Ink）修改
 
 ## 致谢
 
