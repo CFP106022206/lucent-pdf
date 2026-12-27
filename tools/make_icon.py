@@ -61,8 +61,8 @@ def blur(arr, sigma):
 
 
 # ---------------------------------------------------------------- background
-top = np.array([0.102, 0.102, 0.106])     # near-black dark grey (#1A1A1B)
-bottom = np.array([0.086, 0.086, 0.090])
+top = np.array([0x33, 0x1A, 0x21]) / 255   # deep wine (#31191F at the centre, user's pick)
+bottom = np.array([0x2F, 0x18, 0x1D]) / 255
 img = top * (1 - yy[..., None]) + bottom * yy[..., None]
 # cool halo behind the page, like the soft light around the object in the reference
 halo = np.exp(-(((xx - 0.50) / 0.30) ** 2 + ((yy - 0.50) / 0.34) ** 2))
@@ -141,7 +141,7 @@ text = "PDF"
 tb = d.textbbox((0, 0), text, font=font)
 d.text((cx * W - (tb[2] - tb[0]) / 2 - tb[0], (cy - 0.078) * W - (tb[3] - tb[1]) / 2 - tb[1]), text, fill=255, font=font)
 m = np.asarray(mark, np.float32) / 255
-accent = np.array([0.02, 0.66, 0.48])  # green-cyan, deep enough to read on the light paper
+accent = np.array([0.66, 0.56, 1.0])  # bright lavender
 img = over(img, accent, blur(m, W * 0.012) * 0.25)
 img = over(img, accent, m * 0.97)
 
@@ -204,7 +204,7 @@ if "--preview" in sys.argv:
     vis = pv.crop((72, 72, 360, 360)).resize((576, 576), Image.LANCZOS)
     mask = Image.new("L", (576, 576), 0)
     ImageDraw.Draw(mask).rounded_rectangle((0, 0, 575, 575), radius=150, fill=255)
-    bg = Image.new("RGB", (640, 640), (28, 28, 30))
+    bg = Image.new("RGB", (640, 640), (0x31, 0x19, 0x1F))
     bg.paste(vis, (32, 32), mask)
     bg.save(os.path.join(ROOT, "build", "icon-preview.png"))
 print("ok")
