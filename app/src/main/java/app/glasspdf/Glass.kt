@@ -453,10 +453,25 @@ fun GlassBox(
         label = "boxPress",
     )
     val glow = remember { GlassGlow() }
-    androidx.compose.runtime.LaunchedEffect(pressed) { glow.follow(pressed) }
+    // the glass lights up where the finger is and follows it, like the address bar
+    var at by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Unspecified) }
+    androidx.compose.runtime.LaunchedEffect(pressed) { glow.follow(pressed, at) }
     Box(
         modifier
             .glass(backdrop, style, shape, glow, scale = { scale })
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    at = down.position
+                    glow.center = down.position
+                    while (true) {
+                        val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!c.pressed) break
+                        glow.center = c.position
+                    }
+                }
+            }
             .clickable(interaction, indication = null, onClick = { glow.tapped = true; onClick() }),
         contentAlignment = Alignment.Center,
         content = content,
