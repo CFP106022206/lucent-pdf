@@ -197,7 +197,7 @@ fun InkPalette(
                         Box(
                             Modifier
                                 .size(38.dp)
-                                .background(style.press, CapsuleShape)
+                                .background(style.well, CapsuleShape)
                                 .pressable(style.press, onClick = onPlus),
                             contentAlignment = Alignment.Center,
                         ) { Glyph(Glyphs.Plus, style.content, size = 22.dp) }
@@ -310,7 +310,7 @@ fun InkWidthPanel(
                 Box(
                     Modifier
                         .size(44.dp)
-                        .background(if (sel) style.press else Color.Transparent, CapsuleShape)
+                        .background(if (sel) style.well else Color.Transparent, CapsuleShape)
                         .pointerInput(t, i) { detectTapGestures { ink.widthOf[t] = w } },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -697,7 +697,7 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, under: com
             },
     ) {
         Box(Modifier.matchParentSize().layerBackdrop(seg)) {
-            Box(Modifier.matchParentSize().background(style.press, CapsuleShape))
+            Box(Modifier.matchParentSize().background(style.well, CapsuleShape))
             // resting thumb: plain pill under the label
             Box(
                 Modifier

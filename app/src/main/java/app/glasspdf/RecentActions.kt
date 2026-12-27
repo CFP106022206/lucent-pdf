@@ -162,7 +162,7 @@ fun RenameDialog(
     ) {
         Txt("重命名", style.content, size = 17.sp, weight = FontWeight.SemiBold)
         Row(
-            Modifier.fillMaxWidth().height(46.dp).background(style.press, CapsuleShape).padding(horizontal = 16.dp),
+            Modifier.fillMaxWidth().height(46.dp).background(style.well, CapsuleShape).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BasicTextField(

@@ -74,7 +74,7 @@ fun PasswordDialog(
                 Modifier
                     .fillMaxWidth()
                     .height(46.dp)
-                    .background(style.press, CapsuleShape)
+                    .background(style.well, CapsuleShape)
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {

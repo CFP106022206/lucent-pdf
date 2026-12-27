@@ -232,7 +232,7 @@ fun TextDialog(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 90.dp)
-                .background(style.press, panelShape(14.dp))
+                .background(style.well, panelShape(14.dp))
                 .padding(12.dp)
                 .focusRequester(focus),
             textStyle = TextStyle(color = Color(color or (0xFF shl 24)).let { if (it == Color.White && !style.dark) style.content else it }, fontSize = 17.sp),
@@ -252,7 +252,7 @@ fun TextDialog(
                 )
             }
         }
-        Row(Modifier.fillMaxWidth().height(40.dp).background(style.press, CapsuleShape).padding(3.dp)) {
+        Row(Modifier.fillMaxWidth().height(40.dp).background(style.well, CapsuleShape).padding(3.dp)) {
             TextSizes.forEachIndexed { i, (label, _) ->
                 val sel = i == sizeIdx
                 Box(
@@ -306,7 +306,7 @@ fun SignaturePopover(
             Modifier
                 .fillMaxWidth()
                 .height(58.dp)
-                .background(style.press, CapsuleShape)
+                .background(style.well, CapsuleShape)
                 .pressable(style.press, onClick = onManage),
             contentAlignment = Alignment.Center,
         ) { Txt("添加或移除签名", style.content, size = 17.sp, weight = FontWeight.Medium) }
@@ -350,7 +350,7 @@ private fun RoundButton(style: GlassStyle, icon: androidx.compose.ui.graphics.ve
     Box(
         Modifier
             .size(48.dp)
-            .background(if (blue && enabled) Color(0xFF0A84FF) else style.press, CapsuleShape)
+            .background(if (blue && enabled) Color(0xFF0A84FF) else style.well, CapsuleShape)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .pressable(Color(0x22000000)) { if (enabled) onClick() },
         contentAlignment = Alignment.Center,
