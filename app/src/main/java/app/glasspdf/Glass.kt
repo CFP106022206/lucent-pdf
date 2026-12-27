@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -456,4 +458,54 @@ fun Modifier.pressable(
             }
         }
         .combinedClickable(interaction, indication = null, onLongClick = onLongClick, onClick = onClick)
+}
+
+/**
+ * Frosted status bar over the pages (as in Glass Browser): a light blur of what scrolls under it
+ * with a [tint] wash (the reader's background colour), solid down to about half the bar, then an
+ * eased fade over the rest plus a short tail, so there is no hard edge. Fades with [visible]
+ * (the system bars come and go with the reader's own).
+ */
+@Composable
+fun StatusBarGlass(backdrop: LayerBackdrop, tint: Color, visible: Boolean, modifier: Modifier = Modifier) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val inset = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(density)
+    // the inset drops to 0 the moment the bar hides: keep the last height while fading out
+    var barPx by remember { androidx.compose.runtime.mutableIntStateOf(inset) }
+    if (inset > 0) barPx = inset
+    val alpha by animateFloatAsState(if (visible) 1f else 0f, androidx.compose.animation.core.tween(if (visible) 180 else 160), label = "statusGlass")
+    if (barPx == 0 || alpha == 0f) return
+    val fade = 28.dp
+    val bar = with(density) { barPx.toDp() }
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(bar + fade)
+            .graphicsLayer { this.alpha = alpha }
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { androidx.compose.ui.graphics.RectangleShape },
+                effects = { blur(3.5.dp.toPx()) },
+                highlight = null,
+                shadow = null,
+                layerBlock = { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen },
+                onDrawSurface = { drawRect(tint.copy(alpha = 0.4f)) },
+                onDrawFront = {
+                    val b = (barPx / size.height).coerceIn(0f, 0.99f)
+                    val s = b * 0.55f
+                    fun at(f: Float) = s + (1f - s) * f
+                    drawRect(
+                        Brush.verticalGradient(
+                            0f to Color.Black,
+                            s to Color.Black,
+                            at(0.6f) to Color.Black.copy(alpha = 0.55f),
+                            at(0.8f) to Color.Black.copy(alpha = 0.22f),
+                            at(0.93f) to Color.Black.copy(alpha = 0.06f),
+                            1f to Color.Transparent,
+                        ),
+                        blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                    )
+                },
+            ),
+    )
 }

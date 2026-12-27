@@ -943,6 +943,12 @@ private fun Reader(
             },
         )
 
+        // frosted status bar: the pages scroll under it (fades with the system bars)
+        StatusBarGlass(
+            backdrop, if (dark) Color.Black else Color(0xFFDCDCE0), chrome || searchOpen,
+            Modifier.align(Alignment.TopCenter),
+        )
+
         Scrubber(state, backdrop, style, pageDark = dark, onTap = { if (!searchOpen && !ink.active) chrome = !chrome }, onGrabbed = { scrubbing = it })
 
         // ---- top bar ----
