@@ -129,3 +129,9 @@ Fork 后如果想用 Actions 编译，需要配置自己的这四个 Secrets，�
 - [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)：backdrop 与 shapes，Apache-2.0
 - [Jetpack Compose](https://developer.android.com/compose)：Apache-2.0
 - [Google ML Kit Text Recognition](https://developers.google.com/ml-kit/vision/text-recognition/v2)：受 [ML Kit 服务条款](https://developers.google.com/ml-kit/terms) 约束
+
+## 许可
+
+Copyright 2026 陳重名
+
+本项目以 [Apache License 2.0](LICENSE) 授权：可以自由使用、修改、再发布（包括商用），需保留版权和许可声明，并标明修改过的文件。
