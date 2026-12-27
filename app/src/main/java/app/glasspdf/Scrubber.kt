@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -57,6 +59,8 @@ fun BoxScope.Scrubber(
     state: ViewerState,
     backdrop: LayerBackdrop,
     style: GlassStyle,
+    /** Pages shown inverted (dark): the thumb sits on the page, so it contrasts with the page, not the glass style. */
+    pageDark: Boolean,
     onTap: () -> Unit,
     /** True while the thumb is held (the page bubble is showing). */
     onGrabbed: (Boolean) -> Unit = {},
@@ -175,10 +179,13 @@ fun BoxScope.Scrubber(
                 .offset { IntOffset(-with(density) { 4.dp.roundToPx() }, thumbY().roundToInt()) }
                 .width(thumbW)
                 .height(44.dp)
+                // iOS-like: dark thumb on light pages (light on dark ones), with a faint opposite
+                // outline so it still shows over pictures or mixed content.
                 .background(
-                    if (grabbed) style.content.copy(alpha = 0.85f) else style.secondary.copy(alpha = 0.55f),
+                    (if (pageDark) Color.White else Color.Black).copy(alpha = if (grabbed) 0.72f else 0.42f),
                     CapsuleShape,
-                ),
+                )
+                .border(0.75.dp, (if (pageDark) Color.Black else Color.White).copy(alpha = 0.35f), CapsuleShape),
         )
     }
 }

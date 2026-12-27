@@ -882,7 +882,7 @@ private fun Reader(
             },
         )
 
-        Scrubber(state, backdrop, style, onTap = { if (!searchOpen && !ink.active) chrome = !chrome }, onGrabbed = { scrubbing = it })
+        Scrubber(state, backdrop, style, pageDark = dark, onTap = { if (!searchOpen && !ink.active) chrome = !chrome }, onGrabbed = { scrubbing = it })
 
         // ---- top bar ----
         AnimatedVisibility(
