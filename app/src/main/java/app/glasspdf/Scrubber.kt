@@ -6,7 +6,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -179,13 +178,12 @@ fun BoxScope.Scrubber(
                 .offset { IntOffset(-with(density) { 4.dp.roundToPx() }, thumbY().roundToInt()) }
                 .width(thumbW)
                 .height(44.dp)
-                // iOS-like: dark thumb on light pages (light on dark ones), with a faint opposite
-                // outline so it still shows over pictures or mixed content.
+                // iOS-like: dark thumb on light pages (light on dark ones), one even colour (no
+                // lighter outline round a darker middle)
                 .background(
                     (if (pageDark) Color.White else Color.Black).copy(alpha = if (grabbed) 0.72f else 0.42f),
                     CapsuleShape,
-                )
-                .border(0.75.dp, (if (pageDark) Color.Black else Color.White).copy(alpha = 0.35f), CapsuleShape),
+                ),
         )
     }
 }
