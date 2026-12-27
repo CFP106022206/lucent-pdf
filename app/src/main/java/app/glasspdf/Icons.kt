@@ -42,6 +42,26 @@ object Glyphs {
 
     val Back = icon("back") { stroke(2.2f) { moveTo(15f, 4.5f); lineTo(7.5f, 12f); lineTo(15f, 19.5f) } }
 
+    val Forward = icon("forward") { stroke(2.2f) { moveTo(9f, 4.5f); lineTo(16.5f, 12f); lineTo(9f, 19.5f) } }
+
+    /** Gear: settings. Eight teeth around a ring. */
+    val Gear = icon("gear") {
+        stroke(1.8f) {
+            val n = 8
+            for (i in 0 until n * 2) {
+                val a0 = Math.PI * 2 * i / (n * 2) - Math.PI / 2
+                val r = if (i % 2 == 0) 9.2f else 7.2f
+                val a1 = a0 + Math.PI * 2 / (n * 2)
+                val x0 = 12f + r * kotlin.math.cos(a0).toFloat(); val y0 = 12f + r * kotlin.math.sin(a0).toFloat()
+                val x1 = 12f + r * kotlin.math.cos(a1).toFloat(); val y1 = 12f + r * kotlin.math.sin(a1).toFloat()
+                if (i == 0) moveTo(x0, y0) else lineTo(x0, y0)
+                lineTo(x1, y1)
+            }
+            close()
+            circle(12f, 12f, 3.2f)
+        }
+    }
+
     val Info = icon("info") {
         fill { circle(12f, 5.2f, 1.6f) }
         stroke(2.1f) {

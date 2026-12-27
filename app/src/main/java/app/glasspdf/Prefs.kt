@@ -3,6 +3,12 @@ package app.glasspdf
 import android.content.Context
 import android.content.res.Configuration
 import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
+/** 通透 (false) / 易读 (true) glass, from 设置; a state, so all glass follows at once. */
+internal var readableGlass by androidx.compose.runtime.mutableStateOf(false)
+    private set
 
 data class RecentFile(val uri: Uri, val name: String, val size: Long = -1)
 
@@ -10,6 +16,18 @@ class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("glasspdf", Context.MODE_PRIVATE)
     private val systemDark =
         (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    init {
+        readableGlass = sp.getBoolean("glass_readable", false)
+    }
+
+    /** 设置 → 玻璃效果: 易读 (more opaque glass) instead of 通透. */
+    var readable: Boolean
+        get() = readableGlass
+        set(v) {
+            readableGlass = v
+            sp.edit().putBoolean("glass_readable", v).apply()
+        }
 
     var dark: Boolean
         get() = sp.getBoolean("dark", systemDark)

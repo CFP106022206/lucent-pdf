@@ -1,6 +1,15 @@
 package app.glasspdf
 
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
@@ -8,6 +17,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -16,10 +26,6 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -27,7 +33,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -67,22 +72,37 @@ data class GlassStyle(
     val press: Color get() = if (dark) Color(0x26FFFFFF) else Color(0x16000000)
 
     companion object {
-        val Light = GlassStyle(
+        // the browser's glass, both apps alike: 通透 (clear) or 易读 (readable, more opaque)
+        private val ClearLight = GlassStyle(
             dark = false,
-            tint = Color(0x69FAFAFC), // white base: text behind stays out of the way, still clearly glass
-            panelTint = Color(0xA3F4F4F7),
+            tint = Color(0x73FAFAFC), // white base: text behind stays out of the way, still clearly glass
+            panelTint = Color(0x80F4F4F7),
             content = Color(0xFF111114),
             secondary = Color(0x99111114),
             separator = Color(0x22000000),
         )
-        val Dark = GlassStyle(
+        private val ClearDark = GlassStyle(
             dark = true,
-            tint = Color(0x7314141A), // black base
-            panelTint = Color(0x9E1C1C20),
+            tint = Color(0x7D14141A), // black base
+            panelTint = Color(0x801C1C20),
             content = Color(0xFFF5F5F7),
             secondary = Color(0x99F5F5F7),
             separator = Color(0x26FFFFFF),
         )
+        private val ReadableLight = ClearLight.copy(tint = Color(0xD6FAFAFC), panelTint = Color(0xE3F4F4F7))
+        private val ReadableDark = ClearDark.copy(tint = Color(0xD914141A), panelTint = Color(0xE31C1C20))
+
+        /** The glass for a light / dark screen, 通透 or 易读 (the settings preview shows both). */
+        fun of(dark: Boolean, readable: Boolean): GlassStyle = when {
+            dark && readable -> ReadableDark
+            dark -> ClearDark
+            readable -> ReadableLight
+            else -> ClearLight
+        }
+
+        /** [readableGlass]: the app's 通透 / 易读 setting. */
+        val Light: GlassStyle get() = of(false, readableGlass)
+        val Dark: GlassStyle get() = of(true, readableGlass)
     }
 }
 
@@ -99,12 +119,25 @@ class GlassGlow {
     /** Where the glass is on screen, so buttons inside can say where they are. */
     var rect: Rect = Rect.Zero
 
+    /** > 0: a small light of this radius (px) around the finger, for a button in the glass. */
+    var spot by androidx.compose.runtime.mutableFloatStateOf(0f)
+
+    /** Only this part of the glass lights up (glass coordinates), e.g. one of ‹ ›; null: all of it. */
+    var clip: Rect? = null
+
+    /** Set by a tap (a click, not a press that turned into a swipe): it lights up fully first. */
+    var tapped = false
+
     suspend fun follow(pressed: Boolean, at: androidx.compose.ui.geometry.Offset = androidx.compose.ui.geometry.Offset.Unspecified) {
         if (pressed) {
+            tapped = false
             center = at
-            level.animateTo(1f, tween(110))
+            level.animateTo(1f, tween(90))
         } else {
-            level.animateTo(0f, tween(520))
+            // a quick tap still lights up fully before it fades; a swipe just lets it go
+            if (tapped && level.value < 0.95f) level.animateTo(1f, tween(70))
+            tapped = false
+            level.animateTo(0f, tween(if (level.value > 0.5f) 520 else 260))
         }
     }
 }
@@ -112,16 +145,28 @@ class GlassGlow {
 /** The glow of the glass toolbar an item sits in. */
 val LocalGlassGlow = staticCompositionLocalOf<GlassGlow?> { null }
 
+/** true: [glass] lays out but draws nothing (its glass is drawn elsewhere, e.g. while it morphs). */
+val LocalBareGlass = androidx.compose.runtime.compositionLocalOf { false }
+
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGlow(g: GlassGlow, dark: Boolean) {
     val a = g.level.value
     if (a <= 0.005f) return
     val c = if (g.center.isSpecified) g.center else center
-    val r = maxOf(size.height * 1.7f, size.width * 0.45f)
-    val peak = if (dark) 0.30f else 0.55f
+    val r = if (g.spot > 0f) g.spot else maxOf(size.height * 2.3f, size.width * 0.62f)
+    val peak = if (g.spot > 0f) (if (dark) 0.8f else 1f) else if (dark) 0.6f else 0.95f
+    val clip = g.clip
+    if (clip != null) {
+        clipRect(clip.left, clip.top, clip.right, clip.bottom) { glowRect(c, r, peak, a) }
+        return
+    }
+    glowRect(c, r, peak, a)
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.glowRect(c: androidx.compose.ui.geometry.Offset, r: Float, peak: Float, a: Float) {
     drawRect(
         Brush.radialGradient(
             0f to Color.White.copy(alpha = peak * a),
-            0.45f to Color.White.copy(alpha = peak * 0.35f * a),
+            0.5f to Color.White.copy(alpha = peak * 0.62f * a),
             1f to Color.Transparent,
             center = c,
             radius = r,
@@ -143,23 +188,11 @@ private val PanelHighlight = RimHighlight.copy(width = 0.7.dp)
 
 private class GlassBits {
     var rect: Rect = Rect.Zero
-    /** 0 = no film, 1 = dark film (over white), 2 = light film (over black). */
-    var level by mutableIntStateOf(0)
 }
 
 /**
- * Picks the film from the brightness underneath with wide hysteresis, so normal text/blank changes
- * while scrolling never flip it; it only changes when the backdrop really goes white↔black.
- */
-private fun nextFilmLevel(level: Int, lum: Float): Int = when (level) {
-    1 -> if (lum < 0.12f) 2 else if (lum < 0.55f) 0 else 1
-    2 -> if (lum > 0.80f) 1 else if (lum > 0.35f) 0 else 2
-    else -> if (lum > 0.72f) 1 else if (lum < 0.18f) 2 else 0
-}
-
-/**
- * Small floating glass: wide refracting rim (with a hint of dispersion), almost no blur, and a film
- * that adapts to what is underneath (darker over white, lighter over black).
+ * Small floating glass: wide refracting rim (with a hint of dispersion), almost no blur; the same
+ * glass as the browser's (no film of its own over white or black pages).
  */
 @Composable
 fun Modifier.glass(
@@ -173,16 +206,7 @@ fun Modifier.glass(
     stretchY: () -> Float = { 1f },
 ): Modifier {
     val bits = remember { GlassBits() }
-    val sampler = LocalContentSampler.current
-    val film by animateColorAsState(
-        when (bits.level) {
-            1 -> Color.Black.copy(alpha = 0.06f)
-            2 -> Color.White.copy(alpha = 0.06f)
-            else -> Color.Transparent
-        },
-        tween(400),
-        label = "film",
-    )
+    if (LocalBareGlass.current) return this.onGloballyPositioned { bits.rect = it.boundsInRoot(); glow?.rect = bits.rect }
     return this
         .onGloballyPositioned { bits.rect = it.boundsInRoot(); glow?.rect = bits.rect }
         .drawBackdrop(
@@ -208,11 +232,6 @@ fun Modifier.glass(
             },
             onDrawSurface = {
                 drawRect(style.tint)
-                sampler?.luminance(bits.rect)?.let { lum ->
-                    val next = nextFilmLevel(bits.level, lum)
-                    if (next != bits.level) bits.level = next
-                }
-                if (film.alpha > 0f) drawRect(film)
                 glow?.let { drawGlow(it, style.dark) }
             },
         )
@@ -306,7 +325,7 @@ fun Modifier.glassPanel(
     shape = shape,
     effects = {
         vibrancy()
-        blur(12.dp.toPx())
+        blur(5.dp.toPx()) // as the browser's menus
         lens(16.dp.toPx(), 36.dp.toPx(), depthEffect = false, chromaticAberration = true)
     },
     highlight = { PanelHighlight },
@@ -341,7 +360,7 @@ fun GlassIconButton(
         modifier
             .size(size)
             .glass(backdrop, style, CapsuleShape, glow, scale = { scale })
-            .clickable(interaction, indication = null, onClick = onClick),
+            .clickable(interaction, indication = null, onClick = { glow.tapped = true; onClick() }),
         contentAlignment = Alignment.Center,
     ) {
         Glyph(icon, style.content)
@@ -384,13 +403,25 @@ fun ToolbarItem(
     val glow = LocalGlassGlow.current
     var at by remember { androidx.compose.runtime.mutableStateOf(Rect.Zero) }
     androidx.compose.runtime.LaunchedEffect(pressed) {
+        if (pressed && glow != null) {
+            // its own part of the toolbar, top to bottom, out to the glass's end for the first and
+            // last item (like ‹ ›), not a box inside the capsule
+            val r = at.translate(-glow.rect.topLeft)
+            val edge = glow.rect.height * 0.3f
+            glow.clip = Rect(
+                if (r.left < edge) 0f else r.left,
+                0f,
+                if (glow.rect.width - r.right < edge) glow.rect.width else r.right,
+                glow.rect.height,
+            )
+        }
         glow?.follow(pressed, at.center - glow.rect.topLeft)
     }
     Box(
         Modifier
             .onGloballyPositioned { at = it.boundsInRoot() }
             .size(width = 52.dp, height = 50.dp)
-            .clickable(interaction, indication = null, enabled = enabled, onClick = onClick),
+            .clickable(interaction, indication = null, enabled = enabled, onClick = { glow?.tapped = true; onClick() }),
         contentAlignment = Alignment.Center,
     ) {
         Glyph(
@@ -426,7 +457,7 @@ fun GlassBox(
     Box(
         modifier
             .glass(backdrop, style, shape, glow, scale = { scale })
-            .clickable(interaction, indication = null, onClick = onClick),
+            .clickable(interaction, indication = null, onClick = { glow.tapped = true; onClick() }),
         contentAlignment = Alignment.Center,
         content = content,
     )
@@ -460,6 +491,108 @@ fun Modifier.pressable(
             }
         }
         .combinedClickable(interaction, indication = null, onLongClick = onLongClick, onClick = onClick)
+}
+
+/**
+ * Press highlight for a row of a glass menu: a pill that lights up the moment the finger lands
+ * (also on a quick tap), brightest where the finger is and following it, like the address bar.
+ * Moving past the touch slop hands the finger to the scrolling menu and puts the light out.
+ */
+@Composable
+fun Modifier.pillPress(dark: Boolean, insetX: Dp = 6.dp, insetY: Dp = 2.dp, onClick: () -> Unit): Modifier {
+    val level = remember { androidx.compose.animation.core.Animatable(0f) }
+    var at by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Unspecified) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val click by androidx.compose.runtime.rememberUpdatedState(onClick)
+    return this
+        .drawBehind {
+            val a = level.value
+            if (a <= 0.003f) return@drawBehind
+            val ix = insetX.toPx()
+            val iy = insetY.toPx()
+            val sz = Size(size.width - 2 * ix, size.height - 2 * iy)
+            val corner = androidx.compose.ui.geometry.CornerRadius(sz.height / 2f)
+            translate(ix, iy) {
+                drawRoundRect(if (dark) Color(0x57FFFFFF) else Color(0x38000000), size = sz, cornerRadius = corner, alpha = a)
+                val c = if (at.isSpecified) at - androidx.compose.ui.geometry.Offset(ix, iy) else androidx.compose.ui.geometry.Offset(sz.width / 2f, sz.height / 2f)
+                val peak = if (dark) 0.62f else 1f
+                drawRoundRect(
+                    Brush.radialGradient(
+                        0f to Color.White.copy(alpha = peak * a),
+                        0.5f to Color.White.copy(alpha = peak * 0.6f * a),
+                        1f to Color.Transparent,
+                        center = c,
+                        radius = maxOf(sz.width * 0.75f, sz.height * 3f),
+                    ),
+                    size = sz, cornerRadius = corner,
+                )
+            }
+        }
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                at = down.position
+                val rise = scope.launch { level.animateTo(1f, androidx.compose.animation.core.tween(60)) }
+                val slop = viewConfiguration.touchSlop
+                var tap = false
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!c.pressed) {
+                        tap = !c.isConsumed
+                        break
+                    }
+                    if (c.isConsumed || (c.position - down.position).getDistance() > slop) break
+                    at = c.position
+                }
+                scope.launch {
+                    if (tap) {
+                        rise.join()
+                        level.animateTo(0f, androidx.compose.animation.core.tween(420))
+                    } else {
+                        rise.cancel()
+                        level.animateTo(0f, androidx.compose.animation.core.tween(180))
+                    }
+                }
+                if (tap) click()
+            }
+        }
+}
+
+/**
+ * One capsule morphing between two places, edge by edge, the way the loupe moves: the edge in
+ * front of the motion goes there briskly, the one behind follows on a softer, springier spring
+ * (so it stretches out and settles back). Progress 0 = [from], 1 = the live [to].
+ */
+class EdgeMorph {
+    val l = Animatable(0f)
+    val r = Animatable(0f)
+    val t = Animatable(0f)
+    val b = Animatable(0f)
+
+    fun rect(from: androidx.compose.ui.geometry.Rect, to: androidx.compose.ui.geometry.Rect) = androidx.compose.ui.geometry.Rect(
+        from.left + (to.left - from.left) * l.value,
+        from.top + (to.top - from.top) * t.value,
+        from.right + (to.right - from.right) * r.value,
+        from.bottom + (to.bottom - from.bottom) * b.value,
+    )
+
+    suspend fun go(target: Float, from: androidx.compose.ui.geometry.Rect, to: androidx.compose.ui.geometry.Rect, density: Float) =
+        kotlinx.coroutines.coroutineScope {
+            // which way it travels (towards [to] when opening, back to [from] when closing)
+            val sign = if (target > 0.5f) 1f else -1f
+            val dcx = (to.center.x - from.center.x) * sign
+            val dcy = (to.center.y - from.center.y) * sign
+            fun spec(d: Float, dc: Float): androidx.compose.animation.core.SpringSpec<Float> {
+                val leading = kotlin.math.abs(dc) < 2 * density || kotlin.math.sign(d * sign) == kotlin.math.sign(dc)
+                return if (leading) spring(dampingRatio = 0.85f, stiffness = 700f)
+                else spring(dampingRatio = 0.68f, stiffness = 220f)
+            }
+            launch { l.animateTo(target, spec(to.left - from.left, dcx)) }
+            launch { r.animateTo(target, spec(to.right - from.right, dcx)) }
+            launch { t.animateTo(target, spec(to.top - from.top, dcy)) }
+            launch { b.animateTo(target, spec(to.bottom - from.bottom, dcy)) }
+        }
 }
 
 /**

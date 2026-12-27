@@ -31,6 +31,11 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.positionInRoot
+import kotlinx.coroutines.flow.first
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -791,6 +796,49 @@ private fun Reader(
 
     fun leave() = commit(onBack)
 
+    // ---- top bar: markup on/off morphs it like the search bar does (EdgeMorph): the title's glass
+    // becomes [undo redo], ⋯ becomes [markup ⋯] and back, edge by edge; the old content fades out,
+    // the new fades in. 0: settled; 1: morphing (the rows draw no glass, the two capsules are it)
+    var barInk by remember { mutableStateOf(ink.active) }
+    var barPhase by remember { mutableIntStateOf(0) }
+    val normalRects = remember { mutableStateListOf(Rect.Zero, Rect.Zero) } // title, ⋯
+    val inkRects = remember { mutableStateListOf(Rect.Zero, Rect.Zero) } // [undo redo], [markup ⋯]
+    var barFrom by remember { mutableStateOf(listOf(Rect.Zero, Rect.Zero)) }
+    var barOrigin by remember { mutableStateOf(Offset.Zero) }
+    val barMorphs = remember { List(2) { EdgeMorph() } }
+    val barOld = remember { Animatable(0f) }
+    val barNew = remember { Animatable(1f) }
+    val barGlass = remember { Animatable(0f) }
+    fun barTo(i: Int) = (if (barInk) inkRects else normalRects)[i]
+    fun barNow(i: Int) = barMorphs[i].rect(barFrom[i], barTo(i))
+    LaunchedEffect(ink.active) {
+        if (ink.active == barInk) return@LaunchedEffect
+        val morphing = barPhase == 1
+        val from = if (morphing) List(2) { barNow(it) } else (if (barInk) inkRects else normalRects).toList()
+        val oldAlpha = if (morphing) barNew.value else 1f
+        if (from.any { it.width <= 0f }) { barInk = ink.active; barPhase = 0; return@LaunchedEffect }
+        // measured afresh where the new row is laid out now
+        val target = if (ink.active) inkRects else normalRects
+        target[0] = Rect.Zero; target[1] = Rect.Zero
+        barFrom = from
+        barMorphs.forEach { m -> listOf(m.l, m.r, m.t, m.b).forEach { it.snapTo(0f) } }
+        barOld.snapTo(oldAlpha)
+        barNew.snapTo(0f)
+        barGlass.snapTo(1f)
+        barInk = ink.active
+        barPhase = 1
+        snapshotFlow { target.all { it.width > 0f } }.first { it }
+        kotlinx.coroutines.coroutineScope {
+            launch { barOld.animateTo(0f, tween(90)) }
+            val fadeIn = launch { delay(170); barNew.animateTo(1f, tween(160)) }
+            barMorphs.forEachIndexed { i, m -> launch { m.go(1f, from[i], barTo(i), density.density) } }
+            fadeIn.join()
+        }
+        // settled: the capsules are exactly the row's own glass now, so it just takes over (fading
+        // one into the other would put two shadows on top of each other for a moment)
+        barPhase = 0
+    }
+
     // ---- page rotation: written into the PDF (at the next save), with its own undo/redo ----
     val rotUndo = remember(doc) { mutableStateListOf<Pair<Int, Int>>() }
     val rotRedo = remember(doc) { mutableStateListOf<Pair<Int, Int>>() }
@@ -953,29 +1001,41 @@ private fun Reader(
         Scrubber(state, backdrop, style, pageDark = dark, onTap = { if (!searchOpen && !ink.active) chrome = !chrome }, onGrabbed = { scrubbing = it })
 
         // ---- top bar ----
-        AnimatedVisibility(
-            visible = chrome || searchOpen,
-            modifier = Modifier.align(Alignment.TopCenter),
-            enter = fadeIn(tween(180)) + slideInVertically { -it / 2 },
-            exit = fadeOut(tween(160)) + slideOutVertically { -it / 2 },
-        ) {
+        // one row of it: the markup layout or the usual one; [bare]: no glass of its own (see barPhase)
+        @Composable
+        fun TopRow(inkRow: Boolean, bare: Boolean, alpha: () -> Float, blocked: Boolean) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalBareGlass provides bare) {
             Row(
                 Modifier
                     .fillMaxWidth()
                     .windowInsetsPadding(bars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                    .padding(start = 12.dp, end = 12.dp, top = 8.dp),
+                    .padding(start = 12.dp, end = 12.dp, top = 8.dp)
+                    .then(
+                        // the row on its way out takes no taps
+                        if (blocked) Modifier.pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.forEach { it.consume() }
+                            }
+                        } else Modifier,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                GlassIconButton(backdrop, style, Glyphs.Back, ::leave)
+                // the content fades, the glass morphs
+                val fade = Modifier.graphicsLayer { this.alpha = alpha() }
+                // stays as it is through the morph: drawn once, with its own glass, by the row coming in
+                if (blocked) Spacer(Modifier.size(BarHeight))
+                else androidx.compose.runtime.CompositionLocalProvider(LocalBareGlass provides false) {
+                    GlassIconButton(backdrop, style, Glyphs.Back, ::leave)
+                }
                 Spacer(Modifier.width(10.dp))
-                if (ink.active) {
+                if (inkRow) {
                     Spacer(Modifier.weight(1f))
-                    GlassToolbar(backdrop, style) {
+                    GlassToolbar(backdrop, style, Modifier.onGloballyPositioned { inkRects[0] = it.boundsInRoot() }.then(fade)) {
                         ToolbarItem(style, Glyphs.Undo, ink::undo, enabled = ink.canUndo)
                         ToolbarItem(style, Glyphs.Redo, ink::redo, enabled = ink.canRedo)
                     }
                     Spacer(Modifier.width(10.dp))
-                    GlassToolbar(backdrop, style) {
+                    GlassToolbar(backdrop, style, Modifier.onGloballyPositioned { inkRects[1] = it.boundsInRoot() }.then(fade)) {
                         // Blue pen: markup is on; tap to finish (saves into the PDF).
                         ToolbarItem(style, Glyphs.Markup, ::exitInk, active = true)
                         ToolbarItem(style, Glyphs.More, { menuOpen = true })
@@ -987,7 +1047,9 @@ private fun Reader(
                         backdrop, style,
                         Modifier
                             .height(BarHeight)
-                            .onSizeChanged { titleSize = it },
+                            .onSizeChanged { titleSize = it }
+                            .onGloballyPositioned { normalRects[0] = it.boundsInRoot() }
+                            .then(fade),
                         onClick = { titleMenuOpen = true },
                     ) {
                         Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1007,11 +1069,47 @@ private fun Reader(
                     backdrop, style, Glyphs.More, { menuOpen = true },
                     // Hands over to the menu that grows out of it.
                     // alpha per draw call: an offscreen layer would cut its shadow off at a square
-                    Modifier.graphicsLayer {
-                        alpha = 1f - (menuAnim.value * 5f).coerceIn(0f, 1f)
-                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                    },
+                    Modifier
+                        .onGloballyPositioned { normalRects[1] = it.boundsInRoot() }
+                        .graphicsLayer {
+                            this.alpha = alpha() * (1f - (menuAnim.value * 5f).coerceIn(0f, 1f))
+                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                        },
                 )
+                }
+            }
+            }
+        }
+        AnimatedVisibility(
+            visible = chrome || searchOpen,
+            modifier = Modifier.align(Alignment.TopCenter),
+            enter = fadeIn(tween(180)) + slideInVertically { -it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically { -it / 2 },
+        ) {
+            Box(Modifier.fillMaxWidth().onGloballyPositioned { barOrigin = it.positionInRoot() }) {
+                // the morphing glass, under the rows: their content goes over it
+                if (barPhase != 0) for (i in 0 until 2) {
+                    Box(
+                        Modifier
+                            .layout { measurable, _ ->
+                                val rc = barNow(i).translate(-barOrigin)
+                                val w = rc.width.roundToInt().coerceAtLeast(1)
+                                val h = rc.height.roundToInt().coerceAtLeast(1)
+                                val pl = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
+                                layout(w, h) { pl.place(rc.left.roundToInt(), rc.top.roundToInt()) }
+                            }
+                            .graphicsLayer {
+                                alpha = barGlass.value
+                                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                            }
+                            .glass(backdrop, style, CapsuleShape),
+                    )
+                }
+                if (barPhase == 1) {
+                    TopRow(!barInk, bare = true, alpha = { barOld.value }, blocked = true)
+                    TopRow(barInk, bare = true, alpha = { barNew.value }, blocked = false)
+                } else {
+                    TopRow(barInk, bare = false, alpha = { 1f }, blocked = false)
                 }
             }
         }
@@ -1093,7 +1191,9 @@ private fun Reader(
                         .align(Alignment.TopEnd)
                         .windowInsetsPadding(bars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                         .padding(top = 8.dp + BarHeight + MenuGap, end = 12.dp)
-                        .width(250.dp)
+                        // only as wide as its longest row, like the browser's menus
+                        .width(androidx.compose.foundation.layout.IntrinsicSize.Max)
+                        .widthIn(min = 190.dp, max = 280.dp)
                         .onSizeChanged { menuSize = it }
                         // iOS 26 style: the "…" button itself swells into the menu (and shrinks back).
                         .glassPanel(
@@ -1519,7 +1619,7 @@ internal fun MenuRow(
         Modifier
             .fillMaxWidth()
             .height(46.dp)
-            .then(if (enabled) Modifier.pressable(style.press, insetX = 6.dp, insetY = 1.dp, onClick = onClick) else Modifier)
+            .then(if (enabled) Modifier.pillPress(style.dark, insetX = 6.dp, insetY = 1.dp, onClick = onClick) else Modifier)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1546,7 +1646,7 @@ private fun MenuHalf(
     val a = if (enabled) 1f else 0.3f
     Column(
         modifier
-            .then(if (enabled) Modifier.pressable(style.press, panelShape(16.dp), onClick = onClick) else Modifier)
+            .then(if (enabled) Modifier.pressable(if (style.dark) Color(0x57FFFFFF) else Color(0x38000000), panelShape(16.dp), onClick = onClick) else Modifier)
             .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

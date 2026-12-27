@@ -231,6 +231,7 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
     var renameFor by remember { mutableStateOf<RecentFile?>(null) }
     var deleteFor by remember { mutableStateOf<RecentFile?>(null) }
     var copyFrom by remember { mutableStateOf<RecentFile?>(null) }
+    var settingsOpen by remember { mutableStateOf(false) }
     var rootSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     var menuSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     val copier = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { dest ->
@@ -270,7 +271,10 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 28.dp),
         ) {
-            Txt(stringResource(R.string.app_name), style.content, size = 34.sp, weight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Txt(stringResource(R.string.app_name), style.content, Modifier.weight(1f), size = 34.sp, weight = FontWeight.Bold)
+                GlassIconButton(backdrop, style, Glyphs.Gear, { settingsOpen = true }, size = 46.dp)
+            }
             Spacer(Modifier.height(24.dp))
             GlassBox(
                 backdrop, style,
@@ -398,6 +402,15 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                     onCancel = { deleteFor = null },
                 )
             }
+        }
+
+        // ---- settings: pushed in from the right, as in Glass Browser ----
+        androidx.compose.animation.AnimatedVisibility(
+            visible = settingsOpen,
+            enter = androidx.compose.animation.slideInHorizontally(tween(300)) { it } + androidx.compose.animation.fadeIn(tween(200)),
+            exit = androidx.compose.animation.slideOutHorizontally(tween(300)) { it } + androidx.compose.animation.fadeOut(tween(200)),
+        ) {
+            SettingsScreen(prefs, style.dark, onClose = { settingsOpen = false })
         }
     }
 }
