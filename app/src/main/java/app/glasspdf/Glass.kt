@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.padding
@@ -469,7 +471,7 @@ fun Modifier.pressable(
 @Composable
 fun StatusBarGlass(backdrop: LayerBackdrop, tint: Color, visible: Boolean, modifier: Modifier = Modifier) {
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val inset = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(density)
+    val inset = WindowInsets.statusBars.getTop(density)
     // the inset drops to 0 the moment the bar hides: keep the last height while fading out
     var barPx by remember { androidx.compose.runtime.mutableIntStateOf(inset) }
     if (inset > 0) barPx = inset
