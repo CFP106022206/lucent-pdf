@@ -402,25 +402,40 @@ fun ToolbarItem(
     val alpha by animateFloatAsState(if (!enabled) 0.3f else if (pressed) 0.45f else 1f, label = "itemPress")
     val glow = LocalGlassGlow.current
     var at by remember { androidx.compose.runtime.mutableStateOf(Rect.Zero) }
+    // like the address bar's icons: a soft light around the finger that follows it, not cut off at
+    // the item's edges (so it can spill a little into the neighbour, as on iOS)
+    var finger by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Unspecified) }
+    val spot = with(androidx.compose.ui.platform.LocalDensity.current) { 50.dp.toPx() }
     androidx.compose.runtime.LaunchedEffect(pressed) {
-        if (pressed && glow != null) {
-            // its own part of the toolbar, top to bottom, out to the glass's end for the first and
-            // last item (like ‹ ›), not a box inside the capsule
-            val r = at.translate(-glow.rect.topLeft)
-            val edge = glow.rect.height * 0.3f
-            glow.clip = Rect(
-                if (r.left < edge) 0f else r.left,
-                0f,
-                if (glow.rect.width - r.right < edge) glow.rect.width else r.right,
-                glow.rect.height,
-            )
+        if (glow == null) return@LaunchedEffect
+        if (pressed) {
+            glow.clip = null
+            glow.spot = spot
         }
-        glow?.follow(pressed, at.center - glow.rect.topLeft)
+        val c = if (finger.isSpecified) finger else at.center - glow.rect.topLeft
+        glow.follow(pressed, c)
     }
     Box(
         Modifier
             .onGloballyPositioned { at = it.boundsInRoot() }
             .size(width = 52.dp, height = 50.dp)
+            .pointerInput(glow) {
+                if (glow == null) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    // in the toolbar glass's own coordinates
+                    val origin = at.topLeft - glow.rect.topLeft
+                    finger = origin + down.position
+                    if (glow.level.value > 0f && pressed) glow.center = finger
+                    while (true) {
+                        val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) break
+                        finger = origin + ch.position
+                        if (pressed) glow.center = finger
+                    }
+                }
+            }
             .clickable(interaction, indication = null, enabled = enabled, onClick = { glow?.tapped = true; onClick() }),
         contentAlignment = Alignment.Center,
     ) {
