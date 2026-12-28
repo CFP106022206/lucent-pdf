@@ -305,7 +305,7 @@ fun Modifier.trackLens(
             setFloatUniform("size", size.width, size.height)
             setFloatUniform("offset", -padding, -padding)
             setFloatUniform("rimHeight", size.height * RimShare)
-            setFloatUniform("amount", size.height * PullShare * mx * l, size.height * PullShare * my * l)
+            setFloatUniform("amount", size.height * TrackPullShare * mx * l, size.height * TrackPullShare * my * l)
             setFloatUniform("tint", 0f)
             setFloatUniform("innerOffset", 0f, 0f)
             setFloatUniform("innerBlur", 1f)
@@ -405,6 +405,8 @@ private const val MinifyY = 0.8f
  */
 private const val RimShare = 0.245f
 private const val PullShare = 0.5f
+/** The same for [trackLens]: less (a wide, flat thumb would pull in too much of what lies round it). */
+private const val TrackPullShare = 0.32f
 /** White over what is seen through it (screen blend: lifts the dark, keeps the colour). */
 private const val LensTint = 0.08f
 

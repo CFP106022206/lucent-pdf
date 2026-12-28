@@ -69,7 +69,7 @@ data class GlassStyle(
     val separator: Color,
 ) {
     /** Fill shown under a pressed row or button (as the browser's). */
-    val press: Color get() = if (dark) Color(0x3DFFFFFF) else Color(0x24000000)
+    val press: Color get() = if (dark) Color(0x29FFFFFF) else Color(0x18000000)
 
     /** Fill that stays: the track of a switch, a selected tool, a button's own capsule. */
     val well: Color get() = if (dark) Color(0x26FFFFFF) else Color(0x16000000)
