@@ -228,7 +228,7 @@ private fun Cell(c: Palette, it: Item, first: Boolean) {
         ) {
             if (it.icon != null) {
                 Box(
-                    Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).background(it.tile ?: c.blue),
+                    Modifier.size(30.dp).clip(iconShape(30.dp)).background(it.tile ?: c.blue),
                     contentAlignment = Alignment.Center,
                 ) { Glyph(it.icon, Color.White, size = 19.dp) }
                 Spacer(Modifier.width(14.dp))

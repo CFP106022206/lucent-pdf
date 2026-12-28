@@ -340,6 +340,12 @@ fun Modifier.glassPanel(
 
 fun panelShape(radius: Dp = 28.dp): Shape = RoundedRectangle(radius)
 
+/**
+ * Icon tiles (settings rows, site and extension icons): iOS's app-icon corner, 22.37 % of the
+ * side, continuous (as measured on the iOS Settings list).
+ */
+fun iconShape(size: Dp): Shape = RoundedRectangle(size * 0.2237f)
+
 /** Round glass button that swells a little while pressed. */
 @Composable
 fun GlassIconButton(
