@@ -349,6 +349,25 @@ fun InkColorPanel(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Txt(title, style.content, size = 15.sp, weight = FontWeight.SemiBold)
+        ColorPicker(style, color, mode, onMode, under, onPick = onPick)
+    }
+}
+
+/**
+ * The colour chooser on its own (shared: the markup palette, the browser's 主题颜色): 常用色 /
+ * 光谱 / 滑块 tabs over one fixed-height area. [under] is what the tab switch's lens looks at.
+ */
+@Composable
+fun ColorPicker(
+    style: GlassStyle,
+    color: Int,
+    mode: Int,
+    onMode: (Int) -> Unit,
+    under: com.kyant.backdrop.Backdrop? = null,
+    modifier: Modifier = Modifier,
+    onPick: (Int) -> Unit,
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Segmented(style, listOf("常用色", "光谱", "滑块"), mode, under, onMode)
         Box(Modifier.fillMaxWidth().height(ColorTabH)) {
             when (mode) {
