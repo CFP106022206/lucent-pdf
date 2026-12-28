@@ -30,7 +30,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.scale
 import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.runtimeShaderEffect
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.highlight.HighlightStyle
+import com.kyant.backdrop.shadow.Shadow
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -41,12 +48,13 @@ import kotlin.math.roundToInt
 
 /*
  * Shared design: this file is the same in 流璃 and 流璃PDF but for its package line. It needs
- * only GlassStyle, CapsuleShape and Modifier.glassThumb from Glass.kt (the same in both).
+ * only CapsuleShape from Glass.kt (the same in both).
  */
 
 /**
  * On / off switch, iOS 26: a white pill in a capsule track (63 × 28 dp). Pressed, the pill swells
- * into a clear glass lens, taller than the track, the track seen magnified through it; it slides
+ * into a clear glass lens, taller than the track, the track seen shrunk through it (so more of the
+ * clear glass itself shows, as on iOS); it slides
  * across (under the finger if dragged, rubber-banding past the ends) while the track turns to
  * [onColor], and once there shrinks back into the pill.
  *
@@ -64,13 +72,14 @@ fun GlassSwitch(
     onColor: Color = if (dark) Color(0xFF30D158) else Color(0xFF34C759),
     offColor: Color = if (dark) Color(0x5C787880) else Color(0x29787880),
     enabled: Boolean = true,
+    /** The colour the switch sits on (iOS's grouped cell by default): the lens shows it round the shrunk track. */
+    surface: Color = if (dark) Color(0xFF1C1C1E) else Color.White,
     under: Backdrop? = null,
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val track = rememberLayerBackdrop()
     val behind = if (under != null) rememberCombinedBackdrop(under, track) else track
-    val style = GlassStyle.of(dark, readable = false)
     /** Thumb: 0 off … 1 on (a little past either while dragged). */
     val pos = remember { Animatable(if (on) 1f else 0f) }
     /** 0 = the white pill, 1 = the glass lens. */
@@ -172,29 +181,103 @@ fun GlassSwitch(
                 .drawBehind { drawRect(Color.White) },
         )
         if (lift.value > 0.01f) {
-            Box(
-                Modifier
-                    .offset(thumbAt)
-                    .size(ThumbW, ThumbH)
-                    .glassThumb(
-                        behind, style,
-                        alpha = { (lift.value * 1.4f).coerceIn(0f, 1f) },
-                        scaleX = { 1f + (LensX - 1f) * lift.value },
-                        scaleY = { 1f + (LensY - 1f) * lift.value },
-                    ),
-            )
+            // the lens, at its full size, centred on the thumb (it grows out of the pill)
+            val lensAt: androidx.compose.ui.unit.Density.() -> IntOffset = {
+                val cx = padPx + pos.value * travelPx + ThumbW.toPx() / 2f
+                val cy = padPx + ThumbH.toPx() / 2f
+                IntOffset((cx - LensW.toPx() / 2f).roundToInt(), (cy - LensH.toPx() / 2f).roundToInt())
+            }
+            Box(Modifier.offset(lensAt).size(LensW, LensH).switchLens(behind, dark, surface) { lift.value })
         }
     }
 }
+
+/**
+ * The switch's lens, unlike the buttons' glass: what is under it is shrunk in the middle (so more of
+ * the clear glass itself shows), and the rim magnifies instead of squeezing — a band round the edge
+ * shows a stretched slice of what lies just inside it. [lift] 0..1 grows it out of the pill.
+ */
+private fun Modifier.switchLens(backdrop: Backdrop, dark: Boolean, surface: Color, lift: () -> Float): Modifier = drawBackdrop(
+    backdrop = backdrop,
+    shape = { CapsuleShape },
+    effects = {
+        runtimeShaderEffect("GlassSwitchLens", LensShader, "content") {
+            setFloatUniform("size", size.width, size.height)
+            setFloatUniform("offset", -padding, -padding)
+            setFloatUniform("rim", size.height * RimShare)
+            setFloatUniform("edgeSlope", EdgeSlope)
+        }
+    },
+    highlight = { LensRim },
+    shadow = { Shadow(radius = 14.dp, color = Color.Black.copy(alpha = if (dark) 0.35f else 0.14f)) },
+    layerBlock = {
+        val l = lift()
+        alpha = (l * 1.4f).coerceIn(0f, 1f)
+        scaleX = lensScaleX(l)
+        scaleY = lensScaleY(l)
+        compositingStrategy = CompositingStrategy.ModulateAlpha
+    },
+    onDrawBackdrop = { draw ->
+        // round the shrunk track: what it sits on
+        drawRect(surface)
+        val l = lift()
+        val m = 1f + (Minify - 1f) * l
+        // undo the layer's growing, then shrink
+        scale(m / lensScaleX(l), m / lensScaleY(l), center) { draw() }
+    },
+)
+
+private fun lensScaleX(l: Float) = ThumbW / LensW + (1f - ThumbW / LensW) * l
+private fun lensScaleY(l: Float) = ThumbH / LensH + (1f - ThumbH / LensH) * l
+
+private val LensRim = Highlight(
+    width = 0.8.dp,
+    blurRadius = 0.6.dp,
+    alpha = 0.6f,
+    style = HighlightStyle.Default(color = Color.White.copy(alpha = 0.5f), angle = 90f, falloff = 2f),
+)
+
+/**
+ * Rim that magnifies (a capsule, wider than tall): a pixel [e] from the edge, within the rim, shows
+ * what is a little further in, so that the band is stretched — not at all where the rim begins,
+ * [edgeSlope] times (< 1: magnified) at the very edge, smoothly in between.
+ */
+private const val LensShader = """
+uniform shader content;
+uniform float2 size;
+uniform float2 offset;
+uniform float rim;
+uniform float edgeSlope;
+
+half4 main(float2 coord) {
+    float2 h = size * 0.5;
+    float2 p = coord + offset - h;
+    float r = h.y;
+    float a = max(h.x - r, 0.0);
+    float2 q = float2(sign(p.x) * max(abs(p.x) - a, 0.0), p.y);
+    float len = length(q);
+    float e = r - len;
+    if (e >= rim || len < 0.0001) return content.eval(coord);
+    float t = (rim - max(e, 0.0)) / rim;
+    float se = rim - rim * (t - (1.0 - edgeSlope) * t * t * 0.5);
+    float2 n = q / len;
+    return content.eval(coord + n * (e - se));
+}
+"""
 
 private val TrackW = 63.dp
 private val TrackH = 28.dp
 private val Pad = 2.dp
 private val ThumbW = 37.dp
 private val ThumbH = 24.dp
-/** The lens against the pill: about 56 × 38 dp, standing out of the track above and below. */
-private const val LensX = 1.5f
-private const val LensY = 1.58f
+/** The lens: standing out of the track above and below. */
+private val LensW = 56.dp
+private val LensH = 38.dp
+/** What the lens shows, against the real thing: shrunk, as iOS's. */
+private const val Minify = 0.7f
+/** The magnifying rim: its width (share of the lens's height) and how stretched it is at the very edge. */
+private const val RimShare = 0.34f
+private const val EdgeSlope = 0.3f
 
 private val Swell = spring<Float>(dampingRatio = 0.62f, stiffness = 600f)
 private val Travel = spring<Float>(dampingRatio = 0.68f, stiffness = 420f)
