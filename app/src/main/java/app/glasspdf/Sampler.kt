@@ -22,7 +22,7 @@ class ContentSampler {
         if (!s.isReady || rect.isEmpty) return null
         val z = s.zoom
         val ox = s.offX
-        val oy = s.offY
+        val oy = s.shownOffY
         s.layoutVersion
         var sum = 0f
         var n = 0

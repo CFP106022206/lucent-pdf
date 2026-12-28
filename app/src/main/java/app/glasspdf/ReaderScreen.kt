@@ -957,9 +957,9 @@ private fun Reader(
             onLongPress = { pos ->
                 if (!ink.active && state.isReady) scope.launch {
                     val z = state.zoom
-                    val p = state.pageAtDocY((pos.y + state.offY) / z)
+                    val p = state.pageAtDocY((pos.y + state.shownOffY) / z)
                     val left = state.margin * z - state.offX
-                    val top = state.tops[p] * z - state.offY
+                    val top = state.tops[p] * z - state.shownOffY
                     val x = (pos.x - left) / (state.pageW * z / state.ptsW(p))
                     val y = (pos.y - top) / (state.heights[p] * z / state.ptsH(p))
                     if (x in 0f..state.ptsW(p) && y in 0f..state.ptsH(p) && selector.selectWord(p, x, y)) {
@@ -1374,7 +1374,7 @@ private fun Reader(
                         val sx = state.pageW * z / state.ptsW(p)
                         val sy = state.heights[p] * z / state.ptsH(p)
                         val left = state.margin * z - state.offX
-                        val top = state.tops[p] * z - state.offY
+                        val top = state.tops[p] * z - state.shownOffY
                         val gap = 14.dp.toPx()
                         val bw = selBarSize.width.toFloat()
                         val bh = selBarSize.height.toFloat()

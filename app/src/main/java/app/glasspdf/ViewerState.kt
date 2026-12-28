@@ -42,6 +42,9 @@ class ViewerState(val pageCount: Int, firstPageW: Float, firstPageH: Float) {
      */
     var bounce by mutableFloatStateOf(0f)
 
+    /** offY as the pages are drawn (with the bounce): for anything placed on them or touching them. */
+    val shownOffY: Float get() = offY - bounce
+
     /** Bumped whenever the arrays below change, so draw code re-reads them. */
     var layoutVersion by mutableIntStateOf(0); private set
     var pageW = 0f; private set

@@ -585,7 +585,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
         fun toPage(pos: Offset, p: Int): Offset {
             val z = state.zoom
             val left = state.margin * z - state.offX
-            val top = state.tops[p] * z - state.offY
+            val top = state.tops[p] * z - state.shownOffY
             val x = (pos.x - left) / (state.pageW * z / state.ptsW(p))
             val y = (pos.y - top) / (state.heights[p] * z / state.ptsH(p))
             return Offset(x.coerceIn(0f, state.ptsW(p)), y.coerceIn(0f, state.ptsH(p)))
@@ -593,9 +593,9 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
 
         run {
             val z = state.zoom
-            val p = state.pageAtDocY((down.position.y + state.offY) / z)
+            val p = state.pageAtDocY((down.position.y + state.shownOffY) / z)
             val left = state.margin * z - state.offX
-            val top = state.tops[p] * z - state.offY
+            val top = state.tops[p] * z - state.shownOffY
             val inside = down.position.x in left..(left + state.pageW * z) &&
                 down.position.y in top..(top + state.heights[p] * z)
             if (inside) {
