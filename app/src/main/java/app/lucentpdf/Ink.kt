@@ -1,4 +1,4 @@
-package app.glasspdf
+package app.lucentpdf
 
 import android.graphics.BlendMode
 import android.graphics.Canvas

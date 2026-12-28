@@ -1,4 +1,4 @@
-package app.glasspdf
+package app.lucentpdf
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement

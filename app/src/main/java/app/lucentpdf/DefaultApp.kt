@@ -1,4 +1,4 @@
-package app.glasspdf
+package app.lucentpdf
 
 import android.content.ContentProvider
 import android.content.ContentValues

@@ -1,4 +1,4 @@
-package app.glasspdf
+package app.lucentpdf
 
 import kotlin.math.PI
 import kotlin.math.abs

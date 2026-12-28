@@ -28,7 +28,8 @@
 | `LucentPDF-N.apk` | 有 Google Play 服务的手机 | 由 Play 服务下载一次，不占安装包 |
 | `LucentPDF-N-full.apk` | 没有 Google 服务的手机 | 打包在 APK 里（只含 arm64-v8a），体积更大 |
 
-两个版本的包名都是 `app.glasspdf`，签名相同，可以互相覆盖安装。
+两个版本的包名都是 `app.lucentpdf`，签名相同，可以互相覆盖安装。
+v0.1.0 和 v0.1.1 用的是旧包名 `app.glasspdf`，之后的版本不能覆盖安装它，需要先卸载旧版。
 
 **系统要求：Android 15 及以上**（`minSdk 35`）。开发和日常测试都在 Android 17（小米 17 / HyperOS）上进行；Android 15、16 能安装，但没有实机测过。
 
@@ -123,15 +124,15 @@
 
 ## 技术实现
 
-- **渲染**：`android.graphics.pdf.PdfRenderer`，即系统内置的 pdfium。它自带文字搜索（`Page.searchText`）和页面对象编辑（`android.graphics.pdf.component`）。标注（图章批注 + 路径对象）、去限制都直接用它写回 PDF；旋转由 [`PdfRotate.java`](app/src/main/java/app/glasspdf/PdfRotate.java) 以增量更新写入
+- **渲染**：`android.graphics.pdf.PdfRenderer`，即系统内置的 pdfium。它自带文字搜索（`Page.searchText`）和页面对象编辑（`android.graphics.pdf.component`）。标注（图章批注 + 路径对象）、去限制都直接用它写回 PDF；旋转由 [`PdfRotate.java`](app/src/main/java/app/lucentpdf/PdfRotate.java) 以增量更新写入
 - **界面**：Jetpack Compose，只用 foundation 和 ui，没有引入 Material 库。图标都是自己画的细线矢量图
 - **液态玻璃**：[Kyant0/AndroidLiquidGlass（backdrop）](https://github.com/Kyant0/AndroidLiquidGlass)
   - 用 RuntimeShader 实时做透镜折射、模糊、色散和鲜艳度，每帧跟着页面内容更新
   - 分段控件滑块和文字放大镜是不加模糊的透明玻璃，只折射边缘
-  - 菜单从按钮变形展开；放大镜和标注小球拖动时有拖尾拉伸和撞边回弹（[`Jelly.kt`](app/src/main/java/app/glasspdf/Jelly.kt)）
-- **文字识别**：Google ML Kit Text Recognition（中文模型，同时识别拉丁字母）。识别引擎抽象为 `OcrEngine` 接口（[`Ocr.kt`](app/src/main/java/app/glasspdf/Ocr.kt)），以后可以换成更强的模型
+  - 菜单从按钮变形展开；放大镜和标注小球拖动时有拖尾拉伸和撞边回弹（[`Jelly.kt`](app/src/main/java/app/lucentpdf/Jelly.kt)）
+- **文字识别**：Google ML Kit Text Recognition（中文模型，同时识别拉丁字母）。识别引擎抽象为 `OcrEngine` 接口（[`Ocr.kt`](app/src/main/java/app/lucentpdf/Ocr.kt)），以后可以换成更强的模型
 - **内存**：每页按屏幕宽度渲染一张底图（LRU 缓存，上限约 160 MB，只保留可见页附近的）。放大时只额外渲染屏幕可见的那一块
-- **加密**：[`PdfEncryptor.java`](app/src/main/java/app/glasspdf/PdfEncryptor.java) 是一个不依赖第三方库的 PDF 解析和重写器，用来写 AES-256 加密
+- **加密**：[`PdfEncryptor.java`](app/src/main/java/app/lucentpdf/PdfEncryptor.java) 是一个不依赖第三方库的 PDF 解析和重写器，用来写 AES-256 加密
 - **应用图标**：由 [`tools/make_icon.py`](tools/make_icon.py) 渲染生成（Python + NumPy + Pillow。字体用 macOS 自带的 SF Rounded，其他系统会改用别的粗体字体，结果会和仓库里的图标略有不同）
 
 ## 编译

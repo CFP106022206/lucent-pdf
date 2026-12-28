@@ -1,4 +1,4 @@
-package app.glasspdf
+package app.lucentpdf
 
 import android.content.Context
 import android.content.res.Configuration
@@ -13,6 +13,7 @@ internal var readableGlass by androidx.compose.runtime.mutableStateOf(false)
 data class RecentFile(val uri: Uri, val name: String, val size: Long = -1)
 
 class Prefs(context: Context) {
+    // the file keeps the app's first name: the browser's copy reads the same one
     private val sp = context.getSharedPreferences("glasspdf", Context.MODE_PRIVATE)
     private val systemDark =
         (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES

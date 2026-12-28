@@ -1,4 +1,4 @@
-package app.glasspdf
+package app.lucentpdf
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring

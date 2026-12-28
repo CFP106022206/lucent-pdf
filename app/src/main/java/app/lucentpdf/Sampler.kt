@@ -1,4 +1,4 @@
-package app.glasspdf
+package app.lucentpdf
 
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.geometry.Rect

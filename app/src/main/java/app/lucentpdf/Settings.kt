@@ -1,4 +1,4 @@
-package app.glasspdf
+package app.lucentpdf
 
 import android.app.LocaleManager
 import android.os.LocaleList

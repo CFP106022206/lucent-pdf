@@ -1,4 +1,4 @@
-package app.glasspdf
+package app.lucentpdf
 
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.Animatable

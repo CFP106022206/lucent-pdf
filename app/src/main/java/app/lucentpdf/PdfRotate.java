@@ -1,4 +1,4 @@
-package app.glasspdf;
+package app.lucentpdf;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -9,15 +9,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
-import app.glasspdf.PdfEncryptor.Arr;
-import app.glasspdf.PdfEncryptor.Dict;
-import app.glasspdf.PdfEncryptor.Indirect;
-import app.glasspdf.PdfEncryptor.Name;
-import app.glasspdf.PdfEncryptor.Num;
-import app.glasspdf.PdfEncryptor.Obj;
-import app.glasspdf.PdfEncryptor.Parser;
-import app.glasspdf.PdfEncryptor.Ref;
-import app.glasspdf.PdfEncryptor.Writer;
+import app.lucentpdf.PdfEncryptor.Arr;
+import app.lucentpdf.PdfEncryptor.Dict;
+import app.lucentpdf.PdfEncryptor.Indirect;
+import app.lucentpdf.PdfEncryptor.Name;
+import app.lucentpdf.PdfEncryptor.Num;
+import app.lucentpdf.PdfEncryptor.Obj;
+import app.lucentpdf.PdfEncryptor.Parser;
+import app.lucentpdf.PdfEncryptor.Ref;
+import app.lucentpdf.PdfEncryptor.Writer;
 
 /**
  * Turns pages by setting their /Rotate, written as an incremental update: the original bytes stay

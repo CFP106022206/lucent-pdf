@@ -1,4 +1,4 @@
-package app.glasspdf
+package app.lucentpdf
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.animateDpAsState
