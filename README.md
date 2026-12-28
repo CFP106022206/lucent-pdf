@@ -1,9 +1,21 @@
 # 流璃PDF
 
-轻量的 Android PDF 阅读器，界面仿 iOS 26 的「液态玻璃」。按钮和菜单悬浮在页面上，透过它们能看到实时折射的页面内容，尽量不挡视线。
-渲染用系统自带的 PDF 引擎，APK 里不带原生 PDF 库，安装包只有几 MB。
+为手机屏幕做的 Android PDF 阅读器：界面尽量不挡页面。
 
-*A lightweight Android PDF reader with an iOS 26–style liquid-glass interface: reading, search, text selection, offline OCR, markup that is written into the PDF, page rotation, password protection. Uses the platform PdfRenderer, so the APK carries no native PDF library. UI in English, Simplified Chinese and Traditional Chinese.*
+*A lightweight Android PDF reader built so the interface stays out of the page's way. Pages fill the screen, the controls float over them in iOS 26–style liquid glass, and one tap hides everything, system bars included. Reading, search, text selection, offline OCR, markup written into the PDF, page rotation, password protection. Uses the platform PdfRenderer, so the APK carries no native PDF library (about 4 MB; 17 MB with the bundled OCR model). UI in English, Simplified Chinese and Traditional Chinese.*
+
+## 为什么做这个
+
+手机屏幕就这么大。常见的 Android PDF 阅读器在页面上下各放一条工具栏，有的还挤着广告和会员入口，留给页面的地方不多，读一整页常常要来回拖。
+我想要的是：页面铺满屏幕，按钮只在需要时出现，出现时也不挡住内容。我自己也用 iPhone 和 iPad，所以界面用了和 iOS 26 一样的液态玻璃。找了一圈，没找到一个只专注 PDF、又同时做到这几点、还足够轻量的阅读器，于是自己写了一个。
+
+下面这些设计都是从这个目的来的：
+
+- **页面优先**：页面左右只留 4dp 边距。顶部和底部的按钮悬浮在页面上，页面从它们下面滚过。单击页面，按钮连同系统状态栏、导航栏一起隐藏，整块屏幕都是页面
+- **挡住了也看得见**：按钮和菜单是液态玻璃，透过它们能看到实时折射的页面内容。滚动条只在滚动时出现
+- **轻量**：渲染用系统自带的 PDF 引擎，APK 里不带原生 PDF 库；界面只用 Compose 基础库，不引入 Material。安装包约 4 MB（内置识别模型的 full 版约 17 MB）
+- **只做 PDF**：不做文件管理、云盘或 Office 套件，功能都围绕「读」和「在页面上写」
+- 没有广告、账号和统计
 
 ## 下载
 
@@ -22,11 +34,11 @@
 
 ### 阅读
 
+- 单击页面：隐藏或显示所有按钮，以及系统状态栏和导航栏（全屏阅读）
 - 连续竖向滚动，双指缩放（最高 8×），双击放大或还原，惯性滑动。滑到头或放大后拖过边缘，有 iOS 式的橡皮筋回弹
 - 放大后停手约 0.1 秒，按屏幕分辨率重绘可见区域，文字始终清晰
-- 单击页面：隐藏或显示所有按钮和状态栏（全屏阅读）
 - 可拖动的滚动条：滚动时出现在右侧，按住约 0.25 秒会震动一下表示抓住，拖动可快速翻到任意位置，旁边显示页码
-- 左上角显示当前页码。顶部标题胶囊显示「文件名 | 页码」，点按出菜单
+- 顶部标题胶囊显示「文件名 | 页码」，点按出菜单
 - 深色背景：反转页面亮度但保留色相（同 iOS），背景变纯黑。界面玻璃跟随系统深浅色，页面是否反转单独开关
 - 记住每个文件上次读到的位置
 - 返回手势回到首页，页面跟着手势向右滑出（预测性返回）
