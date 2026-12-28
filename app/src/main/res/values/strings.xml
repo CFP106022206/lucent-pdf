@@ -1,4 +1,51 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 流璃PDF's own strings (home, settings); the reader's are in reader_strings.xml. -->
 <resources>
-    <string name="app_name">流璃PDF</string>
+    <string name="app_name">Glass PDF</string>
+
+    <!-- home -->
+    <string name="open_pdf">Open PDF File</string>
+    <string name="recent">Recent</string>
+    <string name="file_gone">This file is no longer available</string>
+    <string name="file_copied">Copy saved</string>
+    <string name="copy_failed">Couldn’t copy: %1$s</string>
+    <string name="deleted">Deleted</string>
+    <string name="delete_not_allowed">Can’t delete this file (not allowed in this location)</string>
+    <string name="back">Back</string>
+    <string name="open">Open</string>
+    <string name="password_required">Password Required</string>
+    <string name="password_wrong">Incorrect password. Try again.</string>
+    <string name="password_protected">“%1$s” is password protected.</string>
+
+    <!-- default PDF app -->
+    <string name="probe_file_name">Glass PDF default app test.pdf</string>
+    <string name="probe_title">Glass PDF default app test</string>
+    <string name="probe_body">This file is only used to set the default app. You can close it.</string>
+    <string name="default_set">Glass PDF is now the default PDF reader</string>
+    <string name="default_need_always">To make it the default, choose “Always” in the Open with sheet</string>
+    <string name="cant_open_chooser">Couldn’t open the system’s “Open with” sheet</string>
+    <string name="clear_defaults_hint">Clear its defaults under “Open by default”, then come back</string>
+    <string name="cant_open_app_info">Couldn’t open its app info</string>
+    <string name="bar_other_title">PDFs open in %1$s</string>
+    <string name="bar_other_sub">Tap to clear its default and use Glass PDF</string>
+    <string name="bar_none_title">Set as Default PDF Reader</string>
+    <string name="bar_none_sub">In Open with, choose “Glass PDF” → “Always”</string>
+
+    <!-- settings -->
+    <string name="settings">Settings</string>
+    <string name="done">Done</string>
+    <string name="liquid_glass">Liquid Glass</string>
+    <string name="glass_clear">Clear</string>
+    <string name="glass_tinted">Tinted</string>
+    <string name="glass_footer">Clear: more transparent glass that shows the page behind it. Tinted: more opaque glass, so buttons and text stay legible over pictures and busy colors.</string>
+    <string name="general">General</string>
+    <string name="default_reader">Default PDF Reader</string>
+    <string name="not_set">Not Set</string>
+    <string name="default_footer_other">PDFs now open in “%1$s”. Tap, clear its defaults under “Open by default”, then come back.</string>
+    <string name="default_footer_none">Tap, then in Open with choose “Glass PDF” → “Always”.</string>
+    <string name="language">Language</string>
+    <string name="language_system">System Default</string>
+    <string name="language_footer">You can also change it in the system settings, under the app’s language.</string>
+    <string name="version">Version %1$s</string>
+    <string name="about_footer">Open source under the Apache-2.0 license. Files are opened and saved only on this device, never uploaded.</string>
 </resources>

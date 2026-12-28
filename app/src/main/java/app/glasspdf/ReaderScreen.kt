@@ -33,6 +33,9 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -167,7 +170,7 @@ fun ReaderScreen(uri: Uri, prefs: Prefs, onBack: () -> Unit, onOpenOther: () -> 
             val doc = PdfDoc.open(context, uri, password)
             if (doc.pageCount == 0) {
                 doc.close()
-                Load.Failed("这个 PDF 没有页面")
+                Load.Failed(context.getString(R.string.no_pages))
             } else {
                 val s = doc.pageSizes(0, 1)
                 Load.Ready(doc, s[0], s[1])
@@ -190,7 +193,7 @@ fun ReaderScreen(uri: Uri, prefs: Prefs, onBack: () -> Unit, onOpenOther: () -> 
             Reader(l.doc, l.w0, l.h0, uri, basics, prefs, onBack, onOpenOther, onRenamed)
         }
         is Load.NeedPassword -> PasswordScreen(basics.name, l.wrong, onBack) { password = it }
-        is Load.Failed -> MessageScreen("打不开这个文件", l.message, onBack)
+        is Load.Failed -> MessageScreen(stringResource(R.string.cant_open_file), l.message, onBack)
         Load.Loading -> Box(Modifier.fillMaxSize().background(if (prefs.dark) Color.Black else Color(0xFFDCDCE0)))
     }
 }
@@ -441,20 +444,20 @@ private fun Reader(
             .putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         runCatching { context.startActivity(Intent.createChooser(send, basics.name)) }
-            .onFailure { Toast.makeText(context, "无法分享", Toast.LENGTH_SHORT).show() }
+            .onFailure { Toast.makeText(context, context.getString(R.string.cant_share), Toast.LENGTH_SHORT).show() }
     }
 
     // Save an unrestricted copy (no open password, no permission flags) wherever the user picks.
     val unlockSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { dest ->
         if (dest == null) return@rememberLauncherForActivityResult
-        Toast.makeText(context, "正在另存…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, context.getString(R.string.saving), Toast.LENGTH_SHORT).show()
         scope.launch {
             val ok = runCatching {
                 val out = withContext(Dispatchers.IO) { context.contentResolver.openFileDescriptor(dest, "wt") }
-                    ?: error("无法写入")
+                    ?: error("can't write the file")
                 out.use { doc.writeUnlocked(it) }
             }.isSuccess
-            Toast.makeText(context, if (ok) "已另存无限制副本" else "另存失败", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(if (ok) R.string.saved_unlocked else R.string.save_failed), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -464,7 +467,7 @@ private fun Reader(
         val pw = protectPw
         protectPw = ""
         if (dest == null || pw.isEmpty()) return@rememberLauncherForActivityResult
-        Toast.makeText(context, "正在加密…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, context.getString(R.string.encrypting), Toast.LENGTH_SHORT).show()
         scope.launch {
             val tmp = java.io.File(context.cacheDir, "protect.pdf")
             val err = runCatching {
@@ -475,7 +478,7 @@ private fun Reader(
                 withContext(Dispatchers.Default) {
                     val bytes = tmp.readBytes()
                     tmp.delete()
-                    val out = context.contentResolver.openOutputStream(dest, "wt") ?: error("无法写入")
+                    val out = context.contentResolver.openOutputStream(dest, "wt") ?: error("can't write the file")
                     out.buffered().use { PdfEncryptor.encrypt(bytes, pw, it) }
                 }
             }.exceptionOrNull()
@@ -483,7 +486,8 @@ private fun Reader(
             if (err != null) runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, dest) }
             Toast.makeText(
                 context,
-                if (err == null) "已另存加密副本" else "加密失败" + (err.message?.let { "：$it" } ?: ""),
+                if (err == null) context.getString(R.string.saved_encrypted)
+                else err.message?.let { context.getString(R.string.encrypt_failed_reason, it) } ?: context.getString(R.string.encrypt_failed),
                 Toast.LENGTH_LONG,
             ).show()
         }
@@ -532,7 +536,7 @@ private fun Reader(
                 val todo = order.filter { needsOcr(it) }
                 if (todo.isEmpty()) {
                     val any = (0 until doc.pageCount).any { ocrKind(it) != OcrKind.None }
-                    Toast.makeText(context, if (any) "已全部识别" else "这份文档本身有文字，可直接搜索和拷贝", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, context.getString(if (any) R.string.ocr_all_done else R.string.ocr_not_needed), Toast.LENGTH_SHORT).show()
                     ocrPending = 0
                     return@launch
                 }
@@ -544,13 +548,13 @@ private fun Reader(
                     if (ocrUnsaved >= 5) saveOcr()
                 }
                 ocrPending = 0
-                Toast.makeText(context, "已识别 ${todo.size} 页，现在可以搜索和拷贝文字", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.resources.getQuantityString(R.plurals.ocr_done, todo.size, todo.size), Toast.LENGTH_SHORT).show()
                 if (search.query.isNotBlank()) search.run(search.query, state.currentPage) { jumpTo(it) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 android.util.Log.e("GlassPDF", "OCR failed", e)
-                Toast.makeText(context, "识别失败：" + (e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
+                Toast.makeText(context, context.getString(R.string.ocr_failed, e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
             } finally {
                 ocrWaiting = false
                 withContext(kotlinx.coroutines.NonCancellable) { saveOcr() }
@@ -626,7 +630,7 @@ private fun Reader(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (interactive) toast("标注保存失败：${e.message ?: e.javaClass.simpleName}")
+            if (interactive) toast(context.getString(R.string.markup_save_failed, e.message ?: e.javaClass.simpleName))
             false
         }
     }
@@ -649,12 +653,12 @@ private fun Reader(
                         prefs.replaceRecent(uri, next, name)
                         onRenamed(next)
                     }
-                    .onFailure { toast("无法重命名：${it.message ?: "这个位置不支持"}") }
+                    .onFailure { toast(context.getString(R.string.rename_failed, it.message ?: context.getString(R.string.not_supported_here))) }
             }
         }
     }
 
-    /** Pages as JPEG pictures into Pictures/流璃PDF (with saved markup; no permission needed). */
+    /** Pages as JPEG pictures into Pictures/<app name> (with saved markup; no permission needed). */
     fun exportImages(all: Boolean) {
         if (exportJob?.isActive == true) return
         commit {
@@ -665,6 +669,7 @@ private fun Reader(
                 val base = basics.name.removeSuffix(".pdf").removeSuffix(".PDF")
                 val digits = doc.pageCount.toString().length
                 val cr = context.contentResolver
+                val folder = context.getString(R.string.export_folder)
                 try {
                     for (i in pages) {
                         val sz = doc.pageSizes(i, i + 1)
@@ -674,14 +679,14 @@ private fun Reader(
                         try {
                             withContext(Dispatchers.IO) {
                                 val values = android.content.ContentValues().apply {
-                                    put(MediaStore.Images.Media.DISPLAY_NAME, "${base}_第${(i + 1).toString().padStart(digits, '0')}页.jpg")
+                                    put(MediaStore.Images.Media.DISPLAY_NAME, context.getString(R.string.export_file_name, base, (i + 1).toString().padStart(digits, '0')))
                                     put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                                    put(MediaStore.Images.Media.RELATIVE_PATH, android.os.Environment.DIRECTORY_PICTURES + "/流璃PDF")
+                                    put(MediaStore.Images.Media.RELATIVE_PATH, android.os.Environment.DIRECTORY_PICTURES + "/" + folder)
                                     put(MediaStore.Images.Media.IS_PENDING, 1)
                                 }
-                                val item = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("无法创建图片")
+                                val item = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("can't create the picture")
                                 try {
-                                    (cr.openOutputStream(item) ?: error("无法写入")).use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
+                                    (cr.openOutputStream(item) ?: error("can't write the file")).use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
                                     cr.update(item, android.content.ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
                                 } catch (e: Exception) {
                                     cr.delete(item, null, null)
@@ -693,11 +698,11 @@ private fun Reader(
                         }
                         exportDone++
                     }
-                    toast(if (pages.size == 1) "已导出到 图片/流璃PDF" else "已导出 ${pages.size} 张到 图片/流璃PDF")
+                    toast(if (pages.size == 1) context.getString(R.string.exported_one, folder) else context.resources.getQuantityString(R.plurals.exported_many, pages.size, pages.size, folder))
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    toast("导出失败：${e.message ?: e.javaClass.simpleName}")
+                    toast(context.getString(R.string.export_failed, e.message ?: e.javaClass.simpleName))
                 }
             }
         }
@@ -706,7 +711,7 @@ private fun Reader(
 
     val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { dest ->
         if (dest == null) {
-            toast("标注尚未保存")
+            toast(context.getString(R.string.markup_not_saved))
             afterSave = null
             return@rememberLauncherForActivityResult
         }
@@ -716,7 +721,7 @@ private fun Reader(
     val writeRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         if (r.resultCode == Activity.RESULT_OK) commit(afterSave ?: {})
         else {
-            toast("没有修改权限，标注尚未保存")
+            toast(context.getString(R.string.markup_no_permission))
             afterSave = null
         }
     }
@@ -726,8 +731,8 @@ private fun Reader(
         if (sender != null) {
             writeRequest.launch(IntentSenderRequest.Builder(sender).build())
         } else {
-            toast("无法写回原文件，请选择保存位置")
-            saveAs.launch(basics.name.removeSuffix(".pdf").removeSuffix(".PDF") + "_标注.pdf")
+            toast(context.getString(R.string.markup_choose_location))
+            saveAs.launch(basics.name.removeSuffix(".pdf").removeSuffix(".PDF") + context.getString(R.string.markup_file_suffix) + ".pdf")
         }
     }
 
@@ -862,7 +867,7 @@ private fun Reader(
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    toast("无法旋转：${e.message ?: e.javaClass.simpleName}")
+                    toast(context.getString(R.string.rotate_failed, e.message ?: e.javaClass.simpleName))
                 } finally {
                     rotating = false
                 }
@@ -982,7 +987,7 @@ private fun Reader(
             bottomLimit = size.height - bottomInset - with(density) { (BarGap * 2 + BarHeight).toPx() },
             onCopy = { t ->
                 context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(basics.name, t))
-                Toast.makeText(context, "已拷贝", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.getString(R.string.copied), Toast.LENGTH_SHORT).show()
                 selector.clear()
             },
             onSearch = { t ->
@@ -1220,29 +1225,29 @@ private fun Reader(
                 ) {
                     if (!ink.active && (rotUndo.isNotEmpty() || rotRedo.isNotEmpty())) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
-                            MenuHalf(style, Glyphs.Undo, "撤销", rotUndo.isNotEmpty() && !rotating, Modifier.weight(1f), ::undoRotation)
-                            MenuHalf(style, Glyphs.Redo, "重做", rotRedo.isNotEmpty() && !rotating, Modifier.weight(1f), ::redoRotation)
+                            MenuHalf(style, Glyphs.Undo, stringResource(R.string.undo), rotUndo.isNotEmpty() && !rotating, Modifier.weight(1f), ::undoRotation)
+                            MenuHalf(style, Glyphs.Redo, stringResource(R.string.redo), rotRedo.isNotEmpty() && !rotating, Modifier.weight(1f), ::redoRotation)
                         }
                         MenuDivider(style)
                     }
-                    MenuRow(style, Glyphs.Contrast, "深色背景", checked = dark) { toggleDark() }
+                    MenuRow(style, Glyphs.Contrast, stringResource(R.string.dark_background), checked = dark) { toggleDark() }
                     MenuDivider(style)
-                    MenuRow(style, Glyphs.RotateLeft, "本页向左旋转") { rotatePage(-90) }
-                    MenuRow(style, Glyphs.RotateRight, "本页向右旋转") { rotatePage(90) }
+                    MenuRow(style, Glyphs.RotateLeft, stringResource(R.string.rotate_left)) { rotatePage(-90) }
+                    MenuRow(style, Glyphs.RotateRight, stringResource(R.string.rotate_right)) { rotatePage(90) }
                     MenuDivider(style)
-                    MenuRow(style, Glyphs.GoTo, "前往页面…") { menuOpen = false; gotoOpen = true }
-                    MenuRow(style, Glyphs.Search, "搜索") { menuOpen = false; searchOpen = true }
+                    MenuRow(style, Glyphs.GoTo, stringResource(R.string.go_to_page_menu)) { menuOpen = false; gotoOpen = true }
+                    MenuRow(style, Glyphs.Search, stringResource(R.string.search)) { menuOpen = false; searchOpen = true }
                     if (ocrJob?.isActive == true) {
-                        MenuRow(style, Glyphs.TextScan, "停止识别") { menuOpen = false; ocrJob?.cancel() }
+                        MenuRow(style, Glyphs.TextScan, stringResource(R.string.stop_recognizing)) { menuOpen = false; ocrJob?.cancel() }
                     } else {
-                        MenuRow(style, Glyphs.TextScan, "识别文字") { menuOpen = false; runOcr() }
+                        MenuRow(style, Glyphs.TextScan, stringResource(R.string.recognize_text)) { menuOpen = false; runOcr() }
                     }
                     MenuDivider(style)
                     if (doc.encrypted) {
-                        MenuRow(style, Glyphs.Unlock, "解除限制另存…") { menuOpen = false; saveUnlocked() }
+                        MenuRow(style, Glyphs.Unlock, stringResource(R.string.save_unlocked_menu)) { menuOpen = false; saveUnlocked() }
                     }
-                    MenuRow(style, Glyphs.Lock, "添加密码另存…") { menuOpen = false; protectOpen = true }
-                    MenuRow(style, Glyphs.Folder, "打开其他文件…") { menuOpen = false; onOpenOther() }
+                    MenuRow(style, Glyphs.Lock, stringResource(R.string.save_protected_menu)) { menuOpen = false; protectOpen = true }
+                    MenuRow(style, Glyphs.Folder, stringResource(R.string.open_other_menu)) { menuOpen = false; onOpenOther() }
                 }
             }
         }
@@ -1282,14 +1287,14 @@ private fun Reader(
                         .graphicsLayer { alpha = ((titleAnim.value - 0.45f) / 0.4f).coerceIn(0f, 1f) }
                         .padding(vertical = 6.dp),
                 ) {
-                    MenuRow(style, Glyphs.Info, "文件信息") { titleMenuOpen = false; infoOpen = true }
-                    MenuRow(style, Glyphs.Pencil, "重命名…", enabled = renameCaps.rename) { titleMenuOpen = false; renameOpen = true }
+                    MenuRow(style, Glyphs.Info, stringResource(R.string.file_info)) { titleMenuOpen = false; infoOpen = true }
+                    MenuRow(style, Glyphs.Pencil, stringResource(R.string.rename_menu), enabled = renameCaps.rename) { titleMenuOpen = false; renameOpen = true }
                     MenuDivider(style)
                     if (doc.pageCount > 1) {
-                        MenuRow(style, Glyphs.Image, "本页导出为图片") { titleMenuOpen = false; exportImages(false) }
-                        MenuRow(style, Glyphs.Image, "全部 ${doc.pageCount} 页导出为图片") { titleMenuOpen = false; exportImages(true) }
+                        MenuRow(style, Glyphs.Image, stringResource(R.string.export_page)) { titleMenuOpen = false; exportImages(false) }
+                        MenuRow(style, Glyphs.Image, pluralStringResource(R.plurals.export_all, doc.pageCount, doc.pageCount)) { titleMenuOpen = false; exportImages(true) }
                     } else {
-                        MenuRow(style, Glyphs.Image, "导出为图片") { titleMenuOpen = false; exportImages(false) }
+                        MenuRow(style, Glyphs.Image, stringResource(R.string.export_image)) { titleMenuOpen = false; exportImages(false) }
                     }
                 }
             }
@@ -1318,7 +1323,7 @@ private fun Reader(
         ) {
             GlassBox(backdrop, style, Modifier.height(40.dp)) {
                 Row(Modifier.padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Txt("导出图片 ${minOf(exportDone + 1, exportTotal)}/$exportTotal", style.content, size = 14.sp, weight = FontWeight.Medium)
+                    Txt(stringResource(R.string.export_progress, minOf(exportDone + 1, exportTotal), exportTotal), style.content, size = 14.sp, weight = FontWeight.Medium)
                     Spacer(Modifier.width(6.dp))
                     Box(
                         Modifier.size(32.dp).pressable(style.press) { exportJob?.cancel() },
@@ -1341,7 +1346,7 @@ private fun Reader(
             GlassBox(backdrop, style, Modifier.height(40.dp)) {
                 Row(Modifier.padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Txt(
-                        if (ocrWaiting) "正在下载识别模型…" else "识别文字 ${minOf(ocrDone + 1, ocrTotal)}/$ocrTotal",
+                        if (ocrWaiting) stringResource(R.string.ocr_downloading) else stringResource(R.string.ocr_progress, minOf(ocrDone + 1, ocrTotal), ocrTotal),
                         style.content, size = 14.sp, weight = FontWeight.Medium,
                     )
                     Spacer(Modifier.width(6.dp))
@@ -1438,7 +1443,7 @@ private fun Reader(
         }
         Overlay(colorOpen, { colorOpen = false }, dim = false) { p ->
             InkColorPanel(
-                backdrop, style, ink.tool.label, ink.color(), ink.colorMode, { ink.colorMode = it }, p,
+                backdrop, style, stringResource(ink.tool.label), ink.color(), ink.colorMode, { ink.colorMode = it }, p,
                 Modifier
                     .align(Alignment.BottomEnd)
                     .windowInsetsPadding(WindowInsets.ime.union(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)))
@@ -1452,7 +1457,7 @@ private fun Reader(
         }
         Overlay(selColorOpen, { selColorOpen = false }, dim = false) { p ->
             InkColorPanel(
-                backdrop, style, "颜色", ink.selection.firstOrNull()?.color ?: ink.color(), ink.colorMode, { ink.colorMode = it }, p,
+                backdrop, style, stringResource(R.string.color), ink.selection.firstOrNull()?.color ?: ink.color(), ink.colorMode, { ink.colorMode = it }, p,
                 Modifier
                     .onSizeChanged { selPanelSize = it }
                     .offset {
@@ -1477,12 +1482,12 @@ private fun Reader(
                     .swallowTaps()
                     .padding(vertical = 6.dp),
             ) {
-                MenuRow(style, Glyphs.TextBox, "添加文本") { plusOpen = false; textOpen = true }
-                MenuRow(style, Glyphs.Signature, "添加签名") {
+                MenuRow(style, Glyphs.TextBox, stringResource(R.string.add_text)) { plusOpen = false; textOpen = true }
+                MenuRow(style, Glyphs.Signature, stringResource(R.string.add_signature)) {
                     plusOpen = false
                     if (signatures.isEmpty()) { sigPadInserts = true; sigPadOpen = true } else sigPopOpen = true
                 }
-                MenuRow(style, Glyphs.Shapes, "添加形状") { plusOpen = false; shapeOpen = true }
+                MenuRow(style, Glyphs.Shapes, stringResource(R.string.add_shape)) { plusOpen = false; shapeOpen = true }
             }
         }
 
@@ -1505,7 +1510,7 @@ private fun Reader(
                 onConfirm = { pw ->
                     protectOpen = false
                     protectPw = pw
-                    protectSaver.launch(basics.name.removeSuffix(".pdf").removeSuffix(".PDF") + "_加密.pdf")
+                    protectSaver.launch(basics.name.removeSuffix(".pdf").removeSuffix(".PDF") + context.getString(R.string.protected_file_suffix) + ".pdf")
                 },
                 onCancel = { protectOpen = false },
             )
@@ -1693,9 +1698,9 @@ private fun SearchBar(
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Glyph(Glyphs.TextScan, style.content, size = 18.dp)
                 Spacer(Modifier.width(8.dp))
-                Txt("还有 $pending 页扫描或图片内容未识别", style.content, size = 14.sp, maxLines = 1)
+                Txt(pluralStringResource(R.plurals.ocr_pending, pending, pending), style.content, size = 14.sp, maxLines = 1)
                 Spacer(Modifier.width(8.dp))
-                Txt("识别", Color(0xFF0A84FF), size = 14.sp, weight = FontWeight.SemiBold)
+                Txt(stringResource(R.string.recognize), Color(0xFF0A84FF), size = 14.sp, weight = FontWeight.SemiBold)
             }
         }
     }
@@ -1705,7 +1710,7 @@ private fun SearchBar(
                 Glyph(Glyphs.Search, style.secondary, size = 19.dp)
                 Spacer(Modifier.width(8.dp))
                 Box(Modifier.weight(1f)) {
-                    if (search.query.isEmpty()) Txt("在文档中搜索", style.secondary, size = 17.sp, maxLines = 1)
+                    if (search.query.isEmpty()) Txt(stringResource(R.string.search_placeholder), style.secondary, size = 17.sp, maxLines = 1)
                     BasicTextField(
                         value = search.query,
                         onValueChange = { search.query = it },
@@ -1720,8 +1725,8 @@ private fun SearchBar(
                 val n = search.matches.size
                 val label = when {
                     search.query.isBlank() -> ""
-                    n == 0 && search.running -> "搜索中…"
-                    n == 0 -> "无结果"
+                    n == 0 && search.running -> stringResource(R.string.searching)
+                    n == 0 -> stringResource(R.string.no_results)
                     else -> "${search.current + 1}/$n" + if (search.running) "+" else ""
                 }
                 if (label.isNotEmpty()) {
@@ -1760,19 +1765,23 @@ private fun InfoSheet(
     fun copy(label: String, value: String) {
         context.getSystemService(ClipboardManager::class.java)
             ?.setPrimaryClip(ClipData.newPlainText(label, value))
-        Toast.makeText(context, "已复制$label", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, context.getString(R.string.copied_field, label), Toast.LENGTH_SHORT).show()
     }
     val page = state.currentPage
     val rows = buildList {
-        add("名称" to basics.name)
-        add("大小" to FileInfo.formatSize(basics.size))
-        add("页数" to "${doc.pageCount} 页")
-        add("页面尺寸" to FileInfo.formatPageSize(state.ptsW(page), state.ptsH(page)) + if (doc.pageCount > 1) "（第 ${page + 1} 页）" else "")
-        basics.modified?.let { add("文件修改" to FileInfo.formatTime(it)) }
+        add(stringResource(R.string.info_name) to basics.name)
+        add(stringResource(R.string.info_size) to FileInfo.formatSize(basics.size))
+        add(stringResource(R.string.info_pages) to pluralStringResource(R.plurals.page_count, doc.pageCount, doc.pageCount))
+        add(
+            stringResource(R.string.info_page_size) to FileInfo.formatPageSize(state.ptsW(page), state.ptsH(page)).let {
+                if (doc.pageCount > 1) stringResource(R.string.info_page_size_on, it, page + 1) else it
+            },
+        )
+        basics.modified?.let { add(context.getString(R.string.info_file_modified) to FileInfo.formatTime(it)) }
         addAll(meta)
-        add("加密" to if (doc.encrypted) "已加密（可在 … 菜单解除限制另存）" else "无")
-        doc.ocr.count { it.value.lines.isNotEmpty() }.takeIf { it > 0 }?.let { add("文字识别" to "已识别 $it 页") }
-        add("位置" to basics.location)
+        add(stringResource(R.string.info_encryption) to stringResource(if (doc.encrypted) R.string.info_encrypted else R.string.info_not_encrypted))
+        doc.ocr.count { it.value.lines.isNotEmpty() }.takeIf { it > 0 }?.let { add(context.getString(R.string.info_ocr) to context.resources.getQuantityString(R.plurals.info_ocr_pages, it, it)) }
+        add(stringResource(R.string.info_location) to basics.location)
     }
     Column(
         modifier
@@ -1787,7 +1796,7 @@ private fun InfoSheet(
             .padding(top = 6.dp, bottom = 14.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Txt("文件信息", style.content, Modifier.weight(1f), size = 19.sp, weight = FontWeight.SemiBold)
+            Txt(stringResource(R.string.file_info), style.content, Modifier.weight(1f), size = 19.sp, weight = FontWeight.SemiBold)
             Box(Modifier.size(44.dp).pressable(style.press, onClick = onClose), contentAlignment = Alignment.Center) {
                 Glyph(Glyphs.Close, style.secondary, size = 18.dp)
             }
@@ -1803,7 +1812,7 @@ private fun InfoSheet(
                         .padding(horizontal = 12.dp, vertical = 11.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Txt(k, style.secondary, Modifier.width(76.dp), size = 15.sp)
+                    Txt(k, style.secondary, Modifier.width(dimensionResource(R.dimen.info_label_width)), size = 15.sp)
                     Txt(v, style.content, Modifier.weight(1f), size = 15.sp)
                 }
             }
@@ -1842,9 +1851,9 @@ private fun GoToDialog(
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Txt("前往页面", style.content, size = 18.sp, weight = FontWeight.SemiBold)
+        Txt(stringResource(R.string.go_to_page), style.content, size = 18.sp, weight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
-        Txt("当前第 ${current + 1} 页，共 $pageCount 页", style.secondary, size = 14.sp)
+        Txt(stringResource(R.string.page_of, current + 1, pageCount), style.secondary, size = 14.sp)
         Spacer(Modifier.height(16.dp))
         Box(
             Modifier
@@ -1868,8 +1877,8 @@ private fun GoToDialog(
         }
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DialogButton("取消", style.content, style.separator, Modifier.weight(1f), onCancel)
-            DialogButton("前往", Color.White, Color(0xFF0A84FF), Modifier.weight(1f)) { submit() }
+            DialogButton(stringResource(R.string.cancel), style.content, style.separator, Modifier.weight(1f), onCancel)
+            DialogButton(stringResource(R.string.go), Color.White, Color(0xFF0A84FF), Modifier.weight(1f)) { submit() }
         }
     }
 }

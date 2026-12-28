@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">流璃PDF</string>
+
+    <string name="open_pdf">打开 PDF 文件</string>
+    <string name="recent">最近打开</string>
+    <string name="file_gone">文件已不可访问</string>
+    <string name="file_copied">已复制</string>
+    <string name="copy_failed">复制失败：%1$s</string>
+    <string name="deleted">已删除</string>
+    <string name="delete_not_allowed">无法删除这个文件（这个位置不允许）</string>
+    <string name="back">返回</string>
+    <string name="open">打开</string>
+    <string name="password_required">需要密码</string>
+    <string name="password_wrong">密码不对，请再试一次</string>
+    <string name="password_protected">「%1$s」受密码保护</string>
+
+    <string name="probe_file_name">流璃PDF 默认打开测试.pdf</string>
+    <string name="probe_title">流璃PDF 默认打开测试</string>
+    <string name="probe_body">这个文件只用来设置默认程序，可以直接关闭。</string>
+    <string name="default_set">已设为默认 PDF 阅读器</string>
+    <string name="default_need_always">要设为默认，请在打开方式里选「总是」</string>
+    <string name="cant_open_chooser">无法打开系统的「打开方式」</string>
+    <string name="clear_defaults_hint">在「默认打开」里清除默认操作，再回来设置</string>
+    <string name="cant_open_app_info">无法打开它的应用信息</string>
+    <string name="bar_other_title">默认打开：%1$s</string>
+    <string name="bar_other_sub">点按清除它的默认，改用流璃PDF</string>
+    <string name="bar_none_title">设为默认 PDF 阅读器</string>
+    <string name="bar_none_sub">在打开方式里选「流璃PDF」→「总是」</string>
+
+    <string name="settings">设置</string>
+    <string name="done">完成</string>
+    <string name="liquid_glass">液态玻璃</string>
+    <string name="glass_clear">通透</string>
+    <string name="glass_tinted">易读</string>
+    <string name="glass_footer">通透：玻璃更透明，看得到后面的页面。易读：玻璃更不透明，按钮和文字在图片多、颜色杂的页面上更清楚。</string>
+    <string name="general">通用</string>
+    <string name="default_reader">默认 PDF 阅读器</string>
+    <string name="not_set">未设置</string>
+    <string name="default_footer_other">现在由「%1$s」打开 PDF。点按后在它的「默认打开」里清除默认操作，再回来设置。</string>
+    <string name="default_footer_none">点按后在打开方式里选「流璃PDF」→「总是」。</string>
+    <string name="language">语言</string>
+    <string name="language_system">跟随系统</string>
+    <string name="language_footer">也可以在系统设置的应用语言里更改。</string>
+    <string name="version">版本 %1$s</string>
+    <string name="about_footer">开源许可：Apache-2.0。文件只在本机打开和保存，不会上传。</string>
+</resources>

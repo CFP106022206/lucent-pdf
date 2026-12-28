@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -552,11 +553,11 @@ fun TextSelectionLayer(
             ) {
                 GlassBox(backdrop, style, Modifier.height(44.dp)) {
                     Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-                        MenuItem(style, "拷贝") { onCopy(s.text) }
+                        MenuItem(style, stringResource(R.string.copy)) { onCopy(s.text) }
                         MenuSep(style)
-                        MenuItem(style, "全选") { selector.selectAll() }
+                        MenuItem(style, stringResource(R.string.select_all)) { selector.selectAll() }
                         MenuSep(style)
-                        MenuItem(style, "搜索") { onSearch(s.text) }
+                        MenuItem(style, stringResource(R.string.search)) { onSearch(s.text) }
                     }
                 }
             }

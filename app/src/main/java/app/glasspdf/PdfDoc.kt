@@ -188,12 +188,12 @@ class PdfDoc private constructor(
         applyInk(strokes.filter { it !in applied })
         val cr = context.contentResolver
         if (target != source) {
-            (cr.openFileDescriptor(target, "wt") ?: error("无法写入")).use { renderer.write(it, false) }
+            (cr.openFileDescriptor(target, "wt") ?: error("can't write the file")).use { renderer.write(it, false) }
             withContext(Dispatchers.Main) { rotationDirty = false }
             return@withContext
         }
         // Probe write access before anything irreversible.
-        (cr.openFileDescriptor(target, "rw") ?: error("无法写入")).close()
+        (cr.openFileDescriptor(target, "rw") ?: error("can't write the file")).close()
         val tmp = File(context.cacheDir, "save.pdf")
         ParcelFileDescriptor.open(
             tmp,
@@ -202,7 +202,7 @@ class PdfDoc private constructor(
         runCatching { renderer.close() }
         runCatching { pfd.close() }
         try {
-            (cr.openOutputStream(target, "wt") ?: error("无法写入")).use { out ->
+            (cr.openOutputStream(target, "wt") ?: error("can't write the file")).use { out ->
                 tmp.inputStream().use { it.copyTo(out, 1 shl 16) }
             }
         } catch (e: Exception) {
@@ -479,7 +479,7 @@ class PdfDoc private constructor(
         private const val PRECISION = 100f
 
         private fun seekablePfd(context: Context, uri: Uri): ParcelFileDescriptor {
-            val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: error("无法打开文件")
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: error("can't open the file")
             if (isSeekable(pfd)) return pfd
             // Some providers hand out pipes; PdfRenderer needs a seekable file.
             runCatching { pfd.close() }

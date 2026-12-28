@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.platform.LocalDensity
@@ -107,6 +108,8 @@ fun GlassSwitch(
         val to = if (on) 1f else 0f
         if (!held && pos.targetValue != to) pos.animateTo(to, Travel)
     }
+    val onText = stringResource(R.string.switch_on)
+    val offText = stringResource(R.string.switch_off)
     val travelPx = with(density) { (TrackW - ThumbW - Pad * 2).toPx() }
     val padPx = with(density) { Pad.toPx() }
     val thumbAt: androidx.compose.ui.unit.Density.() -> IntOffset = {
@@ -117,7 +120,7 @@ fun GlassSwitch(
             .size(TrackW, TrackH)
             .semantics {
                 role = Role.Switch
-                stateDescription = if (on) "开" else "关"
+                stateDescription = if (on) onText else offText
                 if (enabled) onClick { change(!current); true }
             }
             .pointerInput(enabled) {

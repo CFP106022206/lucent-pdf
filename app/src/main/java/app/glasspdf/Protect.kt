@@ -25,6 +25,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -66,8 +67,8 @@ fun PasswordDialog(
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Txt("添加密码", style.content, size = 17.sp, weight = FontWeight.SemiBold)
-        Txt("另存一份需要密码才能打开的副本（AES-256），原文件不变。", style.secondary, size = 13.sp)
+        Txt(stringResource(R.string.protect_title), style.content, size = 17.sp, weight = FontWeight.SemiBold)
+        Txt(stringResource(R.string.protect_desc), style.secondary, size = 13.sp)
         @Composable
         fun field(value: String, onChange: (String) -> Unit, hint: String, fr: FocusRequester, last: Boolean) {
             Box(
@@ -97,17 +98,17 @@ fun PasswordDialog(
                 )
             }
         }
-        field(pw, { pw = it.take(127) }, "密码", focus, last = false)
-        field(again, { again = it.take(127) }, "再次输入", focus2, last = true)
+        field(pw, { pw = it.take(127) }, stringResource(R.string.password), focus, last = false)
+        field(again, { again = it.take(127) }, stringResource(R.string.password_again), focus2, last = true)
         val note = when {
-            mismatch -> "两次输入的密码不一致"
-            tried && pw.isEmpty() -> "请输入密码"
-            else -> "请记住密码：忘记后无法找回。"
+            mismatch -> stringResource(R.string.password_mismatch)
+            tried && pw.isEmpty() -> stringResource(R.string.password_empty)
+            else -> stringResource(R.string.password_remember)
         }
         Txt(note, if (mismatch || (tried && pw.isEmpty())) Color(0xFFFF453A) else style.secondary, size = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DialogButton("取消", style.content, style.separator, Modifier.weight(1f), onCancel)
-            DialogButton("另存…", Color.White, if (ok) Color(0xFF0A84FF) else Color(0x660A84FF), Modifier.weight(1f)) { submit() }
+            DialogButton(stringResource(R.string.cancel), style.content, style.separator, Modifier.weight(1f), onCancel)
+            DialogButton(stringResource(R.string.save_as), Color.White, if (ok) Color(0xFF0A84FF) else Color(0x660A84FF), Modifier.weight(1f)) { submit() }
         }
     }
 }

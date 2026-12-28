@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,8 +60,6 @@ sealed interface PdfDefault {
  * and is recognised by [isProbe], so it is never opened as a document.
  */
 object DefaultPdf {
-    private const val NAME = "流璃PDF 默认打开测试.pdf"
-
     fun probeUri(context: Context): Uri = Uri.parse("content://${context.packageName}.probe/probe.pdf")
 
     private fun viewIntent(context: Context) = Intent(Intent.ACTION_VIEW)
@@ -85,15 +84,15 @@ object DefaultPdf {
     fun ask(context: Context) {
         val intent = viewIntent(context).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         runCatching { context.startActivity(intent) }
-            .onFailure { Toast.makeText(context, "无法打开系统的「打开方式」", Toast.LENGTH_SHORT).show() }
+            .onFailure { Toast.makeText(context, context.getString(R.string.cant_open_chooser), Toast.LENGTH_SHORT).show() }
     }
 
     /** Opens the other app's info page, where its default can be cleared. */
     fun openSettings(context: Context, pkg: String) {
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null))
         runCatching { context.startActivity(intent) }
-            .onSuccess { Toast.makeText(context, "在「默认打开」里清除默认操作，再回来设置", Toast.LENGTH_LONG).show() }
-            .onFailure { Toast.makeText(context, "无法打开它的应用信息", Toast.LENGTH_SHORT).show() }
+            .onSuccess { Toast.makeText(context, context.getString(R.string.clear_defaults_hint), Toast.LENGTH_LONG).show() }
+            .onFailure { Toast.makeText(context, context.getString(R.string.cant_open_app_info), Toast.LENGTH_SHORT).show() }
     }
 
     fun isProbe(context: Context, uri: Uri?): Boolean = uri?.authority == "${context.packageName}.probe"
@@ -105,9 +104,9 @@ object DefaultPdf {
         val doc = PdfDocument()
         val page = doc.startPage(PdfDocument.PageInfo.Builder(298, 210, 1).create())
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 13f; color = 0xFF3A3A3C.toInt() }
-        page.canvas.drawText("流璃PDF 默认打开测试", 24f, 96f, paint)
+        page.canvas.drawText(context.getString(R.string.probe_title), 24f, 96f, paint)
         paint.textSize = 10f
-        page.canvas.drawText("这个文件只用来设置默认程序，可以直接关闭。", 24f, 120f, paint)
+        page.canvas.drawText(context.getString(R.string.probe_body), 24f, 120f, paint)
         doc.finishPage(page)
         val tmp = File(context.cacheDir, "probe.pdf.tmp")
         tmp.outputStream().use { doc.writeTo(it) }
@@ -116,7 +115,7 @@ object DefaultPdf {
         return f
     }
 
-    val displayName get() = NAME
+    fun displayName(context: Context) = context.getString(R.string.probe_file_name)
 }
 
 /** Serves [DefaultPdf.probeFile] to whichever app the user picks. Read-only. */
@@ -134,7 +133,7 @@ class ProbeProvider : ContentProvider() {
         return MatrixCursor(cols, 1).apply {
             addRow(cols.map {
                 when (it) {
-                    OpenableColumns.DISPLAY_NAME -> DefaultPdf.displayName
+                    OpenableColumns.DISPLAY_NAME -> DefaultPdf.displayName(context!!)
                     OpenableColumns.SIZE -> size
                     else -> null
                 }
@@ -171,8 +170,8 @@ fun DefaultPdfBar(backdrop: LayerBackdrop, style: GlassStyle) {
     ) {
         val s = shown
         val (title, sub) = when (s) {
-            is PdfDefault.Other -> "默认打开：${s.label}" to "点按清除它的默认，改用流璃PDF"
-            else -> "设为默认 PDF 阅读器" to "在打开方式里选「流璃PDF」→「总是」"
+            is PdfDefault.Other -> stringResource(R.string.bar_other_title, s.label) to stringResource(R.string.bar_other_sub)
+            else -> stringResource(R.string.bar_none_title) to stringResource(R.string.bar_none_sub)
         }
         Column {
             Spacer(Modifier.height(12.dp))

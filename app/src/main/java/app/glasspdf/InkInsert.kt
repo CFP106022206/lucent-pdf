@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -59,7 +60,10 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-enum class ShapeKind(val label: String) { Rect("矩形"), RoundRect("圆角矩形"), Ellipse("椭圆"), Line("直线"), Arrow("箭头") }
+enum class ShapeKind(@androidx.annotation.StringRes val label: Int) {
+    Rect(R.string.shape_rect), RoundRect(R.string.shape_round_rect), Ellipse(R.string.shape_ellipse),
+    Line(R.string.shape_line), Arrow(R.string.shape_arrow),
+}
 
 /** Shape outline around ([cx], [cy]), [size] points tall, as straight-segment strokes. */
 fun shapeStrokes(kind: ShapeKind, page: Int, cx: Float, cy: Float, size: Float, color: Int, width: Float): List<InkStroke> {
@@ -173,7 +177,7 @@ fun ShapePicker(backdrop: LayerBackdrop, style: GlassStyle, p: () -> Float, modi
             ) {
                 Canvas(Modifier.size(30.dp)) { drawShapeIcon(k, style.content) }
                 Spacer(Modifier.height(4.dp))
-                Txt(k.label, style.secondary, size = 12.sp)
+                Txt(stringResource(k.label), style.secondary, size = 12.sp)
             }
         }
     }
@@ -200,7 +204,7 @@ private fun DrawScope.drawShapeIcon(k: ShapeKind, c: Color) {
     }
 }
 
-private val TextSizes = listOf("小" to 12f, "中" to 18f, "大" to 28f)
+private val TextSizes = listOf(R.string.text_small to 12f, R.string.text_medium to 18f, R.string.text_large to 28f)
 
 @Composable
 fun TextDialog(
@@ -226,7 +230,7 @@ fun TextDialog(
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Txt("添加文本", style.content, size = 17.sp, weight = FontWeight.SemiBold)
+        Txt(stringResource(R.string.add_text), style.content, size = 17.sp, weight = FontWeight.SemiBold)
         BasicTextField(
             text, { text = it },
             Modifier
@@ -253,7 +257,8 @@ fun TextDialog(
             }
         }
         Row(Modifier.fillMaxWidth().height(40.dp).background(style.well, CapsuleShape).padding(3.dp)) {
-            TextSizes.forEachIndexed { i, (label, _) ->
+            TextSizes.forEachIndexed { i, (labelRes, _) ->
+                val label = stringResource(labelRes)
                 val sel = i == sizeIdx
                 Box(
                     Modifier
@@ -266,8 +271,8 @@ fun TextDialog(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DialogButton("取消", style.content, style.separator, Modifier.weight(1f), onCancel)
-            DialogButton("添加", Color.White, Color(0xFF0A84FF), Modifier.weight(1f)) {
+            DialogButton(stringResource(R.string.cancel), style.content, style.separator, Modifier.weight(1f), onCancel)
+            DialogButton(stringResource(R.string.add), Color.White, Color(0xFF0A84FF), Modifier.weight(1f)) {
                 if (text.isNotBlank()) onAdd(text, color, TextSizes[sizeIdx].second)
             }
         }
@@ -309,7 +314,7 @@ fun SignaturePopover(
                 .background(style.well, CapsuleShape)
                 .pressable(style.press, onClick = onManage),
             contentAlignment = Alignment.Center,
-        ) { Txt("添加或移除签名", style.content, size = 17.sp, weight = FontWeight.Medium) }
+        ) { Txt(stringResource(R.string.manage_signatures), style.content, size = 17.sp, weight = FontWeight.Medium) }
     }
 }
 
@@ -368,7 +373,7 @@ fun SignatureManager(
     onDone: () -> Unit,
 ) {
     SheetFrame(
-        style, p, "签名",
+        style, p, stringResource(R.string.signatures),
         left = { RoundButton(style, Glyphs.Plus, onClick = onNew) },
         right = { RoundButton(style, Glyphs.Check, blue = true, onClick = onDone) },
     ) {
@@ -390,7 +395,7 @@ fun SignatureManager(
                 Box(Modifier.fillMaxWidth().height(0.7.dp).background(style.separator))
             }
             if (saved.isEmpty()) {
-                Txt("还没有签名，点左上角 + 添加", style.secondary, Modifier.fillMaxWidth().padding(top = 40.dp), size = 15.sp, center = true)
+                Txt(stringResource(R.string.no_signatures), style.secondary, Modifier.fillMaxWidth().padding(top = 40.dp), size = 15.sp, center = true)
             }
         }
     }
@@ -403,7 +408,7 @@ fun SignaturePad(style: GlassStyle, p: () -> Float, onCancel: () -> Unit, onDone
     var live by remember { mutableStateOf<List<Offset>>(emptyList()) }
     val ink = if (style.dark) Color.White else Color(0xFF1C1C1E)
     SheetFrame(
-        style, p, "新签名",
+        style, p, stringResource(R.string.new_signature),
         left = { RoundButton(style, Glyphs.Close, onClick = onCancel) },
         right = { RoundButton(style, Glyphs.Check, blue = true, enabled = strokes.isNotEmpty()) { onDone(strokes.toList()) } },
     ) {
@@ -453,7 +458,7 @@ fun SignaturePad(style: GlassStyle, p: () -> Float, onCancel: () -> Unit, onDone
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Txt("用手指签名", style.secondary, size = 15.sp)
+                Txt(stringResource(R.string.sign_here), style.secondary, size = 15.sp)
                 Spacer(Modifier.height(18.dp))
                 Row(
                     Modifier
@@ -464,7 +469,7 @@ fun SignaturePad(style: GlassStyle, p: () -> Float, onCancel: () -> Unit, onDone
                 ) {
                     Glyph(Glyphs.Undo, style.secondary, size = 20.dp)
                     Spacer(Modifier.width(8.dp))
-                    Txt("清除", style.secondary, size = 19.sp)
+                    Txt(stringResource(R.string.clear), style.secondary, size = 19.sp)
                 }
             }
         }
@@ -508,7 +513,7 @@ private fun DrawScope.drawSignature(sig: Signature, scale: Float? = null, ink: C
 @Composable
 fun RadiusSlider(style: GlassStyle, value: Float, max: Float, onChange: (Float) -> Unit, onEnd: () -> Unit) {
     Row(Modifier.width(290.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Txt("圆角", style.content, size = 15.sp, weight = FontWeight.Medium)
+        Txt(stringResource(R.string.corner_radius), style.content, size = 15.sp, weight = FontWeight.Medium)
         Spacer(Modifier.width(12.dp))
         Canvas(
             Modifier

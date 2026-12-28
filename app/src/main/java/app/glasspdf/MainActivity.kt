@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
         // Our own sample PDF from the home screen's "set as default": nothing to open, just report.
         if (DefaultPdf.isProbe(this, launchUri)) {
             val ours = DefaultPdf.status(this) is PdfDefault.Ours
-            Toast.makeText(this, if (ours) "已设为默认 PDF 阅读器" else "要设为默认，请在打开方式里选「总是」", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(if (ours) R.string.default_set else R.string.default_need_always), Toast.LENGTH_SHORT).show()
             finish()
             return
         }
@@ -249,9 +249,9 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                     val b = FileInfo.basics(context, dest)
                     prefs.addRecent(dest, b.name, b.size)
                     recents = prefs.recents()
-                    toast("已复制")
+                    toast(context.getString(R.string.file_copied))
                 }
-                .onFailure { toast("复制失败：${it.message ?: it.javaClass.simpleName}") }
+                .onFailure { toast(context.getString(R.string.copy_failed, it.message ?: it.javaClass.simpleName)) }
         }
     }
     androidx.activity.compose.BackHandler(enabled = menuOpen || infoFor != null || renameFor != null || deleteFor != null) {
@@ -284,13 +284,13 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Glyph(Glyphs.Folder, style.content)
                     Spacer(Modifier.width(10.dp))
-                    Txt("打开 PDF 文件", style.content, size = 17.sp, weight = FontWeight.SemiBold)
+                    Txt(stringResource(R.string.open_pdf), style.content, size = 17.sp, weight = FontWeight.SemiBold)
                 }
             }
             DefaultPdfBar(backdrop, style)
             if (recents.isNotEmpty()) {
                 Spacer(Modifier.height(30.dp))
-                Txt("最近打开", style.secondary, Modifier.padding(start = 6.dp), size = 14.sp)
+                Txt(stringResource(R.string.recent), style.secondary, Modifier.padding(start = 6.dp), size = 14.sp)
                 Spacer(Modifier.height(10.dp))
                 RecentGrid(
                     style, recents,
@@ -301,7 +301,7 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                         if (ok) onOpen(r.uri) else {
                             prefs.removeRecent(r.uri)
                             recents = prefs.recents()
-                            Toast.makeText(context, "文件已不可访问", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, context.getString(R.string.file_gone), Toast.LENGTH_SHORT).show()
                         }
                     },
                     onLongPress = { r, rect ->
@@ -333,7 +333,7 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                     },
                 onInfo = { menuOpen = false; infoFor = f },
                 onRename = { menuOpen = false; renameFor = f },
-                onCopy = { menuOpen = false; copyFrom = f; copier.launch(RecentOps.copyName(f.name)) },
+                onCopy = { menuOpen = false; copyFrom = f; copier.launch(RecentOps.copyName(context, f.name)) },
                 onRemove = {
                     menuOpen = false
                     prefs.removeRecent(f.uri)
@@ -372,7 +372,7 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                                     prefs.movePosition(f.name, name, f.size)
                                     recents = prefs.recents()
                                 }
-                                .onFailure { toast("无法重命名：${it.message ?: "这个位置不支持"}") }
+                                .onFailure { toast(context.getString(R.string.rename_failed, it.message ?: context.getString(R.string.not_supported_here))) }
                         }
                     },
                     onCancel = { renameFor = null },
@@ -393,9 +393,9 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                             if (ok) {
                                 prefs.removeRecent(f.uri)
                                 recents = prefs.recents()
-                                toast("已删除")
+                                toast(context.getString(R.string.deleted))
                             } else {
-                                toast("无法删除这个文件（这个位置不允许）")
+                                toast(context.getString(R.string.delete_not_allowed))
                             }
                         }
                     },
@@ -434,9 +434,9 @@ fun PasswordScreen(name: String, wrong: Boolean, onBack: () -> Unit, onSubmit: (
                 .padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Txt("需要密码", style.content, size = 19.sp, weight = FontWeight.SemiBold)
+            Txt(stringResource(R.string.password_required), style.content, size = 19.sp, weight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
-            Txt(if (wrong) "密码不对，请再试一次" else "「$name」受密码保护", if (wrong) Color(0xFFFF6961) else style.secondary, size = 14.sp)
+            Txt(if (wrong) stringResource(R.string.password_wrong) else stringResource(R.string.password_protected, name), if (wrong) Color(0xFFFF6961) else style.secondary, size = 14.sp)
             Spacer(Modifier.height(18.dp))
             Box(
                 Modifier.fillMaxWidth().height(48.dp).background(style.separator, CapsuleShape).padding(horizontal = 18.dp),
@@ -456,8 +456,8 @@ fun PasswordScreen(name: String, wrong: Boolean, onBack: () -> Unit, onSubmit: (
             }
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                DialogButton("返回", style.content, style.separator, Modifier.weight(1f), onBack)
-                DialogButton("打开", Color.White, Color(0xFF0A84FF), Modifier.weight(1f)) { onSubmit(text) }
+                DialogButton(stringResource(R.string.back), style.content, style.separator, Modifier.weight(1f), onBack)
+                DialogButton(stringResource(R.string.open), Color.White, Color(0xFF0A84FF), Modifier.weight(1f)) { onSubmit(text) }
             }
         }
     }
@@ -482,7 +482,7 @@ fun MessageScreen(title: String, message: String, onBack: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             Txt(message, style.secondary, size = 14.sp)
             Spacer(Modifier.height(18.dp))
-            DialogButton("返回", Color.White, Color(0xFF0A84FF), Modifier.fillMaxWidth(), onBack)
+            DialogButton(stringResource(R.string.back), Color.White, Color(0xFF0A84FF), Modifier.fillMaxWidth(), onBack)
         }
     }
 }

@@ -53,7 +53,7 @@ object FileInfo {
             if (uri.authority == "com.android.externalstorage.documents") {
                 val vol = id.substringBefore(':')
                 val path = id.substringAfter(':', "")
-                return (if (vol == "primary") "内部存储" else vol) + "/" + path
+                return (if (vol == "primary") context.getString(R.string.internal_storage) else vol) + "/" + path
             }
             if (id.startsWith("raw:")) return id.removePrefix("raw:")
         }
@@ -62,23 +62,47 @@ object FileInfo {
     }
 
     fun formatSize(bytes: Long): String = when {
-        bytes < 0 -> "未知"
+        bytes < 0 -> "—"
         bytes < 1024 -> "$bytes B"
         bytes < 1024 * 1024 -> String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0)
         else -> String.format(Locale.ROOT, "%.2f MB", bytes / 1024.0 / 1024.0)
     }
 
-    fun formatTime(ms: Long): String = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(Date(ms))
+    /**
+     * Date and time the way the app's language writes them: 2026-12-28 15:45 in Simplified
+     * Chinese (as before), otherwise the locale's own pattern (Dec 28, 2026, 3:45 PM; 2026年12月28日 下午3:45).
+     */
+    fun formatTime(ms: Long, withTime: Boolean = true): String {
+        val loc = Locale.getDefault()
+        val pattern = when {
+            loc.language == "zh" && !hant(loc) -> if (withTime) "yyyy-MM-dd HH:mm" else "yyyy-MM-dd"
+            else -> android.text.format.DateFormat.getBestDateTimePattern(loc, if (withTime) "yMMMdjmm" else "yMMMd")
+        }
+        return SimpleDateFormat(pattern, loc).format(Date(ms))
+    }
 
-    /** Page size in points → "210 × 297 mm (A4)". */
+    /** Traditional Chinese: zh-Hant, or zh written in Taiwan, Hong Kong or Macau. */
+    fun hant(loc: Locale) = loc.script == "Hant" || (loc.script.isEmpty() && loc.country in setOf("TW", "HK", "MO"))
+
+    /** Page size in points → "210 × 297 mm（A4）"; in inches where they are used (US): "8.5 × 11 in (Letter)". */
     fun formatPageSize(wPt: Float, hPt: Float): String {
+        val loc = Locale.getDefault()
         val w = wPt * 25.4f / 72f
         val h = hPt * 25.4f / 72f
         val name = PAPER.firstOrNull { (_, pw, ph) ->
             (kotlin.math.abs(w - pw) < 3 && kotlin.math.abs(h - ph) < 3) || (kotlin.math.abs(w - ph) < 3 && kotlin.math.abs(h - pw) < 3)
         }?.first
-        val base = "${w.toInt()} × ${h.toInt()} mm"
-        return if (name != null) "$base（$name）" else base
+        val base = if (loc.country == "US") {
+            fun inch(pt: Float) = String.format(Locale.ROOT, "%.1f", pt / 72f).removeSuffix(".0")
+            "${inch(wPt)} × ${inch(hPt)} in"
+        } else {
+            "${w.toInt()} × ${h.toInt()} mm"
+        }
+        return when {
+            name == null -> base
+            loc.language == "zh" -> "$base（$name）"
+            else -> "$base ($name)"
+        }
     }
 
     private val PAPER = listOf(
@@ -96,8 +120,9 @@ object FileInfo {
 object PdfMeta {
     private const val MAX_BYTES = 32L * 1024 * 1024
     private val KEYS = linkedMapOf(
-        "Title" to "标题", "Author" to "作者", "Subject" to "主题", "Keywords" to "关键词",
-        "Creator" to "创建工具", "Producer" to "生成器", "CreationDate" to "创建时间", "ModDate" to "修改时间",
+        "Title" to R.string.info_title, "Author" to R.string.info_author, "Subject" to R.string.info_subject,
+        "Keywords" to R.string.info_keywords, "Creator" to R.string.info_creator, "Producer" to R.string.info_producer,
+        "CreationDate" to R.string.info_created, "ModDate" to R.string.info_modified,
     )
 
     suspend fun read(context: Context, uri: Uri, size: Long): List<Pair<String, String>> = withContext(Dispatchers.IO) {
@@ -107,7 +132,7 @@ object PdfMeta {
                 if (size in 1..MAX_BYTES) input.readBytes() else input.readNBytes(1024)
             }
             val text = String(bytes, Charsets.ISO_8859_1)
-            Regex("%PDF-(\\d\\.\\d)").find(text.take(1024))?.let { out += "PDF 版本" to it.groupValues[1] }
+            Regex("%PDF-(\\d\\.\\d)").find(text.take(1024))?.let { out += context.getString(R.string.info_pdf_version) to it.groupValues[1] }
             if (bytes.size < 2048 || text.contains("/Encrypt")) return@runCatching out
             val info = Regex("/Info\\s+(\\d+)\\s+(\\d+)\\s+R").findAll(text).lastOrNull() ?: return@runCatching out
             val (num, gen) = info.destructured
@@ -118,7 +143,7 @@ object PdfMeta {
                 val raw = valueOf(dict, key) ?: continue
                 val decoded = decode(raw).trim().trimEnd('\u0000')
                 if (decoded.isEmpty()) continue
-                out += label to (if (key.endsWith("Date")) formatDate(decoded) else decoded)
+                out += context.getString(label) to (if (key.endsWith("Date")) formatDate(decoded) else decoded)
             }
             out
         }.getOrDefault(emptyList())
@@ -202,11 +227,12 @@ object PdfMeta {
         "\u2022\u2020\u2021\u2026\u2014\u2013\u0192\u2044\u2039\u203A\u2212\u2030\u201E\u201C\u201D\u2018" +
             "\u2019\u201A\u2122\uFB01\uFB02\u0141\u0152\u0160\u0178\u017D\u0131\u0142\u0153\u0161\u017E\uFFFD\u20AC"
 
-    /** "D:20260511103000+08'00'" → "2026-05-11 10:30". */
+    /** "D:20260511103000+08'00'" → "2026-05-11 10:30", as written (not moved to this time zone). */
     private fun formatDate(s: String): String {
         val m = Regex("D?:?(\\d{4})(\\d{2})?(\\d{2})?(\\d{2})?(\\d{2})?").find(s) ?: return s
-        val g = m.groupValues
-        val date = listOfNotNull(g[1], g[2].ifEmpty { null }, g[3].ifEmpty { null }).joinToString("-")
-        return if (g[4].isNotEmpty()) "$date ${g[4]}:${g[5].ifEmpty { "00" }}" else date
+        val g = m.groupValues.map { it.toIntOrNull() }
+        if (g[2] == null) return g[1].toString()
+        val cal = java.util.GregorianCalendar(g[1]!!, g[2]!! - 1, g[3] ?: 1, g[4] ?: 0, g[5] ?: 0)
+        return FileInfo.formatTime(cal.timeInMillis, withTime = g[4] != null)
     }
 }

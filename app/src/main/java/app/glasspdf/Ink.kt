@@ -22,15 +22,15 @@ import kotlin.math.hypot
  * which are screen diameters in dp (an eraser should feel the same size at any zoom).
  */
 enum class InkTool(
-    val label: String, val defaultColor: Int, val widths: FloatArray, val alpha: Int,
+    @androidx.annotation.StringRes val label: Int, val defaultColor: Int, val widths: FloatArray, val alpha: Int,
     /** Range of the stepless width slider. */
     val minW: Float, val maxW: Float,
 ) {
-    Pen("钢笔", 0xFF1C1C1E.toInt(), floatArrayOf(1.2f, 2.2f, 3.6f), 255, 0.5f, 10f),
-    Fineliner("细笔", 0xFF0A84FF.toInt(), floatArrayOf(0.6f, 1.0f, 1.6f), 255, 0.3f, 3.5f),
-    Highlighter("荧光笔", 0xFFFFD60A.toInt(), floatArrayOf(8f, 13f, 19f), 96, 4f, 40f),
-    Eraser("橡皮擦", 0xFFFF8FA3.toInt(), floatArrayOf(16f, 28f, 46f), 255, 10f, 90f),
-    Lasso("框选", 0xFF0A84FF.toInt(), floatArrayOf(1f, 1f, 1f), 255, 1f, 1f),
+    Pen(R.string.tool_pen, 0xFF1C1C1E.toInt(), floatArrayOf(1.2f, 2.2f, 3.6f), 255, 0.5f, 10f),
+    Fineliner(R.string.tool_fineliner, 0xFF0A84FF.toInt(), floatArrayOf(0.6f, 1.0f, 1.6f), 255, 0.3f, 3.5f),
+    Highlighter(R.string.tool_highlighter, 0xFFFFD60A.toInt(), floatArrayOf(8f, 13f, 19f), 96, 4f, 40f),
+    Eraser(R.string.tool_eraser, 0xFFFF8FA3.toInt(), floatArrayOf(16f, 28f, 46f), 255, 10f, 90f),
+    Lasso(R.string.tool_lasso, 0xFF0A84FF.toInt(), floatArrayOf(1f, 1f, 1f), 255, 1f, 1f),
 }
 
 /**

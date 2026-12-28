@@ -55,8 +55,8 @@ public final class PdfEncryptor {
     public static void encrypt(byte[] pdf, String password, OutputStream out) throws IOException {
         Parser p = new Parser(pdf);
         p.parseFile();
-        if (p.trailer == null || !p.trailer.map.containsKey("/Root")) throw new IOException("找不到文档目录");
-        if (p.trailer.map.containsKey("/Encrypt")) throw new IOException("文件已加密");
+        if (p.trailer == null || !p.trailer.map.containsKey("/Root")) throw new IOException("document catalog not found");
+        if (p.trailer.map.containsKey("/Encrypt")) throw new IOException("file is already encrypted");
         p.unpackObjectStreams();
 
         SecureRandom rnd = new SecureRandom();
@@ -427,7 +427,7 @@ public final class PdfEncryptor {
                     return e;
                 }
             }
-            throw new IOException("流数据不完整");
+            throw new IOException("stream data is incomplete");
         }
 
         private boolean startsWith(int p, String s) {
@@ -470,7 +470,7 @@ public final class PdfEncryptor {
 
         Obj value() throws IOException {
             skipWs();
-            if (i >= b.length) throw new IOException("文件意外结束");
+            if (i >= b.length) throw new IOException("unexpected end of file");
             int c = b[i] & 0xFF;
             if (c == '/') {
                 int s = i++;
@@ -484,7 +484,7 @@ public final class PdfEncryptor {
                     while (true) {
                         skipWs();
                         if (i + 1 < b.length && b[i] == '>' && b[i + 1] == '>') { i += 2; break; }
-                        if (i >= b.length) throw new IOException("字典未结束");
+                        if (i >= b.length) throw new IOException("unterminated dictionary");
                         Obj k = value();
                         if (!(k instanceof Name)) continue;
                         Obj v = value();
@@ -511,7 +511,7 @@ public final class PdfEncryptor {
                 Arr a = new Arr();
                 while (true) {
                     skipWs();
-                    if (i >= b.length) throw new IOException("数组未结束");
+                    if (i >= b.length) throw new IOException("unterminated array");
                     if (b[i] == ']') { i++; break; }
                     a.items.add(value());
                 }
@@ -608,7 +608,7 @@ public final class PdfEncryptor {
                     bo.write(buf, 0, n);
                 }
             } catch (java.util.zip.DataFormatException e) {
-                throw new IOException("无法解压对象流");
+                throw new IOException("can't inflate object stream");
             } finally {
                 inf.end();
             }

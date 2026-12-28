@@ -1,5 +1,7 @@
 package app.glasspdf
 
+import android.app.LocaleManager
+import android.os.LocaleList
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
@@ -44,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,6 +81,8 @@ private class Item(
     val sub: String? = null,
     val color: Color? = null,
     val chevron: Boolean = false,
+    /** A choice in a list: a check mark at the end when chosen. */
+    val checked: Boolean = false,
     val onLongClick: (() -> Unit)? = null,
     val onClick: (() -> Unit)? = null,
 )
@@ -108,13 +113,13 @@ private fun MainPage(c: Palette, prefs: Prefs) {
     val context = LocalContext.current
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "" }
 
-    LargeTitle(c, "设置")
+    LargeTitle(c, stringResource(R.string.settings))
     ChoiceGroup(
-        c, header = "液态玻璃",
-        labels = listOf("通透", "易读"),
+        c, header = stringResource(R.string.liquid_glass),
+        labels = listOf(stringResource(R.string.glass_clear), stringResource(R.string.glass_tinted)),
         selected = if (readableGlass) 1 else 0,
         onSelect = { prefs.readable = it == 1 },
-        footer = "通透：玻璃更透明，看得到后面的页面。易读：玻璃更不透明，按钮和文字在图片多、颜色杂的页面上更清楚。",
+        footer = stringResource(R.string.glass_footer),
     ) { i, _ -> GlassSample(c.dark, readable = i == 1) }
 
     // who opens PDFs tapped in other apps (checked again each time the app comes back)
@@ -127,19 +132,19 @@ private fun MainPage(c: Palette, prefs: Prefs) {
     }
     val d = def
     Group(
-        c, header = "通用",
+        c, header = stringResource(R.string.general),
         footer = when (d) {
             is PdfDefault.Ours -> null
-            is PdfDefault.Other -> "现在由「${d.label}」打开 PDF。点按后在它的「默认打开」里清除默认操作，再回来设置。"
-            else -> "点按后在打开方式里选「流璃PDF」→「总是」。"
+            is PdfDefault.Other -> stringResource(R.string.default_footer_other, d.label)
+            else -> stringResource(R.string.default_footer_none)
         },
         items = listOf(
             Item(
-                "默认 PDF 阅读器", Glyphs.Document, c.red,
+                stringResource(R.string.default_reader), Glyphs.Document, c.red,
                 value = when (d) {
-                    is PdfDefault.Ours -> "流璃PDF"
+                    is PdfDefault.Ours -> stringResource(R.string.app_name)
                     is PdfDefault.Other -> d.label
-                    else -> "未设置"
+                    else -> stringResource(R.string.not_set)
                 },
                 chevron = d !is PdfDefault.Ours,
                 onClick = when (d) {
@@ -150,10 +155,53 @@ private fun MainPage(c: Palette, prefs: Prefs) {
             ),
         ),
     )
+    LanguageGroup(c)
     Group(
         c,
-        items = listOf(Item("流璃PDF", Glyphs.Info, Color(0xFF8E8E93), value = "版本 $version")),
-        footer = "开源许可：Apache-2.0。文件只在本机打开和保存，不会上传。",
+        items = listOf(Item(stringResource(R.string.app_name), Glyphs.Info, Color(0xFF8E8E93), value = stringResource(R.string.version, version))),
+        footer = stringResource(R.string.about_footer),
+    )
+}
+
+/** Languages on offer (as in res/xml/locales_config.xml), each named in itself; "" follows the system. */
+private val Languages = listOf("" to null, "zh-CN" to "简体中文", "zh-TW" to "繁體中文", "en-US" to "English")
+
+/** Which entry of [Languages] a language tag means: zh-Hant-HK picks 繁體中文, en-GB picks English. */
+private fun languageKey(tags: String): String {
+    val first = tags.substringBefore(',')
+    if (first.isEmpty()) return ""
+    val loc = java.util.Locale.forLanguageTag(first)
+    return when {
+        loc.language == "zh" -> if (FileInfo.hant(loc)) "zh-TW" else "zh-CN"
+        else -> "en-US"
+    }
+}
+
+/**
+ * The app's own language, kept by the system (LocaleManager): the same choice as the system
+ * settings' per-app language, and it survives reinstalling over the top. The activity handles the
+ * locale change itself (configChanges), so the page just recomposes in the new language.
+ */
+@Composable
+private fun LanguageGroup(c: Palette) {
+    val context = LocalContext.current
+    val lm = remember { context.getSystemService(LocaleManager::class.java) }
+    var key by remember { mutableStateOf(languageKey(lm.applicationLocales.toLanguageTags())) }
+    Group(
+        c, header = stringResource(R.string.language),
+        footer = stringResource(R.string.language_footer),
+        items = Languages.map { (tag, name) ->
+            Item(
+                name ?: stringResource(R.string.language_system),
+                checked = key == tag,
+                onClick = {
+                    if (key != tag) {
+                        key = tag
+                        lm.applicationLocales = if (tag.isEmpty()) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(tag)
+                    }
+                },
+            )
+        },
     )
 }
 
@@ -162,7 +210,7 @@ private fun Header(c: Palette, statusTop: Dp, done: () -> Unit) {
     val none = remember { MutableInteractionSource() }
     Box(Modifier.fillMaxWidth().padding(top = statusTop).height(48.dp)) {
         BasicText(
-            "完成",
+            stringResource(R.string.done),
             Modifier.align(Alignment.CenterEnd).padding(end = 16.dp).clickable(none, indication = null, onClick = done).padding(8.dp),
             style = TextStyle(color = c.blue, fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
         )
@@ -252,6 +300,9 @@ private fun Cell(c: Palette, it: Item, first: Boolean) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (it.checked) {
+                Glyph(Glyphs.Check, c.blue, Modifier.padding(start = 6.dp), size = 18.dp)
             }
             if (it.chevron) {
                 Glyph(Glyphs.Forward, c.secondary.copy(alpha = 0.45f), Modifier.padding(start = 6.dp), size = 15.dp)

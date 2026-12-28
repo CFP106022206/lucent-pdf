@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">流璃PDF</string>
+
+    <string name="open_pdf">開啟 PDF 檔案</string>
+    <string name="recent">最近開啟</string>
+    <string name="file_gone">檔案已無法存取</string>
+    <string name="file_copied">已複製</string>
+    <string name="copy_failed">複製失敗：%1$s</string>
+    <string name="deleted">已刪除</string>
+    <string name="delete_not_allowed">無法刪除這個檔案（這個位置不允許）</string>
+    <string name="back">返回</string>
+    <string name="open">開啟</string>
+    <string name="password_required">需要密碼</string>
+    <string name="password_wrong">密碼不正確，請再試一次</string>
+    <string name="password_protected">「%1$s」受密碼保護</string>
+
+    <string name="probe_file_name">流璃PDF 預設開啟測試.pdf</string>
+    <string name="probe_title">流璃PDF 預設開啟測試</string>
+    <string name="probe_body">這個檔案只用來設定預設應用程式，可以直接關閉。</string>
+    <string name="default_set">已設為預設 PDF 閱讀器</string>
+    <string name="default_need_always">如要設為預設，請在開啟方式中選「一律採用」</string>
+    <string name="cant_open_chooser">無法開啟系統的「開啟方式」</string>
+    <string name="clear_defaults_hint">在「預設開啟」中清除預設動作，再回來設定</string>
+    <string name="cant_open_app_info">無法開啟它的應用程式資訊</string>
+    <string name="bar_other_title">預設開啟：%1$s</string>
+    <string name="bar_other_sub">輕觸以清除它的預設，改用流璃PDF</string>
+    <string name="bar_none_title">設為預設 PDF 閱讀器</string>
+    <string name="bar_none_sub">在開啟方式中選「流璃PDF」→「一律採用」</string>
+
+    <string name="settings">設定</string>
+    <string name="done">完成</string>
+    <string name="liquid_glass">液態玻璃</string>
+    <string name="glass_clear">通透</string>
+    <string name="glass_tinted">易讀</string>
+    <string name="glass_footer">通透：玻璃更透明，看得到後面的頁面。易讀：玻璃更不透明，按鈕和文字在圖片多、顏色雜的頁面上更清楚。</string>
+    <string name="general">一般</string>
+    <string name="default_reader">預設 PDF 閱讀器</string>
+    <string name="not_set">未設定</string>
+    <string name="default_footer_other">目前由「%1$s」開啟 PDF。輕觸後在它的「預設開啟」中清除預設動作，再回來設定。</string>
+    <string name="default_footer_none">輕觸後在開啟方式中選「流璃PDF」→「一律採用」。</string>
+    <string name="language">語言</string>
+    <string name="language_system">跟隨系統</string>
+    <string name="language_footer">也可以在系統設定的應用程式語言中變更。</string>
+    <string name="version">版本 %1$s</string>
+    <string name="about_footer">開放原始碼授權：Apache-2.0。檔案只在本機開啟和儲存，不會上傳。</string>
+</resources>

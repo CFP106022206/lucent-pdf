@@ -36,6 +36,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -91,15 +93,15 @@ object RecentOps {
 
     suspend fun copy(context: Context, from: Uri, to: Uri) = withContext(Dispatchers.IO) {
         val cr = context.contentResolver
-        (cr.openInputStream(from) ?: error("无法读取")).use { input ->
-            (cr.openOutputStream(to, "wt") ?: error("无法写入")).use { input.copyTo(it, 1 shl 16) }
+        (cr.openInputStream(from) ?: error("can't read the file")).use { input ->
+            (cr.openOutputStream(to, "wt") ?: error("can't write the file")).use { input.copyTo(it, 1 shl 16) }
         }
     }
 
-    /** Name for the copy: "报告.pdf" → "报告 副本.pdf". */
-    fun copyName(name: String): String {
+    /** Name for the copy: "Report.pdf" → "Report copy.pdf" (in the app's language). */
+    fun copyName(context: Context, name: String): String {
         val base = name.removeSuffix(".pdf").removeSuffix(".PDF")
-        return "$base 副本.pdf"
+        return context.getString(R.string.copy_file_name, base)
     }
 }
 
@@ -125,12 +127,12 @@ fun RecentMenu(
             .swallowTaps()
             .padding(vertical = 6.dp),
     ) {
-        MenuRow(style, Glyphs.Info, "显示简介", onClick = onInfo)
-        MenuRow(style, Glyphs.Pencil, "重命名", enabled = caps.rename, onClick = onRename)
-        MenuRow(style, Glyphs.Copy, "复制…", onClick = onCopy)
+        MenuRow(style, Glyphs.Info, stringResource(R.string.get_info), onClick = onInfo)
+        MenuRow(style, Glyphs.Pencil, stringResource(R.string.rename), enabled = caps.rename, onClick = onRename)
+        MenuRow(style, Glyphs.Copy, stringResource(R.string.save_copy_menu), onClick = onCopy)
         Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp).height(0.7.dp).background(style.separator))
-        MenuRow(style, Glyphs.Remove, "从列表中移除", onClick = onRemove)
-        MenuRow(style, Glyphs.Trash, "删除文件", tint = Color(0xFFFF453A), enabled = caps.delete, onClick = onDelete)
+        MenuRow(style, Glyphs.Remove, stringResource(R.string.remove_from_list), onClick = onRemove)
+        MenuRow(style, Glyphs.Trash, stringResource(R.string.delete_file), tint = Color(0xFFFF453A), enabled = caps.delete, onClick = onDelete)
     }
 }
 
@@ -160,7 +162,7 @@ fun RenameDialog(
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Txt("重命名", style.content, size = 17.sp, weight = FontWeight.SemiBold)
+        Txt(stringResource(R.string.rename), style.content, size = 17.sp, weight = FontWeight.SemiBold)
         Row(
             Modifier.fillMaxWidth().height(46.dp).background(style.well, CapsuleShape).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -177,8 +179,8 @@ fun RenameDialog(
             Txt(".pdf", style.secondary, size = 16.sp)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DialogButton("取消", style.content, style.separator, Modifier.weight(1f), onCancel)
-            DialogButton("重命名", Color.White, if (ok) Color(0xFF0A84FF) else Color(0x660A84FF), Modifier.weight(1f)) { submit() }
+            DialogButton(stringResource(R.string.cancel), style.content, style.separator, Modifier.weight(1f), onCancel)
+            DialogButton(stringResource(R.string.rename), Color.White, if (ok) Color(0xFF0A84FF) else Color(0x660A84FF), Modifier.weight(1f)) { submit() }
         }
     }
 }
@@ -202,11 +204,11 @@ fun DeleteDialog(
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Txt("删除文件", style.content, size = 17.sp, weight = FontWeight.SemiBold)
-        Txt("「$name」将从存储中删除，无法恢复。", style.secondary, size = 14.sp)
+        Txt(stringResource(R.string.delete_file), style.content, size = 17.sp, weight = FontWeight.SemiBold)
+        Txt(stringResource(R.string.delete_message, name), style.secondary, size = 14.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DialogButton("取消", style.content, style.separator, Modifier.weight(1f), onCancel)
-            DialogButton("删除", Color.White, Color(0xFFFF3B30), Modifier.weight(1f), onConfirm)
+            DialogButton(stringResource(R.string.cancel), style.content, style.separator, Modifier.weight(1f), onCancel)
+            DialogButton(stringResource(R.string.delete), Color.White, Color(0xFFFF3B30), Modifier.weight(1f), onConfirm)
         }
     }
 }
@@ -222,7 +224,7 @@ fun RecentInfoSheet(
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
-    val rows by produceState(listOf("名称" to file.name), file.uri) {
+    val rows by produceState(listOf(stringResource(R.string.info_name) to file.name), file.uri) {
         value = withContext(Dispatchers.IO) {
             val b = FileInfo.basics(context, file.uri)
             // page count and first page size: the renderer only reads what it needs
@@ -230,18 +232,18 @@ fun RecentInfoSheet(
                 val pfd = context.contentResolver.openFileDescriptor(file.uri, "r")!!
                 PdfRenderer(pfd).use { r ->
                     val first = r.openPage(0).use { FileInfo.formatPageSize(it.width.toFloat(), it.height.toFloat()) }
-                    "${r.pageCount} 页" to first
+                    context.resources.getQuantityString(R.plurals.page_count, r.pageCount, r.pageCount) to first
                 }
-            }.getOrElse { if (it is SecurityException) "需要密码才能查看" to null else "未知" to null }
+            }.getOrElse { if (it is SecurityException) context.getString(R.string.info_needs_password) to null else context.getString(R.string.unknown) to null }
             val meta = PdfMeta.read(context, file.uri, b.size)
             buildList {
-                add("名称" to b.name)
-                add("大小" to FileInfo.formatSize(b.size))
-                add("页数" to pages.first)
-                pages.second?.let { add("页面尺寸" to it) }
-                b.modified?.let { add("文件修改" to FileInfo.formatTime(it)) }
+                add(context.getString(R.string.info_name) to b.name)
+                add(context.getString(R.string.info_size) to FileInfo.formatSize(b.size))
+                add(context.getString(R.string.info_pages) to pages.first)
+                pages.second?.let { add(context.getString(R.string.info_page_size) to it) }
+                b.modified?.let { add(context.getString(R.string.info_file_modified) to FileInfo.formatTime(it)) }
                 addAll(meta)
-                add("位置" to b.location)
+                add(context.getString(R.string.info_location) to b.location)
             }
         }
     }
@@ -258,7 +260,7 @@ fun RecentInfoSheet(
             .padding(top = 6.dp, bottom = 14.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Txt("简介", style.content, Modifier.weight(1f), size = 19.sp, weight = FontWeight.SemiBold)
+            Txt(stringResource(R.string.info), style.content, Modifier.weight(1f), size = 19.sp, weight = FontWeight.SemiBold)
             Box(Modifier.size(44.dp).pressable(style.press, onClick = onClose), contentAlignment = Alignment.Center) {
                 Glyph(Glyphs.Close, style.secondary, size = 18.dp)
             }
@@ -272,12 +274,12 @@ fun RecentInfoSheet(
                         .pressable(style.press, RoundedRectangle(14.dp), insetY = 2.dp, onLongClick = {
                             context.getSystemService(android.content.ClipboardManager::class.java)
                                 ?.setPrimaryClip(android.content.ClipData.newPlainText(k, v))
-                            android.widget.Toast.makeText(context, "已复制$k", android.widget.Toast.LENGTH_SHORT).show()
+                            android.widget.Toast.makeText(context, context.getString(R.string.copied_field, k), android.widget.Toast.LENGTH_SHORT).show()
                         }) {}
                         .padding(horizontal = 12.dp, vertical = 11.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Txt(k, style.secondary, Modifier.width(76.dp), size = 15.sp)
+                    Txt(k, style.secondary, Modifier.width(dimensionResource(R.dimen.info_label_width)), size = 15.sp)
                     Txt(v, style.content, Modifier.weight(1f), size = 15.sp)
                 }
             }

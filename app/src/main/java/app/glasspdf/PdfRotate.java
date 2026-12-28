@@ -35,19 +35,19 @@ public final class PdfRotate {
     public static byte[] rotate(byte[] pdf, Map<Integer, Integer> deltas) throws IOException {
         Parser p = new Parser(pdf);
         p.parseFile();
-        if (p.trailer == null || !(p.trailer.map.get("/Root") instanceof Ref)) throw new IOException("找不到文档目录");
+        if (p.trailer == null || !(p.trailer.map.get("/Root") instanceof Ref)) throw new IOException("document catalog not found");
         boolean encrypted = p.trailer.map.containsKey("/Encrypt");
         if (!encrypted) p.unpackObjectStreams();
 
         Dict catalog = dict(p, p.trailer.map.get("/Root"));
-        if (catalog == null) throw new IOException("找不到文档目录");
+        if (catalog == null) throw new IOException("document catalog not found");
         List<int[]> pages = new ArrayList<>(); // {object number, effective rotation}
         collect(p, catalog.map.get("/Pages"), 0, pages, new HashSet<>());
 
         TreeMap<Integer, Indirect> changed = new TreeMap<>();
         for (Map.Entry<Integer, Integer> e : deltas.entrySet()) {
             int idx = e.getKey();
-            if (idx < 0 || idx >= pages.size()) throw new IOException("页码超出范围");
+            if (idx < 0 || idx >= pages.size()) throw new IOException("page number out of range");
             int num = pages.get(idx)[0];
             int rot = ((pages.get(idx)[1] + e.getValue()) % 360 + 360) % 360;
             Indirect src = p.objects.get(num);
@@ -237,7 +237,7 @@ public final class PdfRotate {
         if (!seen.add(num)) return;
         Indirect io = p.objects.get(num);
         if (io == null) {
-            throw new IOException("页面对象不可读（可能在加密的对象流里）");
+            throw new IOException("page object unreadable (maybe in an encrypted object stream)");
         }
         if (!(io.value instanceof Dict)) return;
         Dict d = (Dict) io.value;

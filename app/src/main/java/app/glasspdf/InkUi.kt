@@ -30,6 +30,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.mutableStateOf
@@ -296,9 +297,9 @@ fun InkWidthPanel(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         val t = ink.tool
-        Txt(t.label, style.content, size = 15.sp, weight = FontWeight.SemiBold)
+        Txt(stringResource(t.label), style.content, size = 15.sp, weight = FontWeight.SemiBold)
         if (t == InkTool.Eraser) {
-            Segmented(style, listOf("笔画橡皮擦", "像素橡皮擦"), if (ink.pixelEraser) 1 else 0, under) { ink.pixelEraser = it == 1 }
+            Segmented(style, listOf(stringResource(R.string.eraser_object), stringResource(R.string.eraser_pixel)), if (ink.pixelEraser) 1 else 0, under) { ink.pixelEraser = it == 1 }
         }
         val cur = ink.width(t)
         val dot = if (t == InkTool.Eraser) style.secondary else Color(ink.color())
@@ -371,7 +372,7 @@ fun ColorPicker(
     onPick: (Int) -> Unit,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Segmented(style, listOf("预设", "光谱", "滑块"), mode, under, surface, onMode)
+        Segmented(style, listOf(stringResource(R.string.color_presets), stringResource(R.string.color_spectrum), stringResource(R.string.color_sliders)), mode, under, surface, onMode)
         Box(Modifier.fillMaxWidth().height(ColorTabH)) {
             when (mode) {
                 1 -> Column(Modifier.fillMaxSize()) {
@@ -844,9 +845,9 @@ fun RgbSliders(style: GlassStyle, color: Int, onPick: (Int) -> Unit, modifier: M
     val b = color and 0xFF
     fun argb(rr: Int, gg: Int, bb: Int) = (0xFF shl 24) or (rr shl 16) or (gg shl 8) or bb
     Column(modifier, verticalArrangement = Arrangement.SpaceBetween) {
-        ChannelSlider(style, "红色", r, argb(0, g, b), argb(255, g, b), color) { onPick(argb(it, g, b)) }
-        ChannelSlider(style, "绿色", g, argb(r, 0, b), argb(r, 255, b), color) { onPick(argb(r, it, b)) }
-        ChannelSlider(style, "蓝色", b, argb(r, g, 0), argb(r, g, 255), color) { onPick(argb(r, g, it)) }
+        ChannelSlider(style, stringResource(R.string.color_red), r, argb(0, g, b), argb(255, g, b), color) { onPick(argb(it, g, b)) }
+        ChannelSlider(style, stringResource(R.string.color_green), g, argb(r, 0, b), argb(r, 255, b), color) { onPick(argb(r, it, b)) }
+        ChannelSlider(style, stringResource(R.string.color_blue), b, argb(r, g, 0), argb(r, g, 255), color) { onPick(argb(r, g, it)) }
         HexField(style, color, onPick)
     }
 }

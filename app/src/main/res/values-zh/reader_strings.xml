@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 阅读器的文字（简体中文）。Glass 浏览器把这份当作它的 values/reader_strings.xml。 -->
+<resources>
+    <string name="cancel">取消</string>
+    <string name="add">添加</string>
+    <string name="clear">清除</string>
+    <string name="rename">重命名</string>
+    <string name="delete">删除</string>
+    <string name="copy">拷贝</string>
+    <string name="copied">已拷贝</string>
+    <string name="search">搜索</string>
+    <string name="select_all">全选</string>
+    <string name="unknown">未知</string>
+    <string name="not_supported_here">这个位置不支持</string>
+    <string name="switch_on">开</string>
+    <string name="switch_off">关</string>
+
+    <dimen name="info_label_width">76dp</dimen>
+    <string name="file_info">文件信息</string>
+    <string name="info">简介</string>
+    <string name="info_name">名称</string>
+    <string name="info_size">大小</string>
+    <string name="info_pages">页数</string>
+    <string name="info_page_size">页面尺寸</string>
+    <string name="info_page_size_on">%1$s（第 %2$d 页）</string>
+    <string name="info_file_modified">文件修改</string>
+    <string name="info_pdf_version">PDF 版本</string>
+    <string name="info_title">标题</string>
+    <string name="info_author">作者</string>
+    <string name="info_subject">主题</string>
+    <string name="info_keywords">关键词</string>
+    <string name="info_creator">创建工具</string>
+    <string name="info_producer">生成器</string>
+    <string name="info_created">创建时间</string>
+    <string name="info_modified">修改时间</string>
+    <string name="info_encryption">加密</string>
+    <string name="info_encrypted">已加密（可在 … 菜单解除限制另存）</string>
+    <string name="info_not_encrypted">无</string>
+    <string name="info_ocr">文字识别</string>
+    <string name="info_location">位置</string>
+    <string name="info_needs_password">需要密码才能查看</string>
+    <string name="internal_storage">内部存储</string>
+    <string name="copied_field">已复制%1$s</string>
+    <plurals name="page_count">
+        <item quantity="other">%d 页</item>
+    </plurals>
+    <plurals name="info_ocr_pages">
+        <item quantity="other">已识别 %d 页</item>
+    </plurals>
+
+    <string name="cant_open_file">打不开这个文件</string>
+    <string name="no_pages">这个 PDF 没有页面</string>
+
+    <string name="undo">撤销</string>
+    <string name="redo">重做</string>
+    <string name="dark_background">深色背景</string>
+    <string name="rotate_left">本页向左旋转</string>
+    <string name="rotate_right">本页向右旋转</string>
+    <string name="go_to_page_menu">前往页面…</string>
+    <string name="recognize_text">识别文字</string>
+    <string name="stop_recognizing">停止识别</string>
+    <string name="save_unlocked_menu">解除限制另存…</string>
+    <string name="save_protected_menu">添加密码另存…</string>
+    <string name="open_other_menu">打开其他文件…</string>
+
+    <string name="rename_menu">重命名…</string>
+    <string name="export_page">本页导出为图片</string>
+    <string name="export_image">导出为图片</string>
+    <plurals name="export_all">
+        <item quantity="other">全部 %d 页导出为图片</item>
+    </plurals>
+
+    <string name="export_progress">导出图片 %1$d/%2$d</string>
+    <string name="export_folder">流璃PDF</string>
+    <string name="export_file_name">%1$s_第%2$s页.jpg</string>
+    <string name="exported_one">已导出到 图片/%1$s</string>
+    <plurals name="exported_many">
+        <item quantity="other">已导出 %1$d 张到 图片/%2$s</item>
+    </plurals>
+    <string name="export_failed">导出失败：%1$s</string>
+    <string name="ocr_progress">识别文字 %1$d/%2$d</string>
+    <string name="ocr_downloading">正在下载识别模型…</string>
+    <string name="ocr_all_done">已全部识别</string>
+    <string name="ocr_not_needed">这份文档本身有文字，可直接搜索和拷贝</string>
+    <plurals name="ocr_done">
+        <item quantity="other">已识别 %d 页，现在可以搜索和拷贝文字</item>
+    </plurals>
+    <string name="ocr_failed">识别失败：%1$s</string>
+    <string name="cant_share">无法分享</string>
+    <string name="saving">正在另存…</string>
+    <string name="saved_unlocked">已另存无限制副本</string>
+    <string name="save_failed">另存失败</string>
+    <string name="encrypting">正在加密…</string>
+    <string name="saved_encrypted">已另存加密副本</string>
+    <string name="encrypt_failed">加密失败</string>
+    <string name="encrypt_failed_reason">加密失败：%1$s</string>
+    <string name="markup_save_failed">标注保存失败：%1$s</string>
+    <string name="markup_not_saved">标注尚未保存</string>
+    <string name="markup_no_permission">没有修改权限，标注尚未保存</string>
+    <string name="markup_choose_location">无法写回原文件，请选择保存位置</string>
+    <string name="markup_file_suffix">_标注</string>
+    <string name="protected_file_suffix">_加密</string>
+    <string name="rename_failed">无法重命名：%1$s</string>
+    <string name="rotate_failed">无法旋转：%1$s</string>
+
+    <string name="search_placeholder">在文档中搜索</string>
+    <string name="searching">搜索中…</string>
+    <string name="no_results">无结果</string>
+    <string name="recognize">识别</string>
+    <plurals name="ocr_pending">
+        <item quantity="other">还有 %d 页扫描或图片内容未识别</item>
+    </plurals>
+
+    <string name="go_to_page">前往页面</string>
+    <string name="page_of">当前第 %1$d 页，共 %2$d 页</string>
+    <string name="go">前往</string>
+
+    <string name="tool_pen">钢笔</string>
+    <string name="tool_fineliner">细笔</string>
+    <string name="tool_highlighter">荧光笔</string>
+    <string name="tool_eraser">橡皮擦</string>
+    <string name="tool_lasso">框选</string>
+    <string name="eraser_object">笔画橡皮擦</string>
+    <string name="eraser_pixel">像素橡皮擦</string>
+    <string name="color">颜色</string>
+    <string name="color_presets">预设</string>
+    <string name="color_spectrum">光谱</string>
+    <string name="color_sliders">滑块</string>
+    <string name="color_red">红色</string>
+    <string name="color_green">绿色</string>
+    <string name="color_blue">蓝色</string>
+    <string name="add_text">添加文本</string>
+    <string name="add_signature">添加签名</string>
+    <string name="add_shape">添加形状</string>
+    <string name="text_small">小</string>
+    <string name="text_medium">中</string>
+    <string name="text_large">大</string>
+    <string name="shape_rect">矩形</string>
+    <string name="shape_round_rect">圆角矩形</string>
+    <string name="shape_ellipse">椭圆</string>
+    <string name="shape_line">直线</string>
+    <string name="shape_arrow">箭头</string>
+    <string name="corner_radius">圆角</string>
+    <string name="signatures">签名</string>
+    <string name="new_signature">新签名</string>
+    <string name="manage_signatures">添加或移除签名</string>
+    <string name="no_signatures">还没有签名，点左上角 + 添加</string>
+    <string name="sign_here">用手指签名</string>
+
+    <string name="protect_title">添加密码</string>
+    <string name="protect_desc">另存一份需要密码才能打开的副本（AES-256），原文件不变。</string>
+    <string name="password">密码</string>
+    <string name="password_again">再次输入</string>
+    <string name="password_mismatch">两次输入的密码不一致</string>
+    <string name="password_empty">请输入密码</string>
+    <string name="password_remember">请记住密码：忘记后无法找回。</string>
+    <string name="save_as">另存…</string>
+
+    <string name="get_info">显示简介</string>
+    <string name="save_copy_menu">复制…</string>
+    <string name="remove_from_list">从列表中移除</string>
+    <string name="delete_file">删除文件</string>
+    <string name="delete_message">「%1$s」将从存储中删除，无法恢复。</string>
+    <string name="copy_file_name">%1$s 副本.pdf</string>
+</resources>
