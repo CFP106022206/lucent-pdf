@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
@@ -223,10 +224,27 @@ private fun Modifier.switchLens(backdrop: Backdrop, dark: Boolean, surface: Colo
             // the pull is in what is seen, which is shrunk
             setFloatUniform("amount", size.height * PullShare * mx, size.height * PullShare * my)
             setFloatUniform("tint", LensTint)
+            // its shading, as iOS's (fitted): an inner shadow from the top left, a little light along the edge
+            val pt = size.height / 39f
+            setFloatUniform("innerOffset", 4f * pt, 10f * pt)
+            setFloatUniform("innerBlur", 5f * 1.6f * pt)
+            setFloatUniform("innerAlpha", if (dark) 0.42f else 0.25f)
+            setFloatUniform("glow", 0.05f, 2.5f * pt)
         }
     },
     highlight = { LensRim },
-    shadow = { Shadow(radius = 14.dp, color = Color.Black.copy(alpha = if (dark) 0.35f else 0.14f)) },
+    // a soft shadow below it (none above), and a thin dark line round it
+    shadow = {
+        Shadow(radius = 10.dp, offset = DpOffset(0.dp, 7.dp), color = Color.Black.copy(alpha = if (dark) 0.3f else 0.12f))
+    },
+    onDrawBehind = {
+        val w = 1.4.dp.toPx()
+        drawRoundRect(
+            Color.Black.copy(alpha = if (dark) 0.5f else 0.18f),
+            cornerRadius = CornerRadius(size.height / 2f),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(w),
+        )
+    },
     layerBlock = {
         val l = lift()
         alpha = (l * 1.4f).coerceIn(0f, 1f)
@@ -248,11 +266,12 @@ private fun Modifier.switchLens(backdrop: Backdrop, dark: Boolean, surface: Colo
 private fun lensScaleX(l: Float) = ThumbW / LensW + (1f - ThumbW / LensW) * l
 private fun lensScaleY(l: Float) = ThumbH / LensH + (1f - ThumbH / LensH) * l
 
+/** Bright along the top and the bottom, as iOS's; the sides stay dark. */
 private val LensRim = Highlight(
-    width = 0.8.dp,
-    blurRadius = 0.6.dp,
-    alpha = 0.6f,
-    style = HighlightStyle.Default(color = Color.White.copy(alpha = 0.5f), angle = 90f, falloff = 2f),
+    width = 1.dp,
+    blurRadius = 0.4.dp,
+    alpha = 0.85f,
+    style = HighlightStyle.Default(color = Color.White.copy(alpha = 0.8f), angle = 90f, falloff = 2f),
 )
 
 /**
@@ -267,6 +286,16 @@ uniform float2 offset;
 uniform float rimHeight;
 uniform float2 amount;
 uniform float tint;
+uniform float2 innerOffset;
+uniform float innerBlur;
+uniform float innerAlpha;
+uniform float2 glow;
+
+float capsule(float2 p, float2 h) {
+    float r = h.y;
+    float a = max(h.x - r, 0.0);
+    return length(float2(max(abs(p.x) - a, 0.0), p.y)) - r;
+}
 
 half4 main(float2 coord) {
     float2 h = size * 0.5;
@@ -283,7 +312,13 @@ half4 main(float2 coord) {
         at = coord - (q / len) * d * amount;
     }
     half4 c = content.eval(at);
-    return mix(c, half4(c.a), tint);
+    // inner shadow: dark where the shape, moved by innerOffset, does not reach (softened)
+    float s = smoothstep(-innerBlur, innerBlur, capsule(p - innerOffset, h));
+    c.rgb *= 1.0 - innerAlpha * s;
+    // a little white over it all (screen), and light along the very edge
+    c.rgb += (c.a - c.rgb) * tint;
+    c.rgb += c.a * glow.x * exp(-max(e, 0.0) / glow.y);
+    return c;
 }
 """
 
@@ -301,8 +336,8 @@ private const val MinifyY = 0.8f
 /** The rim: its width and how far its edge pulls in, as shares of the lens's height (8 and 14 of 39). */
 private const val RimShare = 0.205f
 private const val PullShare = 0.36f
-/** White over what is seen through it. */
-private const val LensTint = 0.07f
+/** White over what is seen through it (screen blend: lifts the dark, keeps the colour). */
+private const val LensTint = 0.08f
 
 private val Swell = spring<Float>(dampingRatio = 0.62f, stiffness = 600f)
 private val Travel = spring<Float>(dampingRatio = 0.68f, stiffness = 420f)
