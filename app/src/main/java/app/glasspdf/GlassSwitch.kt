@@ -80,6 +80,7 @@ fun GlassSwitch(
     under: Backdrop? = null,
 ) {
     val density = LocalDensity.current
+    val view = androidx.compose.ui.platform.LocalView.current
     val scope = rememberCoroutineScope()
     val track = rememberLayerBackdrop()
     val behind = if (under != null) rememberCombinedBackdrop(under, track) else track
@@ -90,7 +91,14 @@ fun GlassSwitch(
     var held by remember { mutableStateOf(false) }
     // the gesture lives across recompositions: read the latest values, not the first ones
     val current by rememberUpdatedState(on)
-    val change by rememberUpdatedState(onChange)
+    val changeTo by rememberUpdatedState(onChange)
+    // every flip, by tap, drag or accessibility, gives a tick as iOS's
+    val change: (Boolean) -> Unit = { v ->
+        view.performHapticFeedback(
+            if (v) android.view.HapticFeedbackConstants.TOGGLE_ON else android.view.HapticFeedbackConstants.TOGGLE_OFF,
+        )
+        changeTo(v)
+    }
     LaunchedEffect(on) {
         val to = if (on) 1f else 0f
         if (!held && pos.targetValue != to) pos.animateTo(to, Travel)
@@ -333,9 +341,13 @@ private val LensH = 39.dp
 /** What the lens shows, against the real thing: shrunk, as iOS's (fitted). */
 private const val MinifyX = 0.92f
 private const val MinifyY = 0.8f
-/** The rim: its width and how far its edge pulls in, as shares of the lens's height (8 and 14 of 39). */
-private const val RimShare = 0.205f
-private const val PullShare = 0.36f
+/**
+ * The rim: its width and how far its edge pulls in, as shares of the lens's height (9.5 and 19.5
+ * of 39; stronger than the still frame it was fitted to, as on the phone iOS's pulls the green
+ * further round the edge).
+ */
+private const val RimShare = 0.245f
+private const val PullShare = 0.5f
 /** White over what is seen through it (screen blend: lifts the dark, keeps the colour). */
 private const val LensTint = 0.08f
 

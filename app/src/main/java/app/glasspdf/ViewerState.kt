@@ -36,6 +36,12 @@ class ViewerState(val pageCount: Int, firstPageW: Float, firstPageH: Float) {
     var offX by mutableFloatStateOf(0f); private set
     var offY by mutableFloatStateOf(0f); private set
 
+    /**
+     * Rubber band past the top (> 0: the pages pulled down) or the end (< 0), screen px, as iOS's:
+     * the pages are drawn moved by it, the offsets stay in range.
+     */
+    var bounce by mutableFloatStateOf(0f)
+
     /** Bumped whenever the arrays below change, so draw code re-reads them. */
     var layoutVersion by mutableIntStateOf(0); private set
     var pageW = 0f; private set

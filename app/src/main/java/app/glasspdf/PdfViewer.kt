@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -55,6 +56,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sign
 import kotlin.math.roundToInt
 
 @Immutable
@@ -241,6 +243,9 @@ fun PdfViewer(
                 }
                 else transformGestures(state, fling, density.density)
             }
+            // what a pull past either end opens up: the background, the pages moved by the bounce
+            .drawBehind { drawRect(bg) }
+            .graphicsLayer { translationY = state.bounce }
             .drawBehind {
                 drawRect(bg)
                 if (!state.isReady) return@drawBehind
@@ -368,10 +373,56 @@ private fun evict(cache: MutableMap<Int, ImageBitmap>, keep: IntRange) {
 
 class FlingController(private val scope: CoroutineScope) {
     private var job: Job? = null
+    private var bounceJob: Job? = null
+
+    /** How far the finger went past the end in this pull, px (signed as ViewerState.bounce). */
+    private var raw = 0f
 
     fun stop() {
         job?.cancel()
         job = null
+    }
+
+    /** A finger is down: a bounce still going is held where it is (and can be pulled on). */
+    fun catch(state: ViewerState) {
+        bounceJob?.cancel()
+        bounceJob = null
+        raw = if (state.bounce != 0f) unband(state.bounce, state.viewportH) else 0f
+    }
+
+    /**
+     * Moves the document by the finger's [dy] (px, > 0 down). Past either end the rest goes into
+     * the rubber band (iOS's: (1 − 1 / (x · 0.55 / h + 1)) · h); coming back, the band gives way
+     * first. Returns the part of [dy] the pages should scroll by as usual.
+     */
+    fun pull(state: ViewerState, dy: Float): Float {
+        if (raw == 0f) return dy
+        val next = raw + dy
+        if (next == 0f || kotlin.math.sign(next) != kotlin.math.sign(raw)) {
+            raw = 0f
+            state.bounce = 0f
+            return next
+        }
+        raw = next
+        state.bounce = band(raw, state.viewportH)
+        return 0f
+    }
+
+    /** The scroll could not take [left] px of the finger's move (it is at an end): into the band. */
+    fun overshoot(state: ViewerState, left: Float) {
+        if (abs(left) < 0.5f) return
+        raw += left
+        state.bounce = band(raw, state.viewportH)
+    }
+
+    /** Let go: back to the end (at [velocity] px/s, signed as bounce), as iOS's spring. */
+    fun release(state: ViewerState, velocity: Float = 0f) {
+        raw = 0f
+        if (state.bounce == 0f && velocity == 0f) return
+        bounceJob?.cancel()
+        bounceJob = scope.launch {
+            animate(state.bounce, 0f, velocity, BounceSpring) { x, _ -> state.bounce = x }
+        }
     }
 
     fun fling(state: ViewerState, vx: Float, vy: Float, density: Float) {
@@ -392,7 +443,13 @@ class FlingController(private val scope: CoroutineScope) {
                     AnimationState(0f, vy).animateDecay(decay) {
                         val d = value - prev
                         prev = value
-                        if (abs(state.scrollY(d) - d) > 0.5f) cancelAnimation()
+                        if (abs(state.scrollY(d) - d) > 0.5f) {
+                            // ran into an end: it goes on past it at the speed it hit with, and
+                            // springs back (the spring takes over where the scroll stopped)
+                            val v = velocity
+                            cancelAnimation()
+                            release(state, -sign(v) * abs(v).coerceIn(450f, 5000f))
+                        }
                     }
                 }
             }
@@ -420,6 +477,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.transfor
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         fling.stop()
+        fling.catch(state)
         tracker.resetTracking()
         var virtual = Offset.Zero
         tracker.addPosition(down.uptimeMillis, virtual)
@@ -444,8 +502,15 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.transfor
                 }
             }
             if (pastSlop) {
-                if (zoomChange != 1f || pan != Offset.Zero) {
+                if (zoomChange != 1f) {
                     state.transform(lastCentroid, pan, zoomChange)
+                } else if (pan != Offset.Zero) {
+                    // one finger (or a plain two-finger pan): the rubber band at either end
+                    val dy = fling.pull(state, pan.y)
+                    val before = state.offY
+                    state.transform(lastCentroid, Offset(pan.x, dy), 1f)
+                    // offY should have gone down by dy: what it could not take goes into the band
+                    fling.overshoot(state, dy - (before - state.offY))
                 }
                 event.changes.forEach { if (it.positionChanged()) it.consume() }
             }
@@ -457,12 +522,30 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.transfor
         if (pastSlop) {
             if (state.zoom < state.minZoom) {
                 fling.settleZoom(state, lastCentroid)
+                fling.release(state)
+            } else if (state.bounce != 0f) {
+                // let go past an end: straight back, no fling (as iOS)
+                fling.release(state)
             } else {
                 val v = tracker.calculateVelocity()
                 fling.fling(state, -v.x, -v.y, density)
             }
-        }
+        } else fling.release(state)
     }
+}
+
+/** The spring back, as iOS's (as worked out by others): critically damped, 0.575 s response. */
+private val BounceSpring = androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = 119.4f)
+
+private fun band(d: Float, h: Float): Float {
+    val hh = h.coerceAtLeast(1f)
+    return kotlin.math.sign(d) * (1f - 1f / (abs(d) * 0.55f / hh + 1f)) * hh
+}
+
+private fun unband(s: Float, h: Float): Float {
+    val hh = h.coerceAtLeast(1f)
+    val f = (abs(s) / hh).coerceAtMost(0.95f)
+    return kotlin.math.sign(s) * (1f / (1f - f) - 1f) * hh / 0.55f
 }
 
 /**
