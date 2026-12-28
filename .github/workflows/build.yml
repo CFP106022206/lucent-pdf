@@ -1,12 +1,15 @@
-# 推送 main：编译 play 版（OCR 用 Google Play 服务的模型）签名 APK，作为 Artifact 上传。
+# 推送 main 或提交 Pull Request：编译 play 版（OCR 用 Google Play 服务的模型）APK，作为 Artifact 上传。
 # 推送 v* 标签或手动触发：另外编译 full 版（内置 OCR 模型，给没有 Google 服务的手机）；标签时发 GitHub Release。
-# 需要仓库 Secrets：SIGNING_KEY（PKCS12 的 base64）、KEY_STORE_PASSWORD、KEY_ALIAS、KEY_PASSWORD。
+# 签名用仓库 Secrets：SIGNING_KEY（PKCS12 的 base64）、KEY_STORE_PASSWORD、KEY_ALIAS、KEY_PASSWORD。
+# 没有时（Fork、来自 Fork 的 Pull Request）改用 debug 签名。
 name: Build APK
 
 on:
   push:
     branches: [main]
     tags: ['v*']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -40,8 +43,12 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -z "$SIGNING_KEY" ] || [ -z "$KEY_STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "::error::缺少签名 Secrets（SIGNING_KEY / KEY_STORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD）"
-            exit 1
+            if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+              echo "::error::发布版本需要签名 Secrets（SIGNING_KEY / KEY_STORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD）"
+              exit 1
+            fi
+            echo "::warning::没有签名 Secrets，改用 debug 签名"
+            exit 0
           fi
           printf 'keyBase64=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$SIGNING_KEY" "$KEY_STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > app/keystore.properties
@@ -49,10 +56,10 @@ jobs:
       - name: Build release APK
         run: |
           chmod +x gradlew
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "branch" ]; then
-            ./gradlew assemblePlayRelease --no-daemon --stacktrace
-          else
+          if [ "$GITHUB_REF_TYPE" = "tag" ] || [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             ./gradlew assemblePlayRelease assembleFullRelease --no-daemon --stacktrace
+          else
+            ./gradlew assemblePlayRelease --no-daemon --stacktrace
           fi
 
       - name: Collect APK

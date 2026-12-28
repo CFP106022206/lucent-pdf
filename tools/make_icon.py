@@ -2,6 +2,9 @@
 """Renders the launcher icon: a frosted-glass PDF page on a dark tile, with a liquid-glass lens that
 really refracts what is behind it (pixels are resampled through a lens profile, not faked).
 
+Needs NumPy and Pillow. The "PDF" mark uses macOS's SF Rounded (Heavy); other systems fall back to
+another bold font, so the result there differs a little from the committed icons.
+
 Usage: python3 tools/make_icon.py            → writes app/src/main/res/mipmap-*/ic_launcher_fg.png
        python3 tools/make_icon.py --preview  → also writes build/icon-preview.png (squircle-masked)
 """
@@ -125,7 +128,9 @@ for i, (y, w) in enumerate([(cy + 0.056, 0.250), (cy + 0.106, 0.250), (cy + 0.15
 mark = Image.new("L", (W, W), 0)
 font = None
 for path in ["/System/Library/Fonts/SFNSRounded.ttf", "/System/Library/Fonts/SFNS.ttf",
-             "/System/Library/Fonts/Helvetica.ttc", "/Library/Fonts/Arial Bold.ttf"]:
+             "/System/Library/Fonts/Helvetica.ttc", "/Library/Fonts/Arial Bold.ttf",
+             # elsewhere: the committed icons were made on macOS with SF Rounded, so these differ a little
+             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "C:/Windows/Fonts/arialbd.ttf"]:
     if os.path.exists(path):
         try:
             font = ImageFont.truetype(path, int(W * 0.086))
