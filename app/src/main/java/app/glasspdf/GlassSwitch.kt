@@ -406,7 +406,7 @@ private const val MinifyY = 0.8f
 private const val RimShare = 0.245f
 private const val PullShare = 0.5f
 /** The same for [trackLens]: less (a wide, flat thumb would pull in too much of what lies round it). */
-private const val TrackPullShare = 0.4f
+private const val TrackPullShare = 0.37f
 /** White over what is seen through it (screen blend: lifts the dark, keeps the colour). */
 private const val LensTint = 0.08f
 
