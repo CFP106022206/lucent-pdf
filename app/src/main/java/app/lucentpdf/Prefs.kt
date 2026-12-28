@@ -10,6 +10,10 @@ import androidx.compose.runtime.setValue
 internal var readableGlass by androidx.compose.runtime.mutableStateOf(false)
     private set
 
+/** 设置 → 跟随系统深色模式 (on by default): the reader's glass also turns dark with the system; off: only with dark pages. */
+internal var glassFollowsSystem by androidx.compose.runtime.mutableStateOf(true)
+    private set
+
 data class RecentFile(val uri: Uri, val name: String, val size: Long = -1)
 
 class Prefs(context: Context) {
@@ -19,7 +23,15 @@ class Prefs(context: Context) {
 
     init {
         readableGlass = sp.getBoolean("glass_readable", false)
+        glassFollowsSystem = sp.getBoolean("glass_follow_system", true)
     }
+
+    var followSystem: Boolean
+        get() = glassFollowsSystem
+        set(v) {
+            glassFollowsSystem = v
+            sp.edit().putBoolean("glass_follow_system", v).apply()
+        }
 
     /** 设置 → 玻璃效果: 易读 (more opaque glass) instead of 通透. */
     var readable: Boolean

@@ -83,6 +83,9 @@ private class Item(
     val chevron: Boolean = false,
     /** A choice in a list: a check mark at the end when chosen. */
     val checked: Boolean = false,
+    /** A switch at the end (on/off), changed with [onSwitch]. */
+    val switch: Boolean? = null,
+    val onSwitch: ((Boolean) -> Unit)? = null,
     val onLongClick: (() -> Unit)? = null,
     val onClick: (() -> Unit)? = null,
 )
@@ -121,6 +124,11 @@ private fun MainPage(c: Palette, prefs: Prefs) {
         onSelect = { prefs.readable = it == 1 },
         footer = stringResource(R.string.glass_footer),
     ) { i, _ -> GlassSample(c.dark, readable = i == 1) }
+    Group(
+        c,
+        listOf(Item(stringResource(R.string.glass_follow_system), switch = glassFollowsSystem, onSwitch = { prefs.followSystem = it })),
+        footer = stringResource(R.string.glass_follow_footer),
+    )
 
     // who opens PDFs tapped in other apps (checked again each time the app comes back)
     var def by remember { mutableStateOf(DefaultPdf.status(context)) }
@@ -300,6 +308,9 @@ private fun Cell(c: Palette, it: Item, first: Boolean) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (it.switch != null) {
+                GlassSwitch(it.switch, { v -> it.onSwitch?.invoke(v) }, c.dark, Modifier.padding(start = 10.dp))
             }
             if (it.checked) {
                 Glyph(Glyphs.Check, c.blue, Modifier.padding(start = 6.dp), size = 18.dp)

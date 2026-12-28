@@ -275,9 +275,10 @@ private fun Reader(
     val sampler = remember(doc) { ContentSampler() }
 
     var dark by remember { mutableStateOf(prefs.dark) }
-    // Glass follows the system dark mode too (dark pages still force dark glass); pages stay as chosen.
+    // Dark pages always get dark glass; with 设置 → 跟随系统深色模式 on, so does the system's dark mode.
+    // Pages stay as chosen either way.
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
-    val style = if (dark || systemDark) GlassStyle.Dark else GlassStyle.Light
+    val style = if (dark || (glassFollowsSystem && systemDark)) GlassStyle.Dark else GlassStyle.Light
     var chrome by remember { mutableStateOf(true) }
     var menuOpen by remember { mutableStateOf(false) }
     var infoOpen by remember { mutableStateOf(false) }
