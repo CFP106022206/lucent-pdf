@@ -958,7 +958,7 @@ private fun Reader(
                 if (!ink.active && state.isReady) scope.launch {
                     val z = state.zoom
                     val p = state.pageAtDocY((pos.y + state.shownOffY) / z)
-                    val left = state.margin * z - state.offX
+                    val left = state.margin * z - state.shownOffX
                     val top = state.tops[p] * z - state.shownOffY
                     val x = (pos.x - left) / (state.pageW * z / state.ptsW(p))
                     val y = (pos.y - top) / (state.heights[p] * z / state.ptsH(p))
@@ -1373,7 +1373,7 @@ private fun Reader(
                         val z = state.zoom
                         val sx = state.pageW * z / state.ptsW(p)
                         val sy = state.heights[p] * z / state.ptsH(p)
-                        val left = state.margin * z - state.offX
+                        val left = state.margin * z - state.shownOffX
                         val top = state.tops[p] * z - state.shownOffY
                         val gap = 14.dp.toPx()
                         val bw = selBarSize.width.toFloat()

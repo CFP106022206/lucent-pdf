@@ -21,7 +21,7 @@ class ContentSampler {
         val s = state ?: return null
         if (!s.isReady || rect.isEmpty) return null
         val z = s.zoom
-        val ox = s.offX
+        val ox = s.shownOffX
         val oy = s.shownOffY
         s.layoutVersion
         var sum = 0f

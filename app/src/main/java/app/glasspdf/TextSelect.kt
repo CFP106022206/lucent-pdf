@@ -351,7 +351,7 @@ fun TextSelectionLayer(
     val density = LocalDensity.current
     fun sx(p: Int) = state.pageW * state.zoom / state.ptsW(p)
     fun sy(p: Int) = state.heights[p] * state.zoom / state.ptsH(p)
-    fun left() = state.margin * state.zoom - state.offX
+    fun left() = state.margin * state.zoom - state.shownOffX
     fun top(p: Int) = state.tops[p] * state.zoom - state.shownOffY
     fun toScreen(p: Int, x: Float, y: Float) = Offset(left() + x * sx(p), top(p) + y * sy(p))
     fun toPage(p: Int, o: Offset) = Offset((o.x - left()) / sx(p), (o.y - top(p)) / sy(p))

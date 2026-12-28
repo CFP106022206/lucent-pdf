@@ -92,11 +92,15 @@ fun GlassSwitch(
     // the gesture lives across recompositions: read the latest values, not the first ones
     val current by rememberUpdatedState(on)
     val changeTo by rememberUpdatedState(onChange)
-    // every flip, by tap, drag or accessibility, gives a tick as iOS's
-    val change: (Boolean) -> Unit = { v ->
+    // every flip gives a tick as iOS's: a tap's (or accessibility's) as it flips, a drag's each
+    // time the thumb crosses the middle under the finger
+    val tick: (Boolean) -> Unit = { v ->
         view.performHapticFeedback(
             if (v) android.view.HapticFeedbackConstants.TOGGLE_ON else android.view.HapticFeedbackConstants.TOGGLE_OFF,
         )
+    }
+    val change: (Boolean) -> Unit = { v ->
+        tick(v)
         changeTo(v)
     }
     LaunchedEffect(on) {
@@ -123,6 +127,7 @@ fun GlassSwitch(
                     held = true
                     scope.launch { lift.animateTo(1f, Swell) }
                     val from = pos.value
+                    var side = from > 0.5f
                     var moved = false
                     var dropped = false
                     while (true) {
@@ -147,6 +152,10 @@ fun GlassSwitch(
                                 else -> raw
                             }
                             scope.launch { pos.snapTo(t) }
+                            if ((t > 0.5f) != side) {
+                                side = t > 0.5f
+                                tick(side)
+                            }
                         }
                     }
                     held = false
@@ -155,7 +164,8 @@ fun GlassSwitch(
                         moved -> pos.value > 0.5f
                         else -> !current
                     }
-                    if (to != current) change(to)
+                    // a drag has ticked as it crossed
+                    if (to != current) if (moved) changeTo(to) else change(to)
                     scope.launch {
                         launch { pos.animateTo(if (to) 1f else 0f, Travel) }
                         // a tap crosses as the lens, then settles; a drag has already got there
@@ -276,8 +286,8 @@ private fun lensScaleY(l: Float) = ThumbH / LensH + (1f - ThumbH / LensH) * l
 
 /** Bright along the top and the bottom, as iOS's; the sides stay dark. */
 private val LensRim = Highlight(
-    width = 1.dp,
-    blurRadius = 0.4.dp,
+    width = 0.5.dp,
+    blurRadius = 0.2.dp,
     alpha = 0.85f,
     style = HighlightStyle.Default(color = Color.White.copy(alpha = 0.8f), angle = 90f, falloff = 2f),
 )

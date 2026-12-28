@@ -245,7 +245,10 @@ fun PdfViewer(
             }
             // what a pull past either end opens up: the background, the pages moved by the bounce
             .drawBehind { drawRect(bg) }
-            .graphicsLayer { translationY = state.bounce }
+            .graphicsLayer {
+                translationX = state.bounceX
+                translationY = state.bounce
+            }
             .drawBehind {
                 drawRect(bg)
                 if (!state.isReady) return@drawBehind
@@ -374,9 +377,11 @@ private fun evict(cache: MutableMap<Int, ImageBitmap>, keep: IntRange) {
 class FlingController(private val scope: CoroutineScope) {
     private var job: Job? = null
     private var bounceJob: Job? = null
+    private var bounceXJob: Job? = null
 
-    /** How far the finger went past the end in this pull, px (signed as ViewerState.bounce). */
+    /** How far the finger went past the end in this pull, px (signed as ViewerState.bounce / bounceX). */
     private var raw = 0f
+    private var rawX = 0f
 
     fun stop() {
         job?.cancel()
@@ -387,7 +392,40 @@ class FlingController(private val scope: CoroutineScope) {
     fun catch(state: ViewerState) {
         bounceJob?.cancel()
         bounceJob = null
+        bounceXJob?.cancel()
+        bounceXJob = null
         raw = if (state.bounce != 0f) unband(state.bounce, state.viewportH) else 0f
+        rawX = if (state.bounceX != 0f) unband(state.bounceX, state.viewportW) else 0f
+    }
+
+    /** Sideways as [pull]; only zoomed in past the screen's width (else there is nothing to scroll). */
+    fun pullX(state: ViewerState, dx: Float): Float {
+        if (rawX == 0f) return dx
+        val next = rawX + dx
+        if (next == 0f || kotlin.math.sign(next) != kotlin.math.sign(rawX)) {
+            rawX = 0f
+            state.bounceX = 0f
+            return next
+        }
+        rawX = next
+        state.bounceX = band(rawX, state.viewportW)
+        return 0f
+    }
+
+    fun overshootX(state: ViewerState, left: Float) {
+        if (abs(left) < 0.5f || state.maxOffX < 1f) return
+        rawX += left
+        state.bounceX = band(rawX, state.viewportW)
+    }
+
+    /** Sideways as [release]. */
+    fun releaseX(state: ViewerState, velocity: Float = 0f) {
+        rawX = 0f
+        if (state.bounceX == 0f && velocity == 0f) return
+        bounceXJob?.cancel()
+        bounceXJob = scope.launch {
+            animate(state.bounceX, 0f, velocity, BounceSpring) { x, _ -> state.bounceX = x }
+        }
     }
 
     /**
@@ -435,7 +473,12 @@ class FlingController(private val scope: CoroutineScope) {
                     AnimationState(0f, vx).animateDecay(decay) {
                         val d = value - prev
                         prev = value
-                        if (abs(state.scrollX(d) - d) > 0.5f) cancelAnimation()
+                        if (abs(state.scrollX(d) - d) > 0.5f) {
+                            val v = velocity
+                            cancelAnimation()
+                            // zoomed in: off the side edge as off the ends
+                            if (state.maxOffX >= 1f) releaseX(state, -sign(v) * abs(v).coerceIn(450f, 5000f))
+                        }
                     }
                 }
                 if (abs(vy) > 50f) launch {
@@ -505,12 +548,16 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.transfor
                 if (zoomChange != 1f) {
                     state.transform(lastCentroid, pan, zoomChange)
                 } else if (pan != Offset.Zero) {
-                    // one finger (or a plain two-finger pan): the rubber band at either end
+                    // one finger (or a plain two-finger pan): the rubber band at either end, and
+                    // zoomed in, at either side
                     val dy = fling.pull(state, pan.y)
+                    val dx = fling.pullX(state, pan.x)
                     val before = state.offY
-                    state.transform(lastCentroid, Offset(pan.x, dy), 1f)
-                    // offY should have gone down by dy: what it could not take goes into the band
+                    val beforeX = state.offX
+                    state.transform(lastCentroid, Offset(dx, dy), 1f)
+                    // offY should have gone down by dy (offX by dx): what it could not take goes into the band
                     fling.overshoot(state, dy - (before - state.offY))
+                    fling.overshootX(state, dx - (beforeX - state.offX))
                 }
                 event.changes.forEach { if (it.positionChanged()) it.consume() }
             }
@@ -523,14 +570,18 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.transfor
             if (state.zoom < state.minZoom) {
                 fling.settleZoom(state, lastCentroid)
                 fling.release(state)
-            } else if (state.bounce != 0f) {
+            } else if (state.bounce != 0f || state.bounceX != 0f) {
                 // let go past an end: straight back, no fling (as iOS)
                 fling.release(state)
+                fling.releaseX(state)
             } else {
                 val v = tracker.calculateVelocity()
                 fling.fling(state, -v.x, -v.y, density)
             }
-        } else fling.release(state)
+        } else {
+            fling.release(state)
+            fling.releaseX(state)
+        }
     }
 }
 
@@ -584,7 +635,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
         fun eraseR(p: Int) = ink.width(InkTool.Eraser) * density / 2f / scaleOf(p)
         fun toPage(pos: Offset, p: Int): Offset {
             val z = state.zoom
-            val left = state.margin * z - state.offX
+            val left = state.margin * z - state.shownOffX
             val top = state.tops[p] * z - state.shownOffY
             val x = (pos.x - left) / (state.pageW * z / state.ptsW(p))
             val y = (pos.y - top) / (state.heights[p] * z / state.ptsH(p))
@@ -594,7 +645,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
         run {
             val z = state.zoom
             val p = state.pageAtDocY((down.position.y + state.shownOffY) / z)
-            val left = state.margin * z - state.offX
+            val left = state.margin * z - state.shownOffX
             val top = state.tops[p] * z - state.shownOffY
             val inside = down.position.x in left..(left + state.pageW * z) &&
                 down.position.y in top..(top + state.heights[p] * z)
