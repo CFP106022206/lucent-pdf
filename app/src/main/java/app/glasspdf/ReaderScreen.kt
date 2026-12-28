@@ -553,7 +553,7 @@ private fun Reader(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                android.util.Log.e("GlassPDF", "OCR failed", e)
+                android.util.Log.e("LucentPDF", "OCR failed", e)
                 Toast.makeText(context, context.getString(R.string.ocr_failed, e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
             } finally {
                 ocrWaiting = false
@@ -584,7 +584,7 @@ private fun Reader(
                 throw e
             } catch (e: Throwable) {
                 // e.g. no model available: stay quiet, the menu still offers it (and reports why)
-                android.util.Log.w("GlassPDF", "auto OCR stopped", e)
+                android.util.Log.w("LucentPDF", "auto OCR stopped", e)
                 failed = true
             } finally {
                 withContext(kotlinx.coroutines.NonCancellable) { saveOcr() }

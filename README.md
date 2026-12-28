@@ -1,8 +1,8 @@
-# 流璃PDF
+# 流璃PDF · Lucent PDF
 
 为手机屏幕做的 Android PDF 阅读器：界面尽量不挡页面。
 
-*A lightweight Android PDF reader built so the interface stays out of the page's way. Pages fill the screen, the controls float over them in iOS 26–style liquid glass, and one tap hides everything, system bars included. Reading, search, text selection, offline OCR, markup written into the PDF, page rotation, password protection. Uses the platform PdfRenderer, so the APK carries no native PDF library (about 4 MB; 17 MB with the bundled OCR model). UI in English, Simplified Chinese and Traditional Chinese.*
+*Lucent PDF is a lightweight Android PDF reader built so the interface stays out of the page's way. Pages fill the screen, the controls float over them in iOS 26–style liquid glass, and one tap hides everything, system bars included. Reading, search, text selection, offline OCR, markup written into the PDF, page rotation, password protection. Uses the platform PdfRenderer, so the APK carries no native PDF library (about 4 MB; 17 MB with the bundled OCR model). UI in English, Simplified Chinese and Traditional Chinese.*
 
 ## 为什么做这个
 
@@ -17,14 +17,16 @@
 - **只做 PDF**：不做文件管理、云盘或 Office 套件，功能都围绕「读」和「在页面上写」
 - 没有广告、账号和统计
 
+英文名 Lucent PDF：lucent 是「透亮、发光」，translucent（半透明）里也有这个词，取玻璃清澈明亮的感觉，读音也和「流璃」一样以 L 开头。
+
 ## 下载
 
 在 [Releases](../../releases) 下载 APK：
 
 | 版本 | 适合 | 文字识别模型 |
 | --- | --- | --- |
-| `GlassPDF-N.apk` | 有 Google Play 服务的手机 | 由 Play 服务下载一次，不占安装包 |
-| `GlassPDF-N-full.apk` | 没有 Google 服务的手机 | 打包在 APK 里（只含 arm64-v8a），体积更大 |
+| `LucentPDF-N.apk` | 有 Google Play 服务的手机 | 由 Play 服务下载一次，不占安装包 |
+| `LucentPDF-N-full.apk` | 没有 Google 服务的手机 | 打包在 APK 里（只含 arm64-v8a），体积更大 |
 
 两个版本的包名都是 `app.glasspdf`，签名相同，可以互相覆盖安装。
 

@@ -83,7 +83,7 @@
 
     <!-- progress, results -->
     <string name="export_progress">Exporting %1$d of %2$d</string>
-    <string name="export_folder">Glass PDF</string>
+    <string name="export_folder">Lucent PDF</string>
     <string name="export_file_name">%1$s_page%2$s.jpg</string>
     <string name="exported_one">Exported to Pictures/%1$s</string>
     <plurals name="exported_many">

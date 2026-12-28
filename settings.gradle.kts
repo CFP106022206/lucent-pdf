@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "GlassPDF"
+rootProject.name = "LucentPDF"
 include(":app")

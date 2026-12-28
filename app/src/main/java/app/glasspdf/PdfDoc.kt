@@ -77,7 +77,7 @@ class PdfDoc private constructor(
                 val bytes = workFile?.readBytes()
                     ?: appContext.contentResolver.openInputStream(fileUri)!!.use { it.readBytes() }
                 PdfRotate.pageGeometry(bytes)
-            }.onFailure { android.util.Log.w("GlassPDF", "page geometry", it) }.getOrNull()
+            }.onFailure { android.util.Log.w("LucentPDF", "page geometry", it) }.getOrNull()
         }
         val g = geometry
         return if (g != null && index * 3 + 2 < g.size) floatArrayOf(g[index * 3], g[index * 3 + 1], g[index * 3 + 2])
