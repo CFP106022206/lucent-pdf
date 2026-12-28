@@ -177,8 +177,30 @@ object PdfMeta {
         b.size >= 2 && b[0] == 0xFE.toByte() && b[1] == 0xFF.toByte() -> String(b, 2, b.size - 2, Charsets.UTF_16BE)
         b.size >= 2 && b[0] == 0xFF.toByte() && b[1] == 0xFE.toByte() -> String(b, 2, b.size - 2, Charsets.UTF_16LE)
         b.size >= 3 && b[0] == 0xEF.toByte() && b[1] == 0xBB.toByte() && b[2] == 0xBF.toByte() -> String(b, 3, b.size - 3, Charsets.UTF_8)
-        else -> String(b, Charsets.ISO_8859_1)
+        else -> pdfDoc(b)
     }
+
+    /**
+     * PDFDocEncoding (PDF 32000 Annex D): Latin-1 except 0x18–0x1F and 0x80–0xA0, where e.g.
+     * 0x92 is ™ and 0xA0 is €. Decoding those as Latin-1 leaves unprintable control characters.
+     */
+    private fun pdfDoc(b: ByteArray): String = buildString(b.size) {
+        for (x in b) {
+            val v = x.toInt() and 0xFF
+            append(
+                when (v) {
+                    in 0x18..0x1F -> PDFDOC_18[v - 0x18]
+                    in 0x80..0xA0 -> PDFDOC_80[v - 0x80]
+                    else -> v.toChar()
+                }
+            )
+        }
+    }
+
+    private const val PDFDOC_18 = "\u02D8\u02C7\u02C6\u02D9\u02DD\u02DB\u02DA\u02DC"
+    private const val PDFDOC_80 =
+        "\u2022\u2020\u2021\u2026\u2014\u2013\u0192\u2044\u2039\u203A\u2212\u2030\u201E\u201C\u201D\u2018" +
+            "\u2019\u201A\u2122\uFB01\uFB02\u0141\u0152\u0160\u0178\u017D\u0131\u0142\u0153\u0161\u017E\uFFFD\u20AC"
 
     /** "D:20260511103000+08'00'" → "2026-05-11 10:30". */
     private fun formatDate(s: String): String {
