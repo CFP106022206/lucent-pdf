@@ -852,10 +852,20 @@ fun RgbSliders(style: GlassStyle, color: Int, onPick: (Int) -> Unit, modifier: M
     }
 }
 
-/** "Hex #RRGGBB" row, right-aligned; typing six digits picks the colour. */
+/**
+ * The colour picked so far, as a swatch at the left (its corners as the spectrum's), and the
+ * "Hex #RRGGBB" row at the right; typing six digits picks the colour.
+ */
 @Composable
 fun HexField(style: GlassStyle, color: Int, onPick: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .size(width = 64.dp, height = 38.dp)
+                .background(Color(color), com.kyant.shapes.RoundedRectangle(16.dp))
+                .border(0.7.dp, style.separator, com.kyant.shapes.RoundedRectangle(16.dp)),
+        )
+        Spacer(Modifier.weight(1f))
         Txt("Hex #", Color(0xFF0A84FF), size = 15.sp)
         Spacer(Modifier.width(10.dp))
         var text by remember(color) { mutableStateOf("%06X".format(color and 0xFFFFFF)) }
