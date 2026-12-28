@@ -1,0 +1,111 @@
+# 开发说明
+
+给想编译、修改流璃PDF（Lucent PDF）代码的人。使用说明见 [README](README.md)。
+
+## 编译
+
+需要 JDK 17 及以上，以及 Android SDK Platform 37（37.2）。
+
+```sh
+./gradlew assemblePlayDebug        # 调试版（play）
+./gradlew assembleFullRelease      # 内置文字识别模型的发布版
+```
+
+- 包名 `app.lucentpdf`，`minSdk 35`（Android 15），`targetSdk 37`
+- 两个 flavor：
+  - `play`：文字识别模型由 Google Play 服务下载（`play-services-mlkit-text-recognition-chinese`）
+  - `full`：模型打包进 APK（`com.google.mlkit:text-recognition-chinese`），只含 `arm64-v8a`
+- release 版开启 R8 混淆和资源压缩
+- 没有 `app/keystore.properties` 时，release 版用 debug 签名
+
+### GitHub Actions
+
+见 [`.github/workflows/build.yml`](.github/workflows/build.yml)：
+
+- 推送 `main` 或提交 Pull Request：编译 play 版 APK，在对应运行的 Artifacts 里下载（保留 30 天）
+- 推送 `v*` 标签（如 `v1.0.0`）或手动触发：同时编译 play 和 full 版，标签时会发布 GitHub Release
+- `versionCode` 用运行编号（`GITHUB_RUN_NUMBER`）
+
+签名用仓库 Secrets：`SIGNING_KEY`（PKCS12 文件的 base64）、`KEY_STORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。密钥文件不在仓库里。
+没有这些 Secrets 时（比如 Fork 或来自 Fork 的 Pull Request），会改用 debug 签名继续编译。这样的 APK 能装能用，但不能覆盖安装 Releases 里的正式版。推送标签时缺少 Secrets 会直接报错，不会发布 debug 签名的版本。
+
+## 技术实现
+
+- **渲染**：`android.graphics.pdf.PdfRenderer`，即系统内置的 pdfium，APK 里没有原生 PDF 库。它自带文字搜索（`Page.searchText`）和页面对象编辑（`android.graphics.pdf.component`），所以需要 Android 15
+  - PdfRenderer 不是线程安全的，一次只能打开一页，所以所有调用都在一个专用线程上排队，每次打开、用完就关
+  - 每页按屏幕宽度渲染一张底图（LRU 缓存，上限约 160 MB，只保留可见页附近的）。放大后停手约 0.1 秒，只额外渲染屏幕可见的那一块
+- **界面**：Jetpack Compose，只用 foundation 和 ui，没有引入 Material 库。图标都是自己画的细线矢量图（[`Icons.kt`](app/src/main/java/app/lucentpdf/Icons.kt)）
+- **液态玻璃**：[Kyant0/AndroidLiquidGlass（backdrop）](https://github.com/Kyant0/AndroidLiquidGlass)
+  - 用 RuntimeShader 实时做透镜折射、模糊、色散和鲜艳度，每帧跟着页面内容更新
+  - 按玻璃下方页面的亮度加一层很淡的深色或浅色膜，保证图标看得清（[`Sampler.kt`](app/src/main/java/app/lucentpdf/Sampler.kt)，直接读已有的页面位图，不回读 GPU）
+  - 分段控件滑块和文字放大镜是不加模糊的透明玻璃，只折射边缘
+  - 菜单从按钮变形展开；放大镜和标注小球拖动时有拖尾拉伸和撞边回弹（[`Jelly.kt`](app/src/main/java/app/lucentpdf/Jelly.kt)）
+- **标注**：每一笔保存为一个图章批注（`StampAnnotation`），里面装着矢量路径对象，由 PdfRenderer 的页面编辑接口写回 PDF。重新打开时从这些批注读回笔迹，可以继续编辑
+  - 规则图形识别（[`ShapeFit.kt`](app/src/main/java/app/lucentpdf/ShapeFit.kt)）是纯几何拟合，手指停住时算一次，没有模型
+  - 添加文本用系统字体转成轮廓路径，所以支持中文，也不需要往 PDF 里嵌字体
+- **旋转页面**：[`PdfRotate.java`](app/src/main/java/app/lucentpdf/PdfRotate.java) 以增量更新写入（只在文件末尾追加修改过的对象）
+- **加密**：[`PdfEncryptor.java`](app/src/main/java/app/lucentpdf/PdfEncryptor.java) 是一个不依赖第三方库的 PDF 解析和重写器，支持对象流和增量更新，用来写 AES-256（PDF 2.0 / R6）加密。解除限制另存直接用 `PdfRenderer.write(out, removePasswordProtection = true)`
+- **文字识别**：Google ML Kit Text Recognition（中文模型，同时识别拉丁字母）。识别引擎抽象为 `OcrEngine` 接口（[`Ocr.kt`](app/src/main/java/app/lucentpdf/Ocr.kt)），以后可以换成更强的模型
+  - 没有文字层的页面整页识别；有文字也有图片的页面只补上图片里的字：识别出的一行如果已经在文字层里（按相邻字符对比较，容忍个别识别错字），就丢掉
+  - 结果按文档缓存，搜索和选字直接用
+- **文件信息**：PdfRenderer 不提供 PDF 版本和 `/Info` 字典，[`FileInfo.kt`](app/src/main/java/app/lucentpdf/FileInfo.kt) 自己读文件头和 trailer（字符串按 PDFDocEncoding 或 UTF-16 解码）
+- **文件访问**：只通过系统文件选择器（SAF）和「打开方式」拿到的 URI，最近文件保留持久授权；重命名、删除走 DocumentsProvider
+
+## 代码结构
+
+源码都在 [`app/src/main/java/app/lucentpdf/`](app/src/main/java/app/lucentpdf/)：
+
+| 文件 | 内容 |
+| --- | --- |
+| `MainActivity.kt` | 入口：首页、打开文件、处理「打开方式」和「分享」 |
+| `RecentGrid.kt`、`RecentActions.kt` | 首页的最近文件缩略图，长按菜单（简介、重命名、复制、删除） |
+| `Settings.kt` | 设置页 |
+| `DefaultApp.kt` | 默认 PDF 阅读器的检测和设置引导 |
+| `ReaderScreen.kt` | 阅读页：按钮、菜单、搜索、文字识别调度、保存 |
+| `PdfViewer.kt`、`ViewerState.kt` | 页面显示：滚动、缩放、回弹、分块高清重绘 |
+| `Scrubber.kt` | 可拖动的滚动条 |
+| `PdfDoc.kt` | PdfRenderer 的封装（单线程） |
+| `TextSelect.kt` | 选取文字、放大镜 |
+| `Ocr.kt` | 文字识别接口和 ML Kit 实现 |
+| `Ink.kt`、`InkUi.kt`、`InkInsert.kt`、`ShapeFit.kt` | 标注：笔迹和保存、调色盘和工具栏、插入文本/签名/形状、规则图形 |
+| `Glass.kt`、`GlassSwitch.kt`、`Jelly.kt`、`Sampler.kt` | 液态玻璃样式、开关、果冻动画、玻璃下的亮度采样 |
+| `Icons.kt` | 所有图标 |
+| `FileInfo.kt` | 文件信息 |
+| `Protect.kt`、`PdfEncryptor.java`、`PdfRotate.java` | 密码对话框、PDF 解析和重写器（加密）、页面旋转 |
+| `Prefs.kt` | 设置和最近文件的存储 |
+
+## 翻译
+
+界面文字在 `app/src/main/res/` 下：
+
+| 目录 | 语言 |
+| --- | --- |
+| `values/` | English（美国，默认：系统语言不在列表里时用它） |
+| `values-zh/` | 简体中文 |
+| `values-b+zh+Hant/` | 繁體中文（台湾用语，香港、澳门也用这份） |
+
+每个目录里有两份文件：`reader_strings.xml` 是阅读页的文字，`strings.xml` 是首页和设置的。
+
+加一种语言：
+
+1. 把 `values/` 下的这两份文件复制到新目录（如 `values-ja/`）并翻译
+2. 在 [`res/xml/locales_config.xml`](app/src/main/res/xml/locales_config.xml) 里加上语言代码，系统设置的「应用语言」里才会出现
+3. 在 [`Settings.kt`](app/src/main/java/app/lucentpdf/Settings.kt) 的 `Languages` 列表里加上一项，应用内的「设置 → 语言」里才会出现
+
+几条约定：
+
+- 每个目录的 key 要完全一致
+- 按当地用语翻译，不逐字直译。比如繁體中文用「檔案、搜尋、設定、預設」，英文用 iOS 上对应功能的叫法（Markup、Get Info）
+- 要显示数量的文字用 `plurals`
+- 代码里不写死界面文字，都从资源里取
+
+## 应用图标
+
+由 [`tools/make_icon.py`](tools/make_icon.py) 渲染成位图（真实折射，不是矢量），输出到 `app/src/main/res/mipmap-*/ic_launcher_fg.png`：
+
+```sh
+python3 tools/make_icon.py             # 生成图标
+python3 tools/make_icon.py --preview   # 另外生成 build/icon-preview.png（裁成圆角方形的预览）
+```
+
+需要 Python 3、NumPy 和 Pillow。「PDF」字样用 macOS 自带的 SF Rounded；其他系统会改用别的粗体字体，结果会和仓库里的图标略有不同。
