@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 閱讀器的文字（繁體中文，台灣用語）。和 Glass 瀏覽器共用：三種語言的這份檔案原樣複製過去。 -->
+<!-- 閱讀器的文字（繁體中文，台灣用語）。和流璃瀏覽器共用：三種語言的這份檔案原樣複製過去。 -->
 <resources>
     <string name="cancel">取消</string>
     <string name="add">加入</string>

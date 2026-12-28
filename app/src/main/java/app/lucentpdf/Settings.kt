@@ -58,7 +58,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
-// ---- settings: the same grouped lists as Glass Browser's ----------------------------------------
+// ---- settings: the same grouped lists as Lucent Browser's ----------------------------------------
 
 private class Palette(val dark: Boolean) {
     val bg = if (dark) Color.Black else Color(0xFFF2F2F7)
@@ -87,7 +87,7 @@ private class Item(
     val onClick: (() -> Unit)? = null,
 )
 
-/** Settings, iOS style (as in Glass Browser), over the home screen; follows the system light/dark. */
+/** Settings, iOS style (as in Lucent Browser), over the home screen; follows the system light/dark. */
 @Composable
 fun SettingsScreen(prefs: Prefs, dark: Boolean, onClose: () -> Unit) {
     val c = remember(dark) { Palette(dark) }
@@ -351,7 +351,7 @@ private fun ChoiceGroup(
 
 /**
  * A bit of a page (picture and lines of "text", no words) with a glass capsule over it, in the real
- * glass of one mode: the same preview as Glass Browser's, with the reader's ‹ and ⋯.
+ * glass of one mode: the same preview as Lucent Browser's, with the reader's ‹ and ⋯.
  */
 @Composable
 private fun GlassSample(dark: Boolean, readable: Boolean) {

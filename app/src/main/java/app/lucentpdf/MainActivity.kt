@@ -404,7 +404,7 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
             }
         }
 
-        // ---- settings: pushed in from the right, as in Glass Browser ----
+        // ---- settings: pushed in from the right, as in Lucent Browser ----
         androidx.compose.animation.AnimatedVisibility(
             visible = settingsOpen,
             enter = androidx.compose.animation.slideInHorizontally(tween(300)) { it } + androidx.compose.animation.fadeIn(tween(200)),

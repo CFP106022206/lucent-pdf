@@ -638,7 +638,7 @@ class EdgeMorph {
 }
 
 /**
- * Frosted status bar over the pages (as in Glass Browser): a light blur of what scrolls under it
+ * Frosted status bar over the pages (as in Lucent Browser): a light blur of what scrolls under it
  * with a [tint] wash (the reader's background colour), solid down to about half the bar, then an
  * eased fade over the rest plus a short tail, so there is no hard edge. Fades with [visible]
  * (the system bars come and go with the reader's own).

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 阅读器的文字（简体中文）。和 Glass 浏览器共用：三种语言的这份文件原样复制过去。 -->
+<!-- 阅读器的文字（简体中文）。和流璃浏览器共用：三种语言的这份文件原样复制过去。 -->
 <resources>
     <string name="cancel">取消</string>
     <string name="add">添加</string>

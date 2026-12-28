@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The reader's strings (English, US). Shared with Glass Browser's built-in reader: keep the same
+  The reader's strings (English, US). Shared with Lucent Browser's built-in reader: keep the same
   keys in values-zh and values-b+zh+Hant, and copy all three files to the browser as they are.
 -->
 <resources>
