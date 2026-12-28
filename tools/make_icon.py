@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Renders the launcher icon: a frosted-glass PDF page on a dark tile, with a liquid-glass lens that
+"""Renders the launcher icon: a frosted-glass PDF page on a near-black tile (as Lucent Browser's), with a liquid-glass lens that
 really refracts what is behind it (pixels are resampled through a lens profile, not faked).
 
 Needs NumPy and Pillow. The "PDF" mark uses macOS's SF Rounded (Heavy); other systems fall back to
@@ -64,15 +64,15 @@ def blur(arr, sigma):
 
 
 # ---------------------------------------------------------------- background
-top = np.array([0x3E, 0x39, 0x5D]) / 255   # dusky indigo (#3C375A at the centre, user's pick)
-bottom = np.array([0x3A, 0x35, 0x57]) / 255
-img = top * (1 - yy[..., None]) + bottom * yy[..., None]
-# cool halo behind the page, like the soft light around the object in the reference
-halo = np.exp(-(((xx - 0.50) / 0.30) ** 2 + ((yy - 0.50) / 0.34) ** 2))
-img = over(img, (0.80, 0.80, 0.84), halo * 0.05)
-# faint frosted tile rim where launchers usually cut the icon (soft, so any mask shape is fine)
-tile = sd_round_rect(0.5, 0.5, 0.335, 0.335, 0.11)
-img = over(img, (1, 1, 1), np.exp(-np.maximum(-tile, 0) / 0.018) * (tile < 0) * 0.07)
+# The same tile as Lucent Browser's icon (its tools/gen_icon.py): near-black like iOS 26's dark glass
+# icons, #242426 at the upper left to #0D0D0F at the lower right across the visible 72dp (18..90 of
+# 108), with a faint light at the upper left. No lit rim: the launcher draws its own.
+c0 = np.array([0x24, 0x24, 0x26]) / 255
+c1 = np.array([0x0D, 0x0D, 0x0F]) / 255
+t = np.clip(((xx - 18 / 108) + (yy - 18 / 108)) / (2 * 72 / 108), 0, 1)
+img = c0 * (1 - t[..., None]) + c1 * t[..., None]
+glow = np.clip(1 - np.hypot(xx - 36 / 108, yy - 34 / 108) / (48 / 108), 0, 1)
+img = over(img, (1, 1, 1), glow * (0x14 / 255))
 
 # ---------------------------------------------------------------- glass PDF page
 cx, cy, hx, hy, rr = 0.500, 0.500, 0.175, 0.230, 0.036
@@ -209,7 +209,7 @@ if "--preview" in sys.argv:
     vis = pv.crop((72, 72, 360, 360)).resize((576, 576), Image.LANCZOS)
     mask = Image.new("L", (576, 576), 0)
     ImageDraw.Draw(mask).rounded_rectangle((0, 0, 575, 575), radius=150, fill=255)
-    bg = Image.new("RGB", (640, 640), (0x3C, 0x37, 0x5A))
+    bg = Image.new("RGB", (640, 640), (0x80, 0x80, 0x88))
     bg.paste(vis, (32, 32), mask)
     bg.save(os.path.join(ROOT, "build", "icon-preview.png"))
 print("ok")
