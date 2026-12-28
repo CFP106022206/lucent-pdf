@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
@@ -181,31 +183,46 @@ fun GlassSwitch(
                 .drawBehind { drawRect(Color.White) },
         )
         if (lift.value > 0.01f) {
-            // the lens, at its full size, centred on the thumb (it grows out of the pill)
-            val lensAt: androidx.compose.ui.unit.Density.() -> IntOffset = {
-                val cx = padPx + pos.value * travelPx + ThumbW.toPx() / 2f
-                val cy = padPx + ThumbH.toPx() / 2f
-                IntOffset((cx - LensW.toPx() / 2f).roundToInt(), (cy - LensH.toPx() / 2f).roundToInt())
-            }
-            Box(Modifier.offset(lensAt).size(LensW, LensH).switchLens(behind, dark, surface) { lift.value })
+            // the lens, at its full size (bigger than the switch: measured as it is, not squeezed
+            // into the track's box), centred on the thumb (it grows out of the pill)
+            Box(
+                Modifier
+                    .layout { m, _ ->
+                        val w = LensW.roundToPx()
+                        val h = LensH.roundToPx()
+                        val p = m.measure(Constraints.fixed(w, h))
+                        layout(0, 0) {
+                            val cx = padPx + pos.value * travelPx + ThumbW.toPx() / 2f
+                            val cy = padPx + ThumbH.toPx() / 2f
+                            p.place((cx - w / 2f).roundToInt(), (cy - h / 2f).roundToInt())
+                        }
+                    }
+                    .switchLens(behind, dark, surface) { lift.value },
+            )
         }
     }
 }
 
 /**
- * The switch's lens, unlike the buttons' glass: what is under it is shrunk in the middle (so more of
- * the clear glass itself shows), and the rim magnifies instead of squeezing — a band round the edge
- * shows a stretched slice of what lies just inside it. [lift] 0..1 grows it out of the pill.
+ * The switch's lens, as iOS 26's (fitted to a screenshot of it): what is under it is shrunk (0.8
+ * tall, 0.92 wide), so more of the clear glass itself shows, and its rim pulls in hard from further
+ * inside (as the buttons' glass does, but much more), which draws what lies round the track into
+ * thick curling bands. [lift] 0..1 grows it out of the pill.
  */
 private fun Modifier.switchLens(backdrop: Backdrop, dark: Boolean, surface: Color, lift: () -> Float): Modifier = drawBackdrop(
     backdrop = backdrop,
     shape = { CapsuleShape },
     effects = {
+        val l = lift()
+        val mx = 1f + (MinifyX - 1f) * l
+        val my = 1f + (MinifyY - 1f) * l
         runtimeShaderEffect("GlassSwitchLens", LensShader, "content") {
             setFloatUniform("size", size.width, size.height)
             setFloatUniform("offset", -padding, -padding)
-            setFloatUniform("rim", size.height * RimShare)
-            setFloatUniform("edgeSlope", EdgeSlope)
+            setFloatUniform("rimHeight", size.height * RimShare)
+            // the pull is in what is seen, which is shrunk
+            setFloatUniform("amount", size.height * PullShare * mx, size.height * PullShare * my)
+            setFloatUniform("tint", LensTint)
         }
     },
     highlight = { LensRim },
@@ -221,9 +238,10 @@ private fun Modifier.switchLens(backdrop: Backdrop, dark: Boolean, surface: Colo
         // round the shrunk track: what it sits on
         drawRect(surface)
         val l = lift()
-        val m = 1f + (Minify - 1f) * l
+        val mx = 1f + (MinifyX - 1f) * l
+        val my = 1f + (MinifyY - 1f) * l
         // undo the layer's growing, then shrink
-        scale(m / lensScaleX(l), m / lensScaleY(l), center) { draw() }
+        scale(mx / lensScaleX(l), my / lensScaleY(l), center) { draw() }
     },
 )
 
@@ -238,16 +256,17 @@ private val LensRim = Highlight(
 )
 
 /**
- * Rim that magnifies (a capsule, wider than tall): a pixel [e] from the edge, within the rim, shows
- * what is a little further in, so that the band is stretched — not at all where the rim begins,
- * [edgeSlope] times (< 1: magnified) at the very edge, smoothly in between.
+ * The rim (a capsule, wider than tall): within [rimHeight] of the edge a pixel shows what is
+ * further in along the normal, by up to [amount] at the very edge (a quarter circle's profile,
+ * as the buttons' lens); a little white over all of it.
  */
 private const val LensShader = """
 uniform shader content;
 uniform float2 size;
 uniform float2 offset;
-uniform float rim;
-uniform float edgeSlope;
+uniform float rimHeight;
+uniform float2 amount;
+uniform float tint;
 
 half4 main(float2 coord) {
     float2 h = size * 0.5;
@@ -257,11 +276,14 @@ half4 main(float2 coord) {
     float2 q = float2(sign(p.x) * max(abs(p.x) - a, 0.0), p.y);
     float len = length(q);
     float e = r - len;
-    if (e >= rim || len < 0.0001) return content.eval(coord);
-    float t = (rim - max(e, 0.0)) / rim;
-    float se = rim - rim * (t - (1.0 - edgeSlope) * t * t * 0.5);
-    float2 n = q / len;
-    return content.eval(coord + n * (e - se));
+    float2 at = coord;
+    if (e < rimHeight && len > 0.0001) {
+        float u = 1.0 - max(e, 0.0) / rimHeight;
+        float d = 1.0 - sqrt(max(1.0 - u * u, 0.0));
+        at = coord - (q / len) * d * amount;
+    }
+    half4 c = content.eval(at);
+    return mix(c, half4(c.a), tint);
 }
 """
 
@@ -271,13 +293,16 @@ private val Pad = 2.dp
 private val ThumbW = 37.dp
 private val ThumbH = 24.dp
 /** The lens: standing out of the track above and below. */
-private val LensW = 56.dp
-private val LensH = 38.dp
-/** What the lens shows, against the real thing: shrunk, as iOS's. */
-private const val Minify = 0.7f
-/** The magnifying rim: its width (share of the lens's height) and how stretched it is at the very edge. */
-private const val RimShare = 0.34f
-private const val EdgeSlope = 0.3f
+private val LensW = 60.dp
+private val LensH = 39.dp
+/** What the lens shows, against the real thing: shrunk, as iOS's (fitted). */
+private const val MinifyX = 0.92f
+private const val MinifyY = 0.8f
+/** The rim: its width and how far its edge pulls in, as shares of the lens's height (8 and 14 of 39). */
+private const val RimShare = 0.205f
+private const val PullShare = 0.36f
+/** White over what is seen through it. */
+private const val LensTint = 0.07f
 
 private val Swell = spring<Float>(dampingRatio = 0.62f, stiffness = 600f)
 private val Travel = spring<Float>(dampingRatio = 0.68f, stiffness = 420f)
