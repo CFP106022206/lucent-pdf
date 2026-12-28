@@ -388,12 +388,33 @@ class FlingController(private val scope: CoroutineScope) {
         job = null
     }
 
-    /** A finger is down: a bounce still going is held where it is (and can be pulled on). */
+    /**
+     * A finger is down: a bounce still going is held where it is (and can be pulled on). Only at
+     * the end it is past, though: a bounce left over while the pages moved off that end (a pinch
+     * caught it, or the last pixel of a spring) would take the whole next drag into the band, the
+     * pages not scrolling at all. Such a bounce goes into the offset instead, nothing moving on
+     * screen.
+     */
     fun catch(state: ViewerState) {
         bounceJob?.cancel()
         bounceJob = null
         bounceXJob?.cancel()
         bounceXJob = null
+        val b = state.bounce
+        val atEnd = if (b > 0f) state.offY <= state.minOffY + 0.5f else state.offY >= state.maxOffY - 0.5f
+        if (b != 0f && !atEnd) {
+            // where it shows stays put: what the offset can't take (past an end) stays a bounce
+            val shown = state.offY - b
+            state.setOffsetY(shown)
+            state.bounce = state.offY - shown
+        }
+        val bx = state.bounceX
+        val atSide = if (bx > 0f) state.offX <= 0.5f else state.offX >= state.maxOffX - 0.5f
+        if (bx != 0f && !atSide) {
+            val shown = state.offX - bx
+            state.scrollX(shown - state.offX)
+            state.bounceX = state.offX - shown
+        }
         raw = if (state.bounce != 0f) unband(state.bounce, state.viewportH) else 0f
         rawX = if (state.bounceX != 0f) unband(state.bounceX, state.viewportW) else 0f
     }
