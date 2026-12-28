@@ -281,6 +281,53 @@ private fun Modifier.switchLens(backdrop: Backdrop, dark: Boolean, surface: Colo
     },
 )
 
+/**
+ * The switch lens's bend on its own, for other glass that sits on a track (the tab switch's
+ * lifted thumb): the track under it is shown shrunk ([minify] 0..1 of the way to the switch's
+ * 0.92 × 0.8) and its rim pulls in hard from further inside, so the track's edges curl round the
+ * rim as the switch's do. Nothing is drawn round the shrunk track (that is for a layer below to
+ * show) and there is no shading: the glass above does that.
+ */
+fun Modifier.trackLens(
+    backdrop: Backdrop,
+    alpha: () -> Float,
+    scaleX: () -> Float,
+    scaleY: () -> Float,
+    minify: () -> Float,
+): Modifier = drawBackdrop(
+    backdrop = backdrop,
+    shape = { CapsuleShape },
+    effects = {
+        val l = minify()
+        val mx = 1f + (MinifyX - 1f) * l
+        val my = 1f + (MinifyY - 1f) * l
+        runtimeShaderEffect("GlassTrackLens", LensShader, "content") {
+            setFloatUniform("size", size.width, size.height)
+            setFloatUniform("offset", -padding, -padding)
+            setFloatUniform("rimHeight", size.height * RimShare)
+            setFloatUniform("amount", size.height * PullShare * mx * l, size.height * PullShare * my * l)
+            setFloatUniform("tint", 0f)
+            setFloatUniform("innerOffset", 0f, 0f)
+            setFloatUniform("innerBlur", 1f)
+            setFloatUniform("innerAlpha", 0f)
+            setFloatUniform("glow", 0f, 1f)
+        }
+    },
+    highlight = null,
+    shadow = null,
+    layerBlock = {
+        this.alpha = alpha()
+        this.scaleX = scaleX()
+        this.scaleY = scaleY()
+        compositingStrategy = CompositingStrategy.ModulateAlpha
+    },
+    onDrawBackdrop = { draw ->
+        val l = minify()
+        // the backdrop comes drawn as it really lies (the library undoes the layer's growing)
+        scale(1f + (MinifyX - 1f) * l, 1f + (MinifyY - 1f) * l, center) { draw() }
+    },
+)
+
 private fun lensScaleX(l: Float) = ThumbW / LensW + (1f - ThumbW / LensW) * l
 private fun lensScaleY(l: Float) = ThumbH / LensH + (1f - ThumbH / LensH) * l
 

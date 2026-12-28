@@ -69,7 +69,7 @@ data class GlassStyle(
     val separator: Color,
 ) {
     /** Fill shown under a pressed row or button (as the browser's). */
-    val press: Color get() = if (dark) Color(0x52FFFFFF) else Color(0x30000000)
+    val press: Color get() = if (dark) Color(0x3DFFFFFF) else Color(0x24000000)
 
     /** Fill that stays: the track of a switch, a selected tool, a button's own capsule. */
     val well: Color get() = if (dark) Color(0x26FFFFFF) else Color(0x16000000)
@@ -284,6 +284,9 @@ fun Modifier.glassThumb(
     alpha: () -> Float,
     scaleX: () -> Float,
     scaleY: () -> Float,
+    /** Its shadow and its rim's light (off for a layer of it drawn under or over another). */
+    shadow: Boolean = true,
+    rim: Boolean = true,
 ): Modifier = drawBackdrop(
     backdrop = backdrop,
     shape = { CapsuleShape },
@@ -297,8 +300,8 @@ fun Modifier.glassThumb(
             chromaticAberration = true,
         )
     },
-    highlight = { RimHighlight },
-    shadow = { Shadow(radius = 16.dp, color = Color.Black.copy(alpha = if (style.dark) 0.35f else 0.12f)) },
+    highlight = if (rim) ({ RimHighlight }) else null,
+    shadow = if (shadow) ({ Shadow(radius = 16.dp, color = Color.Black.copy(alpha = if (style.dark) 0.35f else 0.12f)) }) else null,
     layerBlock = {
         this.alpha = alpha()
         this.scaleX = scaleX()

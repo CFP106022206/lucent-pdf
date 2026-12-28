@@ -49,6 +49,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -354,7 +355,7 @@ fun InkColorPanel(
 }
 
 /**
- * The colour chooser on its own (shared: the markup palette, the browser's 主题颜色): 常用色 /
+ * The colour chooser on its own (shared: the markup palette, the browser's 主题颜色): 预设 /
  * 光谱 / 滑块 tabs over one fixed-height area. [under] is what the tab switch's lens looks at.
  */
 @Composable
@@ -365,10 +366,12 @@ fun ColorPicker(
     onMode: (Int) -> Unit,
     under: com.kyant.backdrop.Backdrop? = null,
     modifier: Modifier = Modifier,
+    /** What it sits on when there is no [under] (the tab switch's lens shows it round the track). */
+    surface: Color = Color.Unspecified,
     onPick: (Int) -> Unit,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Segmented(style, listOf("常用色", "光谱", "滑块"), mode, under, onMode)
+        Segmented(style, listOf("预设", "光谱", "滑块"), mode, under, surface, onMode)
         Box(Modifier.fillMaxWidth().height(ColorTabH)) {
             when (mode) {
                 1 -> Column(Modifier.fillMaxSize()) {
@@ -603,15 +606,28 @@ fun Modifier.morphPanel(
         .graphicsLayer { alpha = ((p() - 0.45f) / 0.4f).coerceIn(0f, 1f) }
 }
 
+/**
+ * iOS 26 segmented control: a white pill that lifts into a glass lens while pressed or dragged.
+ * The lens is three layers: what the control sits on ([under], the panel glass; or the plain
+ * [surface] colour), the grey track shown shrunk with its edges pulled round the rim (as the
+ * glass switch's), and the labels over it with the thumb's own clear bend, so they stay sharp.
+ */
 @Composable
-fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, under: com.kyant.backdrop.Backdrop? = null, onSelect: (Int) -> Unit) {
+fun Segmented(
+    style: GlassStyle,
+    labels: List<String>,
+    selected: Int,
+    under: com.kyant.backdrop.Backdrop? = null,
+    surface: Color = Color.Unspecified,
+    onSelect: (Int) -> Unit,
+) {
     val n = labels.size
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    // the track and labels, for the lifted glass thumb to look through
+    // the track (and the resting pill) and the labels, apart, for the lifted thumb to look through
+    val trackBd = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
     val seg = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
-    // what the lifted thumb sees: the panel glass behind (blurred page and all), then track + labels
-    val behind = if (under != null) com.kyant.backdrop.backdrops.rememberCombinedBackdrop(under, seg) else seg
+    val ground = surface.takeOrElse { if (style.dark) Color(0xFF1C1C1E) else Color.White }
     var widthPx by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     val pad = with(density) { 3.dp.toPx() }
     fun cell() = ((widthPx - 2 * pad) / n).coerceAtLeast(1f)
@@ -715,7 +731,7 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, under: com
                 }
             },
     ) {
-        Box(Modifier.matchParentSize().layerBackdrop(seg)) {
+        Box(Modifier.matchParentSize().layerBackdrop(trackBd)) {
             Box(Modifier.matchParentSize().background(style.well, CapsuleShape))
             // resting thumb: plain pill under the label
             Box(
@@ -725,6 +741,8 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, under: com
                     .graphicsLayer { alpha = 1f - lift.value; scaleX = fx(); scaleY = fy() }
                     .background(if (style.dark) Color(0x40FFFFFF) else Color.White, CapsuleShape),
             )
+        }
+        Box(Modifier.matchParentSize().layerBackdrop(seg)) {
             Row(Modifier.matchParentSize().padding(3.dp)) {
                 labels.forEachIndexed { i, label ->
                     val sel = i == shown
@@ -734,19 +752,32 @@ fun Segmented(style: GlassStyle, labels: List<String>, selected: Int, under: com
                 }
             }
         }
-        // lifted thumb: a glass lens that swells over what is under it (no magnifying), like a button over the page
+        // lifted thumb: a glass lens that swells over what is under it (no magnifying), like a button
+        // over the page, in three layers (see above)
         if (lift.value > 0.01f) {
-            Box(
-                Modifier
-                    .offset(thumbAt)
-                    .size(thumbW, thumbH)
-                    .glassThumb(
-                        behind, style,
-                        alpha = { lift.value.coerceIn(0f, 1f) },
-                        scaleX = { (1f + 0.30f * lift.value) * fx() },
-                        scaleY = { (1f + 0.48f * lift.value) * fy() },
-                    ),
-            )
+            val a = { lift.value.coerceIn(0f, 1f) }
+            val sx = { (1f + 0.30f * lift.value) * fx() }
+            val sy = { (1f + 0.48f * lift.value) * fy() }
+            val thumb = Modifier.offset(thumbAt).size(thumbW, thumbH)
+            // 1: what the control sits on, bent by the thumb's rim (it hides the real track below)
+            if (under != null) {
+                Box(thumb.glassThumb(under, style, a, sx, sy, rim = false))
+            } else {
+                Box(
+                    thumb.graphicsLayer {
+                        alpha = a()
+                        scaleX = sx()
+                        scaleY = sy()
+                        shape = CapsuleShape
+                        clip = true
+                        shadowElevation = 6.dp.toPx() * a()
+                    }.background(ground),
+                )
+            }
+            // 2: the track, shrunk and pulled round the rim (as the switch's lens shows its track)
+            Box(thumb.trackLens(trackBd, a, sx, sy) { lift.value.coerceIn(0f, 1f) })
+            // 3: the labels, with the thumb's own clear bend, its rim light and (no) shadow
+            Box(thumb.glassThumb(seg, style, a, sx, sy, shadow = false))
         }
     }
 }
