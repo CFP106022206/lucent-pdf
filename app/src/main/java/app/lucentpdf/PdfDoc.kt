@@ -110,11 +110,21 @@ class PdfDoc private constructor(
         out
     }
 
-    /** Renders the whole page scaled to the bitmap. */
-    suspend fun renderFull(index: Int, width: Int, height: Int): Bitmap = withPage(index) { page ->
+    /**
+     * Renders the whole page scaled to the bitmap. [withInk]: our own markup too, where the viewer
+     * would draw it itself (see [drawnByUs]): for a picture of the page.
+     */
+    suspend fun renderFull(index: Int, width: Int, height: Int, withInk: Boolean = false): Bitmap = withPage(index) { page ->
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         bmp.eraseColor(Color.WHITE)
         page.render(bmp, null, null, paramsFor(index, page))
+        val ours = drawnByUs[index]?.second.orEmpty()
+        if (withInk && ours.isNotEmpty()) {
+            val c = android.graphics.Canvas(bmp)
+            c.scale(width.toFloat() / page.width, height.toFloat() / page.height)
+            val painter = InkPainter()
+            for (st in ours) painter.draw(c, st, dark = false)
+        }
         bmp
     }
 
@@ -130,10 +140,11 @@ class PdfDoc private constructor(
     /**
      * Our own markup that the viewer draws itself on a page, with the render generation it goes
      * with ([editGen] when the page was looked at). A highlighter has to blend under the text
-     * (multiply), which the renderer cannot do with our stamps: it paints them over the text. So a
-     * page with one of our highlighter strokes is rendered without stamps, and all of our markup
-     * on it is drawn by the viewer, as in markup mode. Not when the page also has stamps from other
-     * apps (they would go missing): those pages render as they are.
+     * (multiply), which the renderer cannot do with our stamps: it paints them over the text; and
+     * in dark mode the page is shown through an inverting filter, which ink must not go through
+     * (it keeps the colour it was given). So a page with our markup is rendered without stamps, and
+     * the markup is drawn by the viewer, as in markup mode. Not when the page also has stamps from
+     * other apps (they would go missing): those pages render as they are.
      */
     val drawnByUs = java.util.concurrent.ConcurrentHashMap<Int, Pair<Int, List<InkStroke>>>()
 
@@ -143,9 +154,8 @@ class PdfDoc private constructor(
         val known = drawnByUs[index]
         val list = if (known != null && known.first == gen) known.second else {
             val found = runCatching { ourInk(index, page) }.getOrNull().orEmpty()
-            val ours = if (found.any { it.tool == InkTool.Highlighter }) found else emptyList()
-            drawnByUs[index] = gen to ours
-            ours
+            drawnByUs[index] = gen to found
+            found
         }
         return if (list.isEmpty()) RENDER_PARAMS else NO_STAMPS
     }

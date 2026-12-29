@@ -2,7 +2,6 @@ package app.lucentpdf
 
 import android.graphics.BlendMode
 import android.graphics.Canvas
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -94,12 +93,17 @@ class InkStroke(
             floatArrayOf(q[0], q[1], q[2], q[3], rr))
     }
 
-    /** This stroke under [m] (move/scale); the line gets thicker or thinner with the scale. */
+    /** This stroke under [m] (move/scale/turn); the line gets thicker or thinner with the scale. */
     fun transformed(m: android.graphics.Matrix): InkStroke {
         val out = pts.copyOf()
         m.mapPoints(out)
         val v = FloatArray(9).also { m.getValues(it) }
-        val k = kotlin.math.sqrt(kotlin.math.abs(v[android.graphics.Matrix.MSCALE_X] * v[android.graphics.Matrix.MSCALE_Y]))
+        val det = v[android.graphics.Matrix.MSCALE_X] * v[android.graphics.Matrix.MSCALE_Y] -
+            v[android.graphics.Matrix.MSKEW_X] * v[android.graphics.Matrix.MSKEW_Y]
+        val k = kotlin.math.sqrt(kotlin.math.abs(det))
+        val turned = kotlin.math.abs(v[android.graphics.Matrix.MSKEW_X]) > 1e-4f || kotlin.math.abs(v[android.graphics.Matrix.MSKEW_Y]) > 1e-4f
+        // a turned rounded rectangle is just its outline from then on (its corners already round)
+        if (turned) return copy(out, width * k, shape?.let { Path(it).apply { transform(m) } }, null)
         val r2 = round?.let { q ->
             val rect = RectF(q[0], q[1], q[2], q[3]).also { m.mapRect(it) }
             // a scaled rounded rectangle is rebuilt, so its corners stay round
@@ -317,6 +321,11 @@ class InkSession {
     var moving by mutableStateOf(false); private set
     private var moveX = 0f
     private var moveY = 0f
+    /** Turning by the handle above the box: round [anchorX], [anchorY] (the box centre). */
+    var rotating = false; private set
+    private var startAngle = 0f
+    /** Caught at a quarter turn (0°, 90°, …), so a mark can be put straight again; ticks once. */
+    private var rotSnapped = false
     /** Scaling from a corner: the opposite corner stays put. NaN when moving. */
     private var anchorX = Float.NaN
     private var anchorY = 0f
@@ -337,6 +346,7 @@ class InkSession {
     fun clearSelection() {
         selection = emptyList()
         moving = false
+        rotating = false
         xform.reset()
         xformVersion++
     }
@@ -409,7 +419,10 @@ class InkSession {
         push(InkChange(sel, emptyList()))
     }
 
-    /** [touchR]: how close (points) a touch must be to a selection corner to grab it. */
+    /**
+     * [touchR]: how close (points) a touch must be to a selection corner to grab it (22 dp: a dp
+     * in points is touchR / 22, for where the turning handle sits).
+     */
     fun begin(page: Int, x: Float, y: Float, eraseR: Float, touchR: Float = 8f) {
         livePage = page
         straight = false
@@ -420,6 +433,18 @@ class InkSession {
         if (selection.isNotEmpty()) {
             val b = selectionBounds()
             if (b != null && selection[0].page == page) {
+                val dp = touchR / 22f
+                val (hx, hy) = rotateHandle(b, dp)
+                if (hypot(x - hx, y - hy) <= touchR) {
+                    moving = true
+                    rotating = true
+                    rotSnapped = false
+                    anchorX = b.centerX(); anchorY = b.centerY()
+                    startAngle = Math.toDegrees(kotlin.math.atan2(y - anchorY, x - anchorX).toDouble()).toFloat()
+                    xform.reset()
+                    xformVersion++
+                    return
+                }
                 val corners = listOf(b.left to b.top, b.right to b.top, b.left to b.bottom, b.right to b.bottom)
                 val grab = corners.indexOfFirst { (cx, cy) -> hypot(x - cx, y - cy) <= touchR }
                 val inside = x in b.left - touchR / 2..b.right + touchR / 2 && y in b.top - touchR / 2..b.bottom + touchR / 2
@@ -458,7 +483,19 @@ class InkSession {
     fun extend(x: Float, y: Float, minStep: Float, eraseR: Float) {
         if (livePage < 0) return
         if (moving) {
-            if (anchorX.isNaN()) {
+            if (rotating) {
+                val a = Math.toDegrees(kotlin.math.atan2(y - anchorY, x - anchorX).toDouble()).toFloat()
+                var turn = a - startAngle
+                // caught within a few degrees of a quarter turn
+                val quarter = Math.round(turn / 90f) * 90f
+                val snap = kotlin.math.abs(turn - quarter) < RotateCatch
+                if (snap) turn = quarter
+                if (snap != rotSnapped) {
+                    rotSnapped = snap
+                    if (snap) axisTick?.invoke()
+                }
+                xform.setRotate(turn, anchorX, anchorY)
+            } else if (anchorX.isNaN()) {
                 xform.setTranslate(x - moveX, y - moveY)
             } else if (lockAspect) {
                 // one factor: how far along the corner's diagonal the finger is
@@ -580,6 +617,7 @@ class InkSession {
                 selection = moved
             }
             moving = false
+            rotating = false
             xform.reset()
             xformVersion++
         } else if (tool == InkTool.Eraser) {
@@ -729,12 +767,6 @@ class InkPainter {
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
-    private var darkFilter: ColorMatrixColorFilter? = null
-
-    fun setDark(matrix: FloatArray?) {
-        darkFilter = matrix?.let { ColorMatrixColorFilter(it) }
-    }
-
     private val dash = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
     /** Dashed outline (lasso path or selection box); [unit] is one screen dp in page points. */
@@ -747,6 +779,18 @@ class InkPainter {
 
     private val handleFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
     private val handleRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF0A84FF.toInt() }
+
+    private val stalk = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF0A84FF.toInt() }
+
+    /** The turning handle: a short line up from the box's top edge to a knob with a dot. */
+    fun drawRotateHandle(canvas: Canvas, fromX: Float, fromY: Float, x: Float, y: Float, unit: Float) {
+        stalk.strokeWidth = 1.4f * unit
+        canvas.drawLine(fromX, fromY, x, y, stalk)
+        drawHandle(canvas, x, y, unit)
+        handleDot.color = handleRing.color
+        canvas.drawCircle(x, y, 2.2f * unit, handleDot)
+    }
+    private val handleDot = Paint(Paint.ANTI_ALIAS_FLAG)
 
     fun drawHandle(canvas: Canvas, x: Float, y: Float, unit: Float) {
         canvas.drawCircle(x, y, 6f * unit, handleFill)
@@ -762,12 +806,25 @@ class InkPainter {
         paint.color = (color and 0x00FFFFFF) or (a shl 24)
         paint.strokeWidth = width
         paint.strokeCap = if (tool == InkTool.Highlighter) Paint.Cap.SQUARE else Paint.Cap.ROUND
-        paint.colorFilter = if (dark) darkFilter else null
         paint.blendMode = if (tool == InkTool.Highlighter) (if (dark) BlendMode.SCREEN else BlendMode.MULTIPLY) else null
         paint.style = if (fill) Paint.Style.FILL else Paint.Style.STROKE
         canvas.drawPath(path, paint)
     }
 }
+
+/**
+ * Where the turning handle sits: above the middle of the selection box, or below it when the box is
+ * at the page's top edge ([dp]: one dp in points).
+ */
+fun rotateHandle(b: RectF, dp: Float): Pair<Float, Float> {
+    val above = b.top - 3f * dp - RotateGap * dp
+    return b.centerX() to if (above >= 4f * dp) above else b.bottom + 3f * dp + RotateGap * dp
+}
+
+/** The turning handle's distance above the selection box, in dp. */
+const val RotateGap = 26f
+/** A turn catches at a quarter turn within this many degrees. */
+private const val RotateCatch = 4f
 
 /** A straight line locks level / upright within this many degrees of it… */
 private const val AxisCatch = 1f

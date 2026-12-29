@@ -117,7 +117,7 @@ fun PdfViewer(
 ) {
     val inkOn = ink?.active == true
     val view = androidx.compose.ui.platform.LocalView.current
-    val painter = remember { InkPainter().apply { setDark(DarkMatrix) } }
+    val painter = remember { InkPainter() }
     // Render generation of each cached page bitmap (see PdfDoc.editGen).
     val cacheGen = remember(doc) { HashMap<Int, Int>() }
     val scope = rememberCoroutineScope()
@@ -294,8 +294,8 @@ fun PdfViewer(
                             colorFilter = filter,
                         )
                     }
-                    // our saved markup the page was rendered without (a highlighter among it): drawn
-                        // here, so the highlighter blends under the text (see PdfDoc.drawnByUs)
+                    // our saved markup the page was rendered without: drawn here, unfiltered, so the
+                    // highlighter blends under the text and ink keeps its colour (see PdfDoc.drawnByUs)
                     doc.drawnByUs[i]?.takeIf { it.second.isNotEmpty() && it.first == (cacheGen[i] ?: -1) }?.let { (_, list) ->
                         val nc = drawContext.canvas.nativeCanvas
                         nc.save()
@@ -334,14 +334,22 @@ fun PdfViewer(
                             } else if (live && !ink.moving && ink.tool != InkTool.Eraser && ink.tool != InkTool.Lasso) {
                                 painter.draw(nc, ink.livePath, ink.tool, ink.color(), ink.width(), dark)
                             }
-                            // selection: dashed box with corner handles (scale from a corner)
+                            // selection: dashed box with corner handles (scale from a corner) and a
+                            // handle above it to turn it; the box turns along while turning
                             ink.selectionBounds()?.takeIf { sel[0].page == i }?.let { b ->
                                 val r = android.graphics.RectF(b).apply { inset(-3f * unit, -3f * unit) }
-                                if (ink.moving) ink.xform.mapRect(r)
-                                painter.drawDashed(nc, android.graphics.Path().apply { addRect(r, android.graphics.Path.Direction.CW) }, 0xFF0A84FF.toInt(), unit)
-                                for ((cx, cy) in listOf(r.left to r.top, r.right to r.top, r.left to r.bottom, r.right to r.bottom)) {
-                                    painter.drawHandle(nc, cx, cy, unit)
+                                val (hx, hy) = rotateHandle(b, unit)
+                                val pts = floatArrayOf(
+                                    r.left, r.top, r.right, r.top, r.right, r.bottom, r.left, r.bottom,
+                                    r.centerX(), if (hy < r.top) r.top else r.bottom, hx, hy,
+                                )
+                                if (ink.moving) ink.xform.mapPoints(pts)
+                                val box = android.graphics.Path().apply {
+                                    moveTo(pts[0], pts[1]); lineTo(pts[2], pts[3]); lineTo(pts[4], pts[5]); lineTo(pts[6], pts[7]); close()
                                 }
+                                painter.drawDashed(nc, box, 0xFF0A84FF.toInt(), unit)
+                                painter.drawRotateHandle(nc, pts[8], pts[9], pts[10], pts[11], unit)
+                                for (k in 0 until 4) painter.drawHandle(nc, pts[k * 2], pts[k * 2 + 1], unit)
                             }
                             nc.restore()
                         }

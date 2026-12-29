@@ -676,7 +676,7 @@ private fun Reader(
                         val sz = doc.pageSizes(i, i + 1)
                         // about 200 dpi, at most 4096 px on the long side
                         val k = minOf(200f / 72f, 4096f / maxOf(sz[0], sz[1]))
-                        val bmp = doc.renderFull(i, (sz[0] * k).roundToInt().coerceAtLeast(1), (sz[1] * k).roundToInt().coerceAtLeast(1))
+                        val bmp = doc.renderFull(i, (sz[0] * k).roundToInt().coerceAtLeast(1), (sz[1] * k).roundToInt().coerceAtLeast(1), withInk = true)
                         try {
                             withContext(Dispatchers.IO) {
                                 val values = android.content.ContentValues().apply {
