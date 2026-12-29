@@ -77,6 +77,17 @@ object Thumbs {
         }.getOrNull()
     }
 
+    /** What the thumbnails take on disk (设置 › 缩略图缓存). */
+    suspend fun size(context: Context): Long = withContext(Dispatchers.IO) {
+        File(context.cacheDir, "thumbs").listFiles()?.sumOf { it.length() } ?: 0L
+    }
+
+    /** 清除缩略图缓存: made again as the recent files are shown. */
+    suspend fun clear(context: Context) = withContext(Dispatchers.IO) {
+        mem.evictAll()
+        File(context.cacheDir, "thumbs").listFiles()?.forEach { it.delete() }
+    }
+
     private fun prune(dir: File) {
         val files = dir.listFiles() ?: return
         if (files.size <= 40) return

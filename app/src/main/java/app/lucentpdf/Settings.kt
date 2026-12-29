@@ -35,6 +35,17 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.graphics.toArgb
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,7 +78,8 @@ private class Palette(val dark: Boolean) {
     val text = if (dark) Color(0xFFF5F5F7) else Color(0xFF111114)
     val secondary = if (dark) Color(0x99EBEBF5) else Color(0x993C3C43)
     val sep = if (dark) Color(0x40FFFFFF) else Color(0x333C3C43)
-    val blue = if (dark) Color(0xFF0A84FF) else Color(0xFF007AFF)
+    /** The theme colour (设置 › 主题颜色), the system blue by default. */
+    val blue: Color get() = accentColor(dark)
     val red = if (dark) Color(0xFFFF453A) else Color(0xFFFF3B30)
     val green = if (dark) Color(0xFF30D158) else Color(0xFF34C759)
 }
@@ -87,32 +99,77 @@ private class Item(
     val switch: Boolean? = null,
     val onSwitch: ((Boolean) -> Unit)? = null,
     val onLongClick: (() -> Unit)? = null,
+    /** Drawn at the end of the row (the wallpaper's thumbnail). */
+    val trailing: (@Composable () -> Unit)? = null,
     val onClick: (() -> Unit)? = null,
 )
 
-/** Settings, iOS style (as in Lucent Browser), over the home screen; follows the system light/dark. */
+/**
+ * Settings, iOS style (as in Lucent Browser), over the home screen; follows the system light/dark.
+ * Pages push in from the right; the glass back button at the top left goes back (on the first
+ * page it closes the settings). [onRecentsCleared]: 清除最近打开的记录 was done.
+ */
 @Composable
-fun SettingsScreen(prefs: Prefs, dark: Boolean, onClose: () -> Unit) {
+fun SettingsScreen(prefs: Prefs, dark: Boolean, onClose: () -> Unit, onRecentsCleared: () -> Unit = {}) {
     val c = remember(dark) { Palette(dark) }
-    BackHandler { onClose() }
+    var stack by remember { mutableStateOf(listOf("main")) }
+    fun push(p: String) { stack = stack + p }
+    fun pop() { if (stack.size > 1) stack = stack.dropLast(1) else onClose() }
+    BackHandler { pop() }
     val density = LocalDensity.current
     val statusTop = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val navBottom = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
     val none = remember { MutableInteractionSource() }
-    Column(
+    // the whole sheet, for the glass of a question asked over it
+    val sheet = rememberLayerBackdrop()
+    var ask by remember { mutableStateOf<SettingsAsk?>(null) }
+    Box(
         Modifier.fillMaxSize().background(c.bg)
             // nothing under the page takes touches
             .clickable(none, indication = null) {},
     ) {
-        Header(c, statusTop, onClose)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = navBottom + 24.dp)) {
-            MainPage(c, prefs)
+        val depth = stack.size
+        var lastDepth by remember { mutableIntStateOf(depth) }
+        val forward = depth >= lastDepth
+        LaunchedEffect(depth) { lastDepth = depth }
+        AnimatedContent(
+            targetState = stack.last(),
+            modifier = Modifier.fillMaxSize().layerBackdrop(sheet),
+            transitionSpec = {
+                if (forward) {
+                    (slideInHorizontally(tween(300)) { it } + fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(tween(300)) { -it / 4 } + fadeOut(tween(200)))
+                } else {
+                    (slideInHorizontally(tween(300)) { -it / 4 } + fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(tween(300)) { it } + fadeOut(tween(200)))
+                }
+            },
+            label = "settingsPage",
+        ) { page ->
+            // the page scrolls under the header's glass back button
+            val bd = rememberLayerBackdrop()
+            Box(Modifier.fillMaxSize().background(c.bg)) {
+                Column(
+                    Modifier.fillMaxSize().layerBackdrop(bd).background(c.bg).verticalScroll(rememberScrollState())
+                        .padding(top = statusTop + HeaderH, bottom = navBottom + 24.dp),
+                ) {
+                    when (page) {
+                        "main" -> MainPage(c, prefs, ::push, ask = { ask = it }, onRecentsCleared)
+                        "theme" -> ThemePage(c, prefs)
+                    }
+                }
+                Header(c, bd, statusTop, if (page == "theme") stringResource(R.string.theme_color) else "", onBack = { pop() })
+            }
         }
+        AskCard(c, sheet, navBottom, ask) { ask = null }
     }
 }
 
+/** Height of the header under the status bar. */
+private val HeaderH = 56.dp
+
 @Composable
-private fun MainPage(c: Palette, prefs: Prefs) {
+private fun MainPage(c: Palette, prefs: Prefs, push: (String) -> Unit, ask: (SettingsAsk) -> Unit, onRecentsCleared: () -> Unit) {
     val context = LocalContext.current
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "" }
 
@@ -160,6 +217,8 @@ private fun MainPage(c: Palette, prefs: Prefs) {
             ),
         ),
     )
+    WallpaperGroup(c, prefs, push, ask)
+    StorageGroup(c, prefs, ask, onRecentsCleared)
     LanguageGroup(c)
     Group(
         c,
@@ -210,15 +269,30 @@ private fun LanguageGroup(c: Palette) {
     )
 }
 
+/**
+ * The header floats over the page, which scrolls under it: the page's colour fades in behind the
+ * title, and back is a liquid glass button looking at the page (as in Lucent Browser).
+ */
 @Composable
-private fun Header(c: Palette, statusTop: Dp, done: () -> Unit) {
-    val none = remember { MutableInteractionSource() }
-    Box(Modifier.fillMaxWidth().padding(top = statusTop).height(48.dp)) {
-        BasicText(
-            stringResource(R.string.done),
-            Modifier.align(Alignment.CenterEnd).padding(end = 16.dp).clickable(none, indication = null, onClick = done).padding(8.dp),
-            style = TextStyle(color = c.blue, fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
+private fun Header(c: Palette, bd: com.kyant.backdrop.backdrops.LayerBackdrop, statusTop: Dp, title: String, onBack: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().height(statusTop + HeaderH)
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to c.bg, 0.55f to c.bg.copy(alpha = 0.92f), 1f to c.bg.copy(alpha = 0f))),
+    )
+    Box(Modifier.fillMaxWidth().padding(top = statusTop).height(HeaderH)) {
+        GlassIconButton(
+            bd, if (c.dark) GlassStyle.Dark else GlassStyle.Light, Glyphs.Back, onBack,
+            Modifier.align(Alignment.CenterStart).padding(start = 14.dp), size = 44.dp,
         )
+        if (title.isNotEmpty()) {
+            BasicText(
+                title,
+                Modifier.align(Alignment.Center).padding(horizontal = 72.dp),
+                style = TextStyle(color = c.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -306,6 +380,7 @@ private fun Cell(c: Palette, it: Item, first: Boolean) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            it.trailing?.let { t -> Box(Modifier.padding(start = 10.dp)) { t() } }
             if (it.switch != null) {
                 GlassSwitch(it.switch, { v -> it.onSwitch?.invoke(v) }, c.dark, Modifier.padding(start = 10.dp))
             }
@@ -396,6 +471,201 @@ private fun GlassSample(dark: Boolean, readable: Boolean) {
             Glyph(Glyphs.Back, style.content, size = 17.dp)
             Box(Modifier.weight(1f).padding(horizontal = 9.dp).height(6.dp).clip(CircleShape).background(style.content))
             Glyph(Glyphs.More, style.content, size = 17.dp)
+        }
+    }
+}
+
+// ---- 壁纸 and 主题颜色 ----------------------------------------------------------------------------
+
+/** 壁纸 (behind the home screen, blurred or not) and the way into 主题颜色. */
+@Composable
+private fun WallpaperGroup(c: Palette, prefs: Prefs, push: (String) -> Unit, ask: (SettingsAsk) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) scope.launch {
+            if (!Wallpapers.set(context, uri)) {
+                android.widget.Toast.makeText(context, context.getString(R.string.cant_read_image), android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    fun pick() = picker.launch(
+        androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly),
+    )
+    val home = Wallpapers.home
+    val change = stringResource(R.string.change_image)
+    val remove = stringResource(R.string.remove_wallpaper)
+    val title = stringResource(R.string.home_wallpaper)
+    Group(
+        c, header = stringResource(R.string.wallpaper),
+        footer = stringResource(R.string.wallpaper_footer),
+        items = listOf(
+            Item(
+                title, Glyphs.Image, Color(0xFF30B0C7),
+                value = if (home == null) stringResource(R.string.not_set) else null,
+                chevron = home == null,
+                trailing = if (home != null) ({
+                    androidx.compose.foundation.Image(
+                        home, null,
+                        Modifier.size(width = 30.dp, height = 40.dp).clip(RoundedCornerShape(6.dp)),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    )
+                }) else null,
+            ) {
+                if (home == null) pick()
+                else ask(
+                    SettingsAsk(
+                        title, null,
+                        listOf(
+                            AskButton(change, danger = false) { pick() },
+                            AskButton(remove, danger = true) { Wallpapers.clear(context) },
+                        ),
+                    ),
+                )
+            },
+            Item(stringResource(R.string.wall_blur), switch = wallBlur, onSwitch = { prefs.blurWallpaper = it }),
+            Item(
+                stringResource(R.string.theme_color), Glyphs.Contrast, c.blue,
+                value = if (themeAccent == 0) stringResource(R.string.default_value) else stringResource(R.string.custom),
+                chevron = true,
+            ) { push("theme") },
+        ),
+    )
+}
+
+/** 主题颜色: the colour picker of the markup tools, for the app's own colour. */
+@Composable
+private fun ThemePage(c: Palette, prefs: Prefs) {
+    var mode by remember { mutableIntStateOf(0) }
+    val style = remember(c.dark) { GlassStyle.of(c.dark, false) }
+    Spacer(Modifier.height(22.dp))
+    ColorPicker(
+        style,
+        color = c.blue.toArgb(),
+        mode = mode,
+        onMode = { mode = it },
+        modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.cell).padding(16.dp),
+        surface = c.cell,
+    ) { prefs.accent = it }
+    BasicText(
+        stringResource(R.string.theme_footer),
+        Modifier.padding(start = 36.dp, end = 36.dp, top = 7.dp),
+        style = TextStyle(color = c.secondary, fontSize = 13.sp, lineHeight = 18.sp),
+    )
+    if (themeAccent != 0) {
+        Group(c, items = listOf(Item(stringResource(R.string.restore_default), color = c.blue) { prefs.accent = 0 }))
+    }
+}
+
+// ---- 存储: thumbnails and the recent list --------------------------------------------------------
+
+@Composable
+private fun StorageGroup(c: Palette, prefs: Prefs, ask: (SettingsAsk) -> Unit, onRecentsCleared: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var refresh by remember { mutableIntStateOf(0) }
+    val size by androidx.compose.runtime.produceState<Long?>(null, refresh) { value = Thumbs.size(context) }
+    val clearQ = stringResource(R.string.clear_recents_q)
+    val clearMsg = stringResource(R.string.clear_recents_msg)
+    val clear = stringResource(R.string.clear)
+    Group(
+        c, header = stringResource(R.string.storage),
+        footer = stringResource(R.string.storage_footer),
+        items = listOf(
+            Item(stringResource(R.string.thumb_cache), value = size?.let { android.text.format.Formatter.formatShortFileSize(context, it) } ?: "…"),
+            Item(stringResource(R.string.clear_thumbs), color = c.blue) {
+                scope.launch {
+                    Thumbs.clear(context)
+                    refresh++
+                    android.widget.Toast.makeText(context, context.getString(R.string.thumbs_cleared), android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },
+            Item(stringResource(R.string.clear_recents), color = c.red) {
+                ask(
+                    SettingsAsk(
+                        clearQ, clearMsg,
+                        listOf(AskButton(clear, danger = true) {
+                            prefs.clearRecents()
+                            onRecentsCleared()
+                            android.widget.Toast.makeText(context, context.getString(R.string.recents_cleared), android.widget.Toast.LENGTH_SHORT).show()
+                        }),
+                    ),
+                )
+            },
+        ),
+    )
+}
+
+// ---- a question on a glass card, as Lucent Browser's -----------------------------------------------
+
+private class AskButton(val label: String, val danger: Boolean, val run: () -> Unit)
+
+/** Up on a glass card over the settings: what it asks, its buttons, then 取消. */
+private class SettingsAsk(val title: String, val message: String?, val buttons: List<AskButton>)
+
+/**
+ * The question comes up from the bottom over the dimmed settings, in the same light glass as the
+ * menus (what is behind is known: plain rows). A tap on the dimmed part, or back, cancels.
+ */
+@Composable
+private fun AskCard(c: Palette, backdrop: com.kyant.backdrop.backdrops.LayerBackdrop, navBottom: Dp, ask: SettingsAsk?, dismiss: () -> Unit) {
+    val style = if (c.dark) GlassStyle.Dark else GlassStyle.Light
+    var last by remember { mutableStateOf<SettingsAsk?>(null) }
+    if (ask != null) last = ask
+    if (ask != null) BackHandler { dismiss() }
+    val none = remember { MutableInteractionSource() }
+    androidx.compose.animation.AnimatedVisibility(ask != null, enter = fadeIn(tween(180)), exit = fadeOut(tween(200))) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (c.dark) 0.35f else 0.2f)).clickable(none, indication = null) { dismiss() })
+    }
+    Box(Modifier.fillMaxSize().padding(bottom = navBottom + 14.dp), contentAlignment = Alignment.BottomCenter) {
+        androidx.compose.animation.AnimatedVisibility(
+            ask != null,
+            enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = 520f)) { it / 2 } +
+                androidx.compose.animation.scaleIn(androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 600f), initialScale = 0.92f) + fadeIn(tween(140)),
+            exit = androidx.compose.animation.slideOutVertically(tween(220)) { it / 3 } +
+                androidx.compose.animation.scaleOut(tween(220), targetScale = 0.94f) + fadeOut(tween(180)),
+        ) {
+            val a = last ?: return@AnimatedVisibility
+            Column(
+                Modifier
+                    .padding(horizontal = 12.dp)
+                    .widthIn(max = 440.dp)
+                    .fillMaxWidth()
+                    .glassPanel(backdrop, style, panelShape(32.dp))
+                    .clickable(none, indication = null) {}
+                    .padding(start = 18.dp, end = 18.dp, top = 24.dp, bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                BasicText(
+                    a.title,
+                    Modifier.padding(horizontal = 6.dp),
+                    style = TextStyle(color = style.content, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+                )
+                if (!a.message.isNullOrEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    BasicText(
+                        a.message,
+                        Modifier.padding(horizontal = 6.dp),
+                        style = TextStyle(color = style.secondary, fontSize = 15.sp, lineHeight = 21.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                a.buttons.forEach { b ->
+                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        Modifier.fillMaxWidth().height(50.dp).clip(CapsuleShape).background(if (b.danger) c.red else c.blue)
+                            .pillPress(style.dark, insetX = 0.dp, insetY = 0.dp) { dismiss(); b.run() },
+                        contentAlignment = Alignment.Center,
+                    ) { BasicText(b.label, style = TextStyle(color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)) }
+                }
+                Spacer(Modifier.height(4.dp))
+                Box(
+                    Modifier.fillMaxWidth().height(48.dp).pillPress(style.dark, insetX = 0.dp) { dismiss() },
+                    contentAlignment = Alignment.Center,
+                ) { BasicText(stringResource(R.string.cancel), style = TextStyle(color = c.blue, fontSize = 17.sp)) }
+            }
         }
     }
 }

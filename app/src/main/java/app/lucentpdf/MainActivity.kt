@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val prefs = remember { Prefs(this) }
+            androidx.compose.runtime.LaunchedEffect(Unit) { Wallpapers.load(applicationContext) }
             var current by remember { mutableStateOf(launchUri) }
             // Reader slide: 0 = in place, 1 = off to the right (home shows underneath).
             val slide = remember { Animatable(0f) }
@@ -189,14 +190,25 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Plain iOS-style background for the non-document screens, following the system light/dark setting. */
+/**
+ * Plain iOS-style background for the non-document screens, following the system light/dark
+ * setting; or the wallpaper from 设置 (blurred with 壁纸模糊), a light veil over it so the title
+ * and the words beside the glass stay readable.
+ */
 @Composable
 private fun GlassBackground(backdrop: LayerBackdrop, dark: Boolean) {
+    val wall = if (wallBlur) Wallpapers.homeBlurred else Wallpapers.home
     Box(
         Modifier
             .fillMaxSize()
             .layerBackdrop(backdrop)
-            .background(if (dark) Color(0xFF1C1C1E) else Color(0xFFEEEEF0)),
+            .background(if (dark) Color(0xFF1C1C1E) else Color(0xFFEEEEF0))
+            .drawBehind {
+                if (wall != null) {
+                    drawCover(wall)
+                    drawRect(if (dark) Color.Black.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.18f))
+                }
+            },
     )
 }
 
@@ -410,7 +422,7 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
             enter = androidx.compose.animation.slideInHorizontally(tween(300)) { it } + androidx.compose.animation.fadeIn(tween(200)),
             exit = androidx.compose.animation.slideOutHorizontally(tween(300)) { it } + androidx.compose.animation.fadeOut(tween(200)),
         ) {
-            SettingsScreen(prefs, style.dark, onClose = { settingsOpen = false })
+            SettingsScreen(prefs, style.dark, onClose = { settingsOpen = false }, onRecentsCleared = { recents = prefs.recents() })
         }
     }
 }

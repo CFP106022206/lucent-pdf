@@ -172,7 +172,7 @@ fun RenameDialog(
                 Modifier.weight(1f).focusRequester(focus),
                 singleLine = true,
                 textStyle = TextStyle(color = style.content, fontSize = 16.sp),
-                cursorBrush = SolidColor(Color(0xFF0A84FF)),
+                cursorBrush = SolidColor(accentColor(style.dark)),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
             )
@@ -180,7 +180,7 @@ fun RenameDialog(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DialogButton(stringResource(R.string.cancel), style.content, style.separator, Modifier.weight(1f), onCancel)
-            DialogButton(stringResource(R.string.rename), Color.White, if (ok) Color(0xFF0A84FF) else Color(0x660A84FF), Modifier.weight(1f)) { submit() }
+            DialogButton(stringResource(R.string.rename), Color.White, if (ok) accentColor(style.dark) else accentColor(style.dark).copy(alpha = 0.4f), Modifier.weight(1f)) { submit() }
         }
     }
 }

@@ -1700,7 +1700,7 @@ private fun SearchBar(
                 Spacer(Modifier.width(8.dp))
                 Txt(pluralStringResource(R.plurals.ocr_pending, pending, pending), style.content, size = 14.sp, maxLines = 1)
                 Spacer(Modifier.width(8.dp))
-                Txt(stringResource(R.string.recognize), Color(0xFF0A84FF), size = 14.sp, weight = FontWeight.SemiBold)
+                Txt(stringResource(R.string.recognize), accentColor(style.dark), size = 14.sp, weight = FontWeight.SemiBold)
             }
         }
     }
@@ -1716,7 +1716,7 @@ private fun SearchBar(
                         onValueChange = { search.query = it },
                         singleLine = true,
                         textStyle = TextStyle(color = style.content, fontSize = 17.sp),
-                        cursorBrush = SolidColor(Color(0xFF0A84FF)),
+                        cursorBrush = SolidColor(accentColor(style.dark)),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); onNext() }),
                         modifier = Modifier.fillMaxWidth().focusRequester(focus),
@@ -1869,7 +1869,7 @@ private fun GoToDialog(
                 onValueChange = { v -> text = v.filter { it.isDigit() }.take(6) },
                 singleLine = true,
                 textStyle = TextStyle(color = style.content, fontSize = 18.sp),
-                cursorBrush = SolidColor(Color(0xFF0A84FF)),
+                cursorBrush = SolidColor(accentColor(style.dark)),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { submit() }),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
@@ -1878,7 +1878,7 @@ private fun GoToDialog(
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DialogButton(stringResource(R.string.cancel), style.content, style.separator, Modifier.weight(1f), onCancel)
-            DialogButton(stringResource(R.string.go), Color.White, Color(0xFF0A84FF), Modifier.weight(1f)) { submit() }
+            DialogButton(stringResource(R.string.go), Color.White, accentColor(style.dark), Modifier.weight(1f)) { submit() }
         }
     }
 }

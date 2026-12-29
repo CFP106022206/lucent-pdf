@@ -85,7 +85,7 @@ fun PasswordDialog(
                     Modifier.fillMaxWidth().focusRequester(fr),
                     singleLine = true,
                     textStyle = TextStyle(color = style.content, fontSize = 16.sp),
-                    cursorBrush = SolidColor(Color(0xFF0A84FF)),
+                    cursorBrush = SolidColor(accentColor(style.dark)),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Password,
@@ -108,7 +108,7 @@ fun PasswordDialog(
         Txt(note, if (mismatch || (tried && pw.isEmpty())) Color(0xFFFF453A) else style.secondary, size = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DialogButton(stringResource(R.string.cancel), style.content, style.separator, Modifier.weight(1f), onCancel)
-            DialogButton(stringResource(R.string.save_as), Color.White, if (ok) Color(0xFF0A84FF) else Color(0x660A84FF), Modifier.weight(1f)) { submit() }
+            DialogButton(stringResource(R.string.save_as), Color.White, if (ok) accentColor(style.dark) else accentColor(style.dark).copy(alpha = 0.4f), Modifier.weight(1f)) { submit() }
         }
     }
 }

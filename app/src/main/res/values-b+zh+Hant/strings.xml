@@ -45,4 +45,25 @@
     <string name="language_footer">也可以在系統設定的應用程式語言中變更。</string>
     <string name="version">版本 %1$s</string>
     <string name="about_footer">開放原始碼授權：Apache-2.0。檔案只在本機開啟和儲存，不會上傳。</string>
+    <string name="theme_color">主題顏色</string>
+    <string name="theme_footer">用於勾選標記、選取的按鈕、按鈕文字和文字游標等。淺色的顏色在白色背景上可能不夠清楚。</string>
+    <string name="restore_default">回復預設</string>
+    <string name="default_value">預設</string>
+    <string name="custom">自訂</string>
+    <string name="wallpaper">桌布</string>
+    <string name="home_wallpaper">首頁桌布</string>
+    <string name="wallpaper_footer">從相簿選一張圖片，顯示在首頁後面。開啟的檔案不受影響。</string>
+    <string name="wall_blur">桌布模糊</string>
+    <string name="change_image">更換圖片</string>
+    <string name="remove_wallpaper">移除桌布</string>
+    <string name="cant_read_image">無法讀取這張圖片</string>
+    <string name="storage">儲存空間</string>
+    <string name="storage_footer">最近檔案的縮圖會在顯示時重新產生。清除最近開啟的紀錄不會刪除檔案本身，也會保留閱讀位置。</string>
+    <string name="thumb_cache">縮圖快取</string>
+    <string name="clear_thumbs">清除縮圖快取</string>
+    <string name="thumbs_cleared">縮圖快取已清除</string>
+    <string name="clear_recents">清除最近開啟的紀錄</string>
+    <string name="clear_recents_q">清除最近開啟的紀錄？</string>
+    <string name="clear_recents_msg">檔案本身不會被刪除。</string>
+    <string name="recents_cleared">最近開啟的紀錄已清除</string>
 </resources>

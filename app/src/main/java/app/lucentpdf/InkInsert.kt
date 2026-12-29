@@ -240,7 +240,7 @@ fun TextDialog(
                 .padding(12.dp)
                 .focusRequester(focus),
             textStyle = TextStyle(color = Color(color or (0xFF shl 24)).let { if (it == Color.White && !style.dark) style.content else it }, fontSize = 17.sp),
-            cursorBrush = SolidColor(Color(0xFF0A84FF)),
+            cursorBrush = SolidColor(accentColor(style.dark)),
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             InkSwatches.take(6).plus(InkSwatches.drop(8).take(1)).forEach { col ->
@@ -272,7 +272,7 @@ fun TextDialog(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DialogButton(stringResource(R.string.cancel), style.content, style.separator, Modifier.weight(1f), onCancel)
-            DialogButton(stringResource(R.string.add), Color.White, Color(0xFF0A84FF), Modifier.weight(1f)) {
+            DialogButton(stringResource(R.string.add), Color.White, accentColor(style.dark), Modifier.weight(1f)) {
                 if (text.isNotBlank()) onAdd(text, color, TextSizes[sizeIdx].second)
             }
         }
@@ -355,7 +355,7 @@ private fun RoundButton(style: GlassStyle, icon: androidx.compose.ui.graphics.ve
     Box(
         Modifier
             .size(48.dp)
-            .background(if (blue && enabled) Color(0xFF0A84FF) else style.well, CapsuleShape)
+            .background(if (blue && enabled) accentColor(style.dark) else style.well, CapsuleShape)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .pressable(Color(0x22000000)) { if (enabled) onClick() },
         contentAlignment = Alignment.Center,
@@ -542,7 +542,7 @@ fun RadiusSlider(style: GlassStyle, value: Float, max: Float, onChange: (Float) 
             val f = if (max > 0f) (value / max).coerceIn(0f, 1f) else 0f
             val x = knob + (size.width - 2 * knob) * f
             drawLine(style.separator, Offset(knob, y), Offset(size.width - knob, y), 4.dp.toPx(), StrokeCap.Round)
-            drawLine(Color(0xFF0A84FF), Offset(knob, y), Offset(x, y), 4.dp.toPx(), StrokeCap.Round)
+            drawLine(accentColor(style.dark), Offset(knob, y), Offset(x, y), 4.dp.toPx(), StrokeCap.Round)
             drawCircle(Color.White, knob, Offset(x, y))
             drawCircle(Color(0x22000000), knob, Offset(x, y), style = Stroke(0.8.dp.toPx()))
         }

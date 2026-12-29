@@ -6,6 +6,21 @@ import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
+/** 设置 → 主题颜色 (ARGB): what is blue by default (checks, chosen buttons, the text cursor); 0 = the system blue. */
+internal var themeAccent by androidx.compose.runtime.mutableIntStateOf(0)
+    private set
+
+/** The theme colour on a light / dark screen (the system blue is a shade lighter on dark). */
+internal fun accentColor(dark: Boolean): androidx.compose.ui.graphics.Color = when {
+    themeAccent != 0 -> androidx.compose.ui.graphics.Color(themeAccent)
+    dark -> androidx.compose.ui.graphics.Color(0xFF0A84FF)
+    else -> androidx.compose.ui.graphics.Color(0xFF007AFF)
+}
+
+/** 设置 → 壁纸模糊: the home screen's wallpaper drawn blurred. */
+internal var wallBlur by androidx.compose.runtime.mutableStateOf(false)
+    private set
+
 /** 通透 (false) / 易读 (true) glass, from 设置; a state, so all glass follows at once. */
 internal var readableGlass by androidx.compose.runtime.mutableStateOf(false)
     private set
@@ -24,7 +39,26 @@ class Prefs(context: Context) {
     init {
         readableGlass = sp.getBoolean("glass_readable", false)
         glassFollowsSystem = sp.getBoolean("glass_follow_system", true)
+        themeAccent = sp.getInt("accent", 0)
+        wallBlur = sp.getBoolean("wall_blur", false)
     }
+
+    var accent: Int
+        get() = themeAccent
+        set(v) {
+            themeAccent = v
+            sp.edit().putInt("accent", v).apply()
+        }
+
+    var blurWallpaper: Boolean
+        get() = wallBlur
+        set(v) {
+            wallBlur = v
+            sp.edit().putBoolean("wall_blur", v).apply()
+        }
+
+    /** 清除最近打开的记录: the list only (the files and their reading positions stay). */
+    fun clearRecents() = sp.edit().remove("recents").apply()
 
     var followSystem: Boolean
         get() = glassFollowsSystem

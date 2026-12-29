@@ -45,4 +45,25 @@
     <string name="language_footer">也可以在系统设置的应用语言里更改。</string>
     <string name="version">版本 %1$s</string>
     <string name="about_footer">开源许可：Apache-2.0。文件只在本机打开和保存，不会上传。</string>
+    <string name="theme_color">主题颜色</string>
+    <string name="theme_footer">用于勾选标记、选中的按钮、按钮文字和文字光标等。浅色的颜色在白色背景上可能不够清楚。</string>
+    <string name="restore_default">恢复默认</string>
+    <string name="default_value">默认</string>
+    <string name="custom">自定义</string>
+    <string name="wallpaper">壁纸</string>
+    <string name="home_wallpaper">首页壁纸</string>
+    <string name="wallpaper_footer">从相册选一张图片，显示在首页后面。打开的文件不受影响。</string>
+    <string name="wall_blur">壁纸模糊</string>
+    <string name="change_image">更换图片</string>
+    <string name="remove_wallpaper">移除壁纸</string>
+    <string name="cant_read_image">无法读取这张图片</string>
+    <string name="storage">存储</string>
+    <string name="storage_footer">最近文件的缩略图会在显示时重新生成。清除最近打开的记录不会删除文件本身，也会保留阅读位置。</string>
+    <string name="thumb_cache">缩略图缓存</string>
+    <string name="clear_thumbs">清除缩略图缓存</string>
+    <string name="thumbs_cleared">缩略图缓存已清除</string>
+    <string name="clear_recents">清除最近打开的记录</string>
+    <string name="clear_recents_q">清除最近打开的记录？</string>
+    <string name="clear_recents_msg">文件本身不会被删除。</string>
+    <string name="recents_cleared">最近打开的记录已清除</string>
 </resources>

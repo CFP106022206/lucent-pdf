@@ -502,9 +502,9 @@ private fun WidthSlider(style: GlassStyle, tool: InkTool, value: Float, dot: Col
 }
 
 /** Palette ⇄ ball: a bouncy spring (as the tab switch's thumb), and its jelly. */
-private val MorphBounce = spring<Float>(dampingRatio = 0.68f, stiffness = 320f)
+private val MorphBounce = spring<Float>(dampingRatio = 0.8f, stiffness = 340f)
 private const val MorphJellyK = 85f
-private const val MorphJellyC = 6.6f
+private const val MorphJellyC = 11f
 
 private fun lerpDp(a: Dp, b: Dp, t: Float) = (a.value + (b.value - a.value) * t).dp
 

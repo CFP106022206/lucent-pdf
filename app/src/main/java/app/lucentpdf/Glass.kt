@@ -453,7 +453,7 @@ fun ToolbarItem(
     ) {
         Glyph(
             icon,
-            (tint ?: if (active) Color(0xFF0A84FF) else style.content).copy(alpha = alpha),
+            (tint ?: if (active) accentColor(style.dark) else style.content).copy(alpha = alpha),
         )
     }
 }

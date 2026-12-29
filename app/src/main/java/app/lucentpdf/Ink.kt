@@ -753,6 +753,6 @@ class InkPainter {
 }
 
 /** A straight line locks level / upright within this many degrees of it… */
-private const val AxisCatch = 1.5f
+private const val AxisCatch = 1f
 /** …and lets go once the finger is this far off. */
 private const val AxisRelease = 5f
