@@ -458,8 +458,6 @@ fun SignaturePad(style: GlassStyle, p: () -> Float, onCancel: () -> Unit, onDone
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Txt(stringResource(R.string.sign_here), style.secondary, size = 15.sp)
-                Spacer(Modifier.height(18.dp))
                 Row(
                     Modifier
                         .height(44.dp)

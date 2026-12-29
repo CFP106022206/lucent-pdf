@@ -145,7 +145,6 @@
     <string name="new_signature">新签名</string>
     <string name="manage_signatures">添加或移除签名</string>
     <string name="no_signatures">还没有签名，点左上角 + 添加</string>
-    <string name="sign_here">用手指签名</string>
 
     <string name="protect_title">添加密码</string>
     <string name="protect_desc">另存一份需要密码才能打开的副本（AES-256），原文件不变。</string>

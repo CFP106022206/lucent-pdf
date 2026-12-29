@@ -163,7 +163,6 @@
     <string name="new_signature">New Signature</string>
     <string name="manage_signatures">Add or Remove Signature</string>
     <string name="no_signatures">No signatures yet. Tap + to add one.</string>
-    <string name="sign_here">Sign with your finger</string>
 
     <!-- password -->
     <string name="protect_title">Add Password</string>

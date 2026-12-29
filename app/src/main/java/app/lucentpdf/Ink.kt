@@ -613,16 +613,33 @@ class InkSession {
         liveVersion++
     }
 
-    /** Strokes on [page] with at least half their points inside the lasso polygon. */
+    /** Strokes on [page] the lasso touches at all: any of their points inside it, or its line running over them. */
     private fun select(page: Int, poly: FloatArray): List<InkStroke> {
-        if (poly.size < 6) return emptyList()
+        if (poly.size < 2) return emptyList()
+        // the lasso's line, sampled finely enough not to step over a thin stroke
+        val line = FloatList()
+        line.add(poly[0], poly[1])
+        var j = 0
+        while (j + 3 < poly.size) {
+            val ax = poly[j]; val ay = poly[j + 1]; val bx = poly[j + 2]; val by = poly[j + 3]
+            val n = ceil(hypot(bx - ax, by - ay) / 1.5f).toInt().coerceAtLeast(1)
+            for (k in 1..n) {
+                val t = k.toFloat() / n
+                line.add(ax + (bx - ax) * t, ay + (by - ay) * t)
+            }
+            j += 2
+        }
+        val samples = line.toArray()
         return strokes.filter { st ->
             if (st.page != page || st.savedGen != 0) return@filter false
-            val pp = st.probe
-            var inside = 0
+            if (poly.size >= 6) {
+                val pp = st.probe
+                var i = 0
+                while (i < pp.size) { if (inPolygon(poly, pp[i], pp[i + 1])) return@filter true; i += 2 }
+            }
             var i = 0
-            while (i < pp.size) { if (inPolygon(poly, pp[i], pp[i + 1])) inside++; i += 2 }
-            inside * 2 >= pp.size / 2
+            while (i < samples.size) { if (st.hit(samples[i], samples[i + 1], 1f)) return@filter true; i += 2 }
+            false
         }
     }
 
@@ -755,4 +772,4 @@ class InkPainter {
 /** A straight line locks level / upright within this many degrees of it… */
 private const val AxisCatch = 1f
 /** …and lets go once the finger is this far off. */
-private const val AxisRelease = 5f
+private const val AxisRelease = 10f

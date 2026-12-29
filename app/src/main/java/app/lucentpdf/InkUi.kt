@@ -101,7 +101,7 @@ fun InkPalette(
     // 0 open palette, 1 ball. A bouncy spring like the tab switch's glass thumb: it overshoots a
     // little either way (the capsule swells past its size, the ball squeezes), then settles.
     val morph = remember { Animatable(if (collapsed) 1f else 0f) }
-    LaunchedEffect(collapsed) { morph.animateTo(if (collapsed) 1f else 0f, MorphBounce) }
+    LaunchedEffect(collapsed) { morph.animateTo(if (collapsed) 1f else 0f, if (collapsed) MorphBounceIn else MorphBounce) }
     val c = morph.value
     // the glass during the morph: a stretch along the way it travels (between the ball's spot and
     // the bottom centre), from how fast it goes; a soft damped spring, as the tab switch's jelly
@@ -142,7 +142,7 @@ fun InkPalette(
                     val grow = (full - BallSize).value
                     val v = kotlin.math.abs(morph.velocity) * (travel + grow * 0.35f)
                     val target = if (morph.isRunning) (v * 0.00016f).coerceAtMost(0.16f) else 0f
-                    dv += (-MorphJellyK * (mj - target) - MorphJellyC * dv) * dt
+                    dv += (-MorphJellyK * (mj - target) - (if (morph.targetValue == 1f) MorphJellyCIn else MorphJellyC) * dv) * dt
                     mj = (mj + dv * dt).coerceIn(-0.2f, 0.2f)
                 }
             }
@@ -505,12 +505,15 @@ private fun WidthSlider(style: GlassStyle, tool: InkTool, value: Float, dot: Col
 private val MorphBounce = spring<Float>(dampingRatio = 0.8f, stiffness = 340f)
 private const val MorphJellyK = 85f
 private const val MorphJellyC = 11f
+/** Shrinking back into the ball keeps the livelier bounce. */
+private val MorphBounceIn = spring<Float>(dampingRatio = 0.68f, stiffness = 320f)
+private const val MorphJellyCIn = 6.6f
 
 private fun lerpDp(a: Dp, b: Dp, t: Float) = (a.value + (b.value - a.value) * t).dp
 
 /**
- * A tool standing up, tip at the top, in the iOS 26 markup look: matte black barrel, the tip and a
- * band in the tool's current colour.
+ * A tool standing up, tip at the top, in the iOS 26 markup look: a matte barrel (black in dark mode,
+ * pale grey-white in light mode), the tip and a band in the tool's current colour.
  */
 private fun DrawScope.drawTool(tool: InkTool, color: Int, style: GlassStyle) {
     val w = size.width
@@ -523,8 +526,12 @@ private fun DrawScope.drawTool(tool: InkTool, color: Int, style: GlassStyle) {
     val br = bx + bodyW
     val cx = w / 2
     // cylinder shading: dark edges, soft highlight a third of the way across
-    val barrel = Brush.horizontalGradient(
+    val dark = style.dark
+    val barrel = if (dark) Brush.horizontalGradient(
         0f to Color(0xFF2B2B2F), 0.30f to Color(0xFF55555B), 0.55f to Color(0xFF3B3B40), 1f to Color(0xFF26262A),
+        startX = bx, endX = br,
+    ) else Brush.horizontalGradient(
+        0f to Color(0xFFCFCFD5), 0.30f to Color(0xFFFFFFFF), 0.55f to Color(0xFFEDEDF1), 1f to Color(0xFFC9C9CF),
         startX = bx, endX = br,
     )
     fun body(top: Float) = drawRect(barrel, Offset(bx, top), Size(bodyW, size.height - top + 2f))
@@ -558,7 +565,7 @@ private fun DrawScope.drawTool(tool: InkTool, color: Int, style: GlassStyle) {
             drawRoundRect(barrel, Offset(cx - s1 / 2, h * 0.33f), Size(s1, top - h * 0.33f + 2f), CornerRadius(w * 0.06f))
             val s2 = bodyW * 0.36f
             drawRoundRect(barrel, Offset(cx - s2 / 2, h * 0.21f), Size(s2, h * 0.12f + 2f), CornerRadius(w * 0.04f))
-            drawRect(Color(0xFF45454A), Offset(cx - w * 0.045f, h * 0.12f), Size(w * 0.09f, h * 0.09f + 1f))
+            drawRect(if (dark) Color(0xFF45454A) else Color(0xFFB4B4BB), Offset(cx - w * 0.045f, h * 0.12f), Size(w * 0.09f, h * 0.09f + 1f))
             drawRoundRect(ink, Offset(cx - w * 0.05f, h * 0.035f), Size(w * 0.10f, h * 0.09f), CornerRadius(w * 0.05f))
             band(h * 0.80f, h * 0.04f)
         }
@@ -610,7 +617,7 @@ private fun DrawScope.drawTool(tool: InkTool, color: Int, style: GlassStyle) {
                 val gap = (w * 0.17f).coerceAtLeast(1f) // never 0: that would loop forever
                 var x = -h
                 while (x < w + h) {
-                    drawLine(Color(0xFF66666C), Offset(x, top), Offset(x + h * 0.5f, 0f), strokeWidth = w * 0.065f)
+                    drawLine(if (dark) Color(0xFF66666C) else Color(0xFFC2C2C8), Offset(x, top), Offset(x + h * 0.5f, 0f), strokeWidth = w * 0.065f)
                     x += gap
                 }
             }
