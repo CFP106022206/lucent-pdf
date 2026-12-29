@@ -1134,11 +1134,10 @@ private fun Reader(
                     .padding(horizontal = 12.dp, vertical = BarGap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // One item alone gets a round glass button (dark mode lives in the … menu).
-                GlassIconButton(backdrop, style, Glyphs.Markup, ::enterInk)
+                // all on the right, markup first (file info is in the title's menu, dark mode in the … menu)
                 Spacer(Modifier.weight(1f))
                 GlassToolbar(backdrop, style) {
-                    ToolbarItem(style, Glyphs.Info, { infoOpen = true })
+                    ToolbarItem(style, Glyphs.Markup, ::enterInk)
                     ToolbarItem(style, Glyphs.Share, ::share)
                     ToolbarItem(style, Glyphs.Search, { searchOpen = true; chrome = true })
                 }

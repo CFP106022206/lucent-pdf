@@ -122,13 +122,10 @@ private fun MainPage(c: Palette, prefs: Prefs) {
         labels = listOf(stringResource(R.string.glass_clear), stringResource(R.string.glass_tinted)),
         selected = if (readableGlass) 1 else 0,
         onSelect = { prefs.readable = it == 1 },
-        footer = stringResource(R.string.glass_footer),
-    ) { i, _ -> GlassSample(c.dark, readable = i == 1) }
-    Group(
-        c,
-        listOf(Item(stringResource(R.string.glass_follow_system), switch = glassFollowsSystem, onSwitch = { prefs.followSystem = it })),
+        // in the same card, as iOS's Appearance with its Automatic switch
+        items = listOf(Item(stringResource(R.string.glass_follow_system), switch = glassFollowsSystem, onSwitch = { prefs.followSystem = it })),
         footer = stringResource(R.string.glass_follow_footer),
-    )
+    ) { i, _ -> GlassSample(c.dark, readable = i == 1) }
 
     // who opens PDFs tapped in other apps (checked again each time the app comes back)
     var def by remember { mutableStateOf(DefaultPdf.status(context)) }
@@ -329,14 +326,14 @@ private fun ChoiceGroup(
     labels: List<String>,
     selected: Int,
     onSelect: (Int) -> Unit,
+    /** Rows under the choice, in the same card. */
+    items: List<Item> = emptyList(),
     footer: String? = null,
     picture: @Composable (index: Int, chosen: Boolean) -> Unit,
 ) {
     BasicText(header, Modifier.padding(start = 36.dp, top = 22.dp, bottom = 7.dp), style = TextStyle(color = c.secondary, fontSize = 13.sp))
-    Row(
-        Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.cell)
-            .padding(vertical = 18.dp, horizontal = 8.dp),
-    ) {
+    Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.cell)) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 18.dp, horizontal = 8.dp)) {
         labels.forEachIndexed { i, label ->
             val chosen = i == selected
             Column(
@@ -354,6 +351,8 @@ private fun ChoiceGroup(
                 ) { if (chosen) Glyph(Glyphs.Check, Color.White, size = 16.dp) }
             }
         }
+    }
+    items.forEach { Cell(c, it, first = false) }
     }
     if (footer != null) {
         BasicText(footer, Modifier.padding(start = 36.dp, end = 36.dp, top = 7.dp), style = TextStyle(color = c.secondary, fontSize = 13.sp, lineHeight = 18.sp))
