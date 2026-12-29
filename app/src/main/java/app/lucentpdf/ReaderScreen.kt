@@ -1651,7 +1651,7 @@ private fun MenuHalf(
     val a = if (enabled) 1f else 0.3f
     Column(
         modifier
-            .then(if (enabled) Modifier.pressable(if (style.dark) Color(0x29FFFFFF) else Color(0x1A000000), panelShape(16.dp), onClick = onClick) else Modifier)
+            .then(if (enabled) Modifier.pressable(if (style.dark) Color(0x57FFFFFF) else Color(0x38000000), panelShape(16.dp), onClick = onClick) else Modifier)
             .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
