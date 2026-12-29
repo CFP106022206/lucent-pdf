@@ -555,13 +555,14 @@ fun Modifier.pillPress(dark: Boolean, insetX: Dp = 6.dp, insetY: Dp = 2.dp, onCl
             val sz = Size(size.width - 2 * ix, size.height - 2 * iy)
             val corner = androidx.compose.ui.geometry.CornerRadius(sz.height / 2f)
             translate(ix, iy) {
-                drawRoundRect(if (dark) Color(0x57FFFFFF) else Color(0x38000000), size = sz, cornerRadius = corner, alpha = a)
+                // faint (a third of what it was): a row lights up a little, not as a bright pill
+                drawRoundRect(if (dark) Color(0x1FFFFFFF) else Color(0x14000000), size = sz, cornerRadius = corner, alpha = a)
                 val c = if (at.isSpecified) at - androidx.compose.ui.geometry.Offset(ix, iy) else androidx.compose.ui.geometry.Offset(sz.width / 2f, sz.height / 2f)
-                val peak = if (dark) 0.62f else 1f
+                val peak = if (dark) 0.2f else 0.3f
                 drawRoundRect(
                     Brush.radialGradient(
                         0f to Color.White.copy(alpha = peak * a),
-                        0.5f to Color.White.copy(alpha = peak * 0.6f * a),
+                        0.5f to Color.White.copy(alpha = peak * 0.5f * a),
                         1f to Color.Transparent,
                         center = c,
                         radius = maxOf(sz.width * 0.75f, sz.height * 3f),

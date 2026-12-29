@@ -98,11 +98,14 @@ fun InkPalette(
     onPlus: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val c by animateFloatAsState(
-        if (collapsed) 1f else 0f,
-        spring(dampingRatio = 0.78f, stiffness = 420f),
-        label = "palette",
-    )
+    // 0 open palette, 1 ball. A bouncy spring like the tab switch's glass thumb: it overshoots a
+    // little either way (the capsule swells past its size, the ball squeezes), then settles.
+    val morph = remember { Animatable(if (collapsed) 1f else 0f) }
+    LaunchedEffect(collapsed) { morph.animateTo(if (collapsed) 1f else 0f, MorphBounce) }
+    val c = morph.value
+    // the glass during the morph: a stretch along the way it travels (between the ball's spot and
+    // the bottom centre), from how fast it goes; a soft damped spring, as the tab switch's jelly
+    var mj by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     // Where the collapsed ball sits, from the palette's bottom-centre spot. One animatable per axis:
     // a glide that hits the bottom edge keeps sliding sideways (and vice versa) instead of stopping.
     val ballX = remember { Animatable(0f) }
@@ -120,6 +123,40 @@ fun InkPalette(
             if (!ballPlaced) { ballX.snapTo(-maxX); ballPlaced = true } // first time: bottom-left corner
             ballX.updateBounds(-maxX, maxX)
             ballY.updateBounds(-maxUp, 0f)
+        }
+        val morphDens = LocalDensity.current.density
+        LaunchedEffect(Unit) {
+            var dv = 0f
+            var lastT = 0L
+            val d = morphDens
+            while (true) {
+                if (kotlin.math.abs(mj) < 0.002f && kotlin.math.abs(dv) < 0.01f && !morph.isRunning) {
+                    mj = 0f; dv = 0f; lastT = 0L
+                    androidx.compose.runtime.snapshotFlow { morph.isRunning }.first { it }
+                }
+                androidx.compose.runtime.withFrameNanos { t ->
+                    val dt = if (lastT == 0L) 1f / 60f else ((t - lastT) / 1e9f).coerceIn(0.001f, 0.05f)
+                    lastT = t
+                    // the way between the two spots, and the growing / shrinking itself, in dp/s
+                    val travel = kotlin.math.hypot(ballX.value, ballY.value) / d
+                    val grow = (full - BallSize).value
+                    val v = kotlin.math.abs(morph.velocity) * (travel + grow * 0.35f)
+                    val target = if (morph.isRunning) (v * 0.00016f).coerceAtMost(0.16f) else 0f
+                    dv += (-MorphJellyK * (mj - target) - MorphJellyC * dv) * dt
+                    mj = (mj + dv * dt).coerceIn(-0.2f, 0.2f)
+                }
+            }
+        }
+        /** The morph stretch, along the way it travels (sideways when the ball sits low). */
+        fun morphX(): Float {
+            val l = kotlin.math.hypot(ballX.value, ballY.value)
+            val ux = if (l < 1f) 1f else kotlin.math.abs(ballX.value) / l
+            return 1f + mj * ux - 0.45f * mj * (1f - ux)
+        }
+        fun morphY(): Float {
+            val l = kotlin.math.hypot(ballX.value, ballY.value)
+            val ux = if (l < 1f) 1f else kotlin.math.abs(ballX.value) / l
+            return 1f + mj * (1f - ux) - 0.45f * mj * ux
         }
         // ball jelly, like the text loupe: drags behind along the way it moves, squashes on the edges
         val jelly = remember { DragJelly(BallSize.value, BallSize.value, damping = 0.95f, stiffness = 140f) }
@@ -139,12 +176,12 @@ fun InkPalette(
                     val sh = jelly.shift(dens)
                     IntOffset(((ballX.value + sh.x) * c).roundToInt(), ((ballY.value + sh.y) * c).roundToInt())
                 }
-                .width(w)
-                .height(h)
+                .width(w.coerceAtLeast(BallSize * 0.85f))
+                .height(h.coerceAtLeast(BallSize * 0.85f))
                 .glass(
                     backdrop, style, CapsuleShape,
-                    stretchX = { 1f + (jelly.scaleX() - 1f) * c },
-                    stretchY = { 1f + (jelly.scaleY() - 1f) * c },
+                    stretchX = { (1f + (jelly.scaleX() - 1f) * c.coerceIn(0f, 1f)) * morphX() },
+                    stretchY = { (1f + (jelly.scaleY() - 1f) * c.coerceIn(0f, 1f)) * morphY() },
                 )
                 .clip(CapsuleShape)
                 .pointerInput(collapsed) {
@@ -167,7 +204,12 @@ fun InkPalette(
                         .requiredWidth(full)
                         .fillMaxHeight()
                         .align(Alignment.Center)
-                        .graphicsLayer { alpha = (1f - c * 2.2f).coerceIn(0f, 1f) }
+                        .graphicsLayer {
+                            alpha = (1f - c * 2.2f).coerceIn(0f, 1f)
+                            // the glass stretches, the tools keep their shape
+                            scaleX = 1f / morphX()
+                            scaleY = 1f / morphY()
+                        }
                         .padding(start = 16.dp, end = 12.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
@@ -247,8 +289,8 @@ fun InkPalette(
                             .size(width = 22.dp, height = 52.dp)
                             // the glass wobbles, the pen inside keeps its shape
                             .graphicsLayer {
-                                scaleX = 1f / (1f + (jelly.scaleX() - 1f) * c)
-                                scaleY = 1f / (1f + (jelly.scaleY() - 1f) * c)
+                                scaleX = 1f / ((1f + (jelly.scaleX() - 1f) * c.coerceIn(0f, 1f)) * morphX())
+                                scaleY = 1f / ((1f + (jelly.scaleY() - 1f) * c.coerceIn(0f, 1f)) * morphY())
                             }
                             .graphicsLayer { rotationZ = 35f },
                     ) { drawTool(ink.tool, ink.color(), style) }
@@ -458,6 +500,11 @@ private fun WidthSlider(style: GlassStyle, tool: InkTool, value: Float, dot: Col
         )
     }
 }
+
+/** Palette ⇄ ball: a bouncy spring (as the tab switch's thumb), and its jelly. */
+private val MorphBounce = spring<Float>(dampingRatio = 0.68f, stiffness = 320f)
+private const val MorphJellyK = 85f
+private const val MorphJellyC = 6.6f
 
 private fun lerpDp(a: Dp, b: Dp, t: Float) = (a.value + (b.value - a.value) * t).dp
 

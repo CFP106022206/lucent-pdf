@@ -238,6 +238,8 @@ fun PdfViewer(
                 )
             }
             .pointerInput(state, inkOn) {
+                // a straight line catching level / upright, and letting go: a light tick
+                ink?.axisTick = { view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) }
                 if (inkOn && ink != null) inkGestures(state, fling, ink, density.density, onInkNavigate) {
                     view.performHapticFeedback(android.view.HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE)
                 }

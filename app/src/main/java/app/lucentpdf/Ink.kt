@@ -301,6 +301,13 @@ class InkSession {
     var liveVersion by mutableIntStateOf(0); private set
     /** Held still: the live stroke became a straight line whose end follows the finger. */
     var straight = false; private set
+    /**
+     * The straight line caught level (1) or upright (2), 0 free: dragged within a few degrees of
+     * either it locks there (only its length follows the finger), and lets go once the finger's
+     * angle is well away again. [axisTick] is told each time (a light tick).
+     */
+    private var axis = 0
+    var axisTick: (() -> Unit)? = null
     /** Pixel eraser circle on screen while a finger is down (screen px), null otherwise. */
     var eraserAt by mutableStateOf<Offset?>(null)
     /** Lasso selection (strokes on one page) and the move/scale being applied to it by a drag. */
@@ -471,9 +478,7 @@ class InkSession {
         if (tool == InkTool.Eraser) { erase(x, y, eraseR); return }
         if (snappedShape) return
         if (straight) {
-            live[2] = x; live[3] = y
-            livePath.reset(); livePath.moveTo(live[0], live[1]); livePath.lineTo(x, y)
-            liveVersion++
+            lineTo(x, y)
             return
         }
         if (hypot(x - live[liveN - 2], y - live[liveN - 1]) < minStep) return
@@ -524,8 +529,40 @@ class InkSession {
     private fun straighten(x: Float, y: Float) {
         straight = true
         liveN = 4
-        live[2] = x; live[3] = y
-        livePath.reset(); livePath.moveTo(live[0], live[1]); livePath.lineTo(x, y)
+        axis = 0
+        // caught level / upright right away: no tick on top of the snap's own
+        lineTo(x, y, tick = false)
+    }
+
+    /** The straight line's end to where the finger is: held level or upright near either. */
+    private fun lineTo(x: Float, y: Float, tick: Boolean = true) {
+        val dx = x - live[0]
+        val dy = y - live[1]
+        // too short to tell an angle: leave the lock as it is
+        if (hypot(dx, dy) > 6f) {
+            // how far off level / upright the finger is, in degrees
+            val a = Math.toDegrees(kotlin.math.atan2(kotlin.math.abs(dy), kotlin.math.abs(dx)).toDouble()).toFloat()
+            val offLevel = a
+            val offUpright = 90f - a
+            val next = when (axis) {
+                1 -> if (offLevel > AxisRelease) 0 else 1
+                2 -> if (offUpright > AxisRelease) 0 else 2
+                else -> when {
+                    offLevel < AxisCatch -> 1
+                    offUpright < AxisCatch -> 2
+                    else -> 0
+                }
+            }
+            if (next != axis) {
+                // straight from one lock to the other (a big swing) still ticks once
+                axis = next
+                if (tick) axisTick?.invoke()
+            }
+        }
+        val ex = if (axis == 2) live[0] else x
+        val ey = if (axis == 1) live[1] else y
+        live[2] = ex; live[3] = ey
+        livePath.reset(); livePath.moveTo(live[0], live[1]); livePath.lineTo(ex, ey)
         liveVersion++
     }
 
@@ -566,6 +603,7 @@ class InkSession {
         dismissTouch = false
         liveN = 0
         straight = false
+        axis = 0
         snappedShape = false
         liveSmooth = true
         eraserAt = null
@@ -713,3 +751,8 @@ class InkPainter {
         canvas.drawPath(path, paint)
     }
 }
+
+/** A straight line locks level / upright within this many degrees of it… */
+private const val AxisCatch = 3.5f
+/** …and lets go once the finger is this far off. */
+private const val AxisRelease = 10f
