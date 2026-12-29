@@ -133,7 +133,7 @@
     <string name="go">Go</string>
 
     <!-- markup -->
-    <string name="tool_pen">Pen</string>
+    <string name="tool_pen">Marker</string>
     <string name="tool_fineliner">Fineliner</string>
     <string name="tool_highlighter">Highlighter</string>
     <string name="tool_eraser">Eraser</string>

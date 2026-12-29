@@ -115,7 +115,7 @@
     <string name="page_of">当前第 %1$d 页，共 %2$d 页</string>
     <string name="go">前往</string>
 
-    <string name="tool_pen">钢笔</string>
+    <string name="tool_pen">记号笔</string>
     <string name="tool_fineliner">细笔</string>
     <string name="tool_highlighter">荧光笔</string>
     <string name="tool_eraser">橡皮擦</string>

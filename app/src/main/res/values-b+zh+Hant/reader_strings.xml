@@ -115,7 +115,7 @@
     <string name="page_of">目前在第 %1$d 頁，共 %2$d 頁</string>
     <string name="go">前往</string>
 
-    <string name="tool_pen">鋼筆</string>
+    <string name="tool_pen">麥克筆</string>
     <string name="tool_fineliner">細字筆</string>
     <string name="tool_highlighter">螢光筆</string>
     <string name="tool_eraser">橡皮擦</string>
