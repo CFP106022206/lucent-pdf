@@ -114,7 +114,7 @@ class PdfDoc private constructor(
     suspend fun renderFull(index: Int, width: Int, height: Int): Bitmap = withPage(index) { page ->
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         bmp.eraseColor(Color.WHITE)
-        page.render(bmp, null, null, RENDER_PARAMS)
+        page.render(bmp, null, null, paramsFor(index, page))
         bmp
     }
 
@@ -123,9 +123,48 @@ class PdfDoc private constructor(
         withPage(index) { page ->
             val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             bmp.eraseColor(Color.WHITE)
-            page.render(bmp, null, matrix, RENDER_PARAMS)
+            page.render(bmp, null, matrix, paramsFor(index, page))
             bmp
         }
+
+    /**
+     * Our own markup that the viewer draws itself on a page, with the render generation it goes
+     * with ([editGen] when the page was looked at). A highlighter has to blend under the text
+     * (multiply), which the renderer cannot do with our stamps: it paints them over the text. So a
+     * page with one of our highlighter strokes is rendered without stamps, and all of our markup
+     * on it is drawn by the viewer, as in markup mode. Not when the page also has stamps from other
+     * apps (they would go missing): those pages render as they are.
+     */
+    val drawnByUs = java.util.concurrent.ConcurrentHashMap<Int, Pair<Int, List<InkStroke>>>()
+
+    @SuppressLint("NewApi")
+    private fun paramsFor(index: Int, page: PdfRenderer.Page): RenderParams {
+        val gen = editGen
+        val known = drawnByUs[index]
+        val list = if (known != null && known.first == gen) known.second else {
+            val found = runCatching { ourInk(index, page) }.getOrNull().orEmpty()
+            val ours = if (found.any { it.tool == InkTool.Highlighter }) found else emptyList()
+            drawnByUs[index] = gen to ours
+            ours
+        }
+        return if (list.isEmpty()) RENDER_PARAMS else NO_STAMPS
+    }
+
+    /** All of this app's markup on [page] as strokes, without taking it off; null if other stamps are there too. */
+    @SuppressLint("NewApi")
+    private fun ourInk(index: Int, page: PdfRenderer.Page): List<InkStroke>? {
+        val out = ArrayList<InkStroke>()
+        for (pair in page.pageAnnotations) {
+            val a = pair.second as? StampAnnotation ?: continue
+            val objs = a.objects
+            if (objs.isEmpty() || objs.any { it !is PdfPagePathObject }) return null
+            val place = placement(index, page)
+            val strokes = objs.mapNotNull { toStroke(index, it as PdfPagePathObject, place) }
+            if (strokes.size != objs.size) return null
+            out += strokes
+        }
+        return out
+    }
 
     /** Text recognised on pages without a text layer (see [Ocr]); replaced as a whole when it grows. */
     @Volatile
@@ -450,6 +489,14 @@ class PdfDoc private constructor(
     }
 
     companion object {
+        /** As [RENDER_PARAMS] without stamps: our markup on the page is drawn by the viewer (see [drawnByUs]). */
+        private val NO_STAMPS: RenderParams = RenderParams.Builder(RenderParams.RENDER_MODE_FOR_DISPLAY)
+            .setRenderFlags(
+                RenderParams.FLAG_RENDER_TEXT_ANNOTATIONS or RenderParams.FLAG_RENDER_HIGHLIGHT_ANNOTATIONS or
+                    RenderParams.FLAG_RENDER_FREETEXT_ANNOTATIONS,
+            )
+            .build()
+
         /** Display rendering with annotations drawn (ours and other apps' highlights, notes, stamps). */
         private val RENDER_PARAMS: RenderParams = RenderParams.Builder(RenderParams.RENDER_MODE_FOR_DISPLAY)
             .setRenderFlags(

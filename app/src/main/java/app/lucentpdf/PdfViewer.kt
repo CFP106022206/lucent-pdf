@@ -294,6 +294,17 @@ fun PdfViewer(
                             colorFilter = filter,
                         )
                     }
+                    // our saved markup the page was rendered without (a highlighter among it): drawn
+                        // here, so the highlighter blends under the text (see PdfDoc.drawnByUs)
+                    doc.drawnByUs[i]?.takeIf { it.second.isNotEmpty() && it.first == (cacheGen[i] ?: -1) }?.let { (_, list) ->
+                        val nc = drawContext.canvas.nativeCanvas
+                        nc.save()
+                        nc.clipRect(left, top, left + w, top + h)
+                        nc.translate(left, top)
+                        nc.scale(w / state.ptsW(i), h / state.ptsH(i))
+                        for (st in list) painter.draw(nc, st, dark)
+                        nc.restore()
+                    }
                     if (ink != null) {
                         ink.liveVersion
                         ink.xformVersion
