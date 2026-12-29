@@ -409,6 +409,22 @@ fun ToolbarItem(
     enabled: Boolean = true,
     tint: Color? = null,
 ) {
+    ToolbarItem(style, onClick, enabled) { alpha ->
+        Glyph(
+            icon,
+            (tint ?: if (active) accentColor(style.dark) else style.content).copy(alpha = alpha),
+        )
+    }
+}
+
+/** A toolbar item with its own drawing: [content] gets the press/disabled alpha to apply. */
+@Composable
+fun ToolbarItem(
+    style: GlassStyle,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    content: @Composable (alpha: Float) -> Unit,
+) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val alpha by animateFloatAsState(if (!enabled) 0.3f else if (pressed) 0.45f else 1f, label = "itemPress")
@@ -451,10 +467,7 @@ fun ToolbarItem(
             .clickable(interaction, indication = null, enabled = enabled, onClick = { glow?.tapped = true; onClick() }),
         contentAlignment = Alignment.Center,
     ) {
-        Glyph(
-            icon,
-            (tint ?: if (active) accentColor(style.dark) else style.content).copy(alpha = alpha),
-        )
+        content(alpha)
     }
 }
 

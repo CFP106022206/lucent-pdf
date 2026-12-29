@@ -1420,29 +1420,26 @@ private fun Reader(
                 ) {
                     Box(Modifier.size(26.dp).background(Color(selColor), CapsuleShape).border(0.7.dp, style.separator, CapsuleShape))
                 }
+                Box(Modifier.size(width = 1.dp, height = 26.dp).background(style.separator))
                 // filled or outline, for closed shapes: the square shows which it is now
                 if (ink.canFill) {
                     val filled = ink.selectionFilled
-                    Box(
-                        Modifier.size(width = 48.dp, height = 50.dp).pressable(style.press, insetX = 4.dp, insetY = 4.dp) { ink.toggleFill() },
-                        contentAlignment = Alignment.Center,
-                    ) {
+                    ToolbarItem(style, ink::toggleFill) { alpha ->
+                        val c = style.content.copy(alpha = alpha)
                         val sq = androidx.compose.foundation.shape.RoundedCornerShape(5.dp)
                         Box(
                             Modifier.size(20.dp).then(
-                                if (filled) Modifier.background(style.content, sq) else Modifier.border(2.dp, style.content, sq),
+                                if (filled) Modifier.background(c, sq) else Modifier.border(2.dp, c, sq),
                             ),
                         )
                     }
                 }
-                Box(Modifier.size(width = 1.dp, height = 26.dp).background(style.separator))
                 ToolbarItem(
                     style, if (ink.lockAspect) Glyphs.Lock else Glyphs.Unlock,
                     { ink.lockAspect = !ink.lockAspect }, active = ink.lockAspect,
                 )
                 ToolbarItem(style, Glyphs.Copy, ink::copySelection)
                 ToolbarItem(style, Glyphs.Trash, ink::deleteSelection, tint = Color(0xFFFF453A))
-                ToolbarItem(style, Glyphs.Close, ink::clearSelection)
             }
             }
             }
