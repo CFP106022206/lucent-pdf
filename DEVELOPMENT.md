@@ -43,6 +43,7 @@
 - **标注**：每一笔保存为一个图章批注（`StampAnnotation`），里面装着矢量路径对象，由 PdfRenderer 的页面编辑接口写回 PDF。重新打开时从这些批注读回笔迹，可以继续编辑
   - 规则图形识别（[`ShapeFit.kt`](app/src/main/java/app/lucentpdf/ShapeFit.kt)）是纯几何拟合，手指停住时算一次，没有模型
   - 添加文本用系统字体转成轮廓路径，所以支持中文，也不需要往 PDF 里嵌字体
+  - 系统的 PDF 引擎只会把荧光笔半透明地盖在字上。所以页面上有本应用的荧光笔笔迹时，这页的本应用笔迹改由阅读器自己画（正片叠底，落在文字后面）；其他应用的图章照原样由引擎画
 - **旋转页面**：[`PdfRotate.java`](app/src/main/java/app/lucentpdf/PdfRotate.java) 以增量更新写入（只在文件末尾追加修改过的对象）
 - **加密**：[`PdfEncryptor.java`](app/src/main/java/app/lucentpdf/PdfEncryptor.java) 是一个不依赖第三方库的 PDF 解析和重写器，支持对象流和增量更新，用来写 AES-256（PDF 2.0 / R6）加密。解除限制另存直接用 `PdfRenderer.write(out, removePasswordProtection = true)`
 - **文字识别**：Google ML Kit Text Recognition（中文模型，同时识别拉丁字母）。识别引擎抽象为 `OcrEngine` 接口（[`Ocr.kt`](app/src/main/java/app/lucentpdf/Ocr.kt)），以后可以换成更强的模型
@@ -59,7 +60,8 @@
 | --- | --- |
 | `MainActivity.kt` | 入口：首页、打开文件、处理「打开方式」和「分享」 |
 | `RecentGrid.kt`、`RecentActions.kt` | 首页的最近文件缩略图，长按菜单（简介、重命名、复制、删除） |
-| `Settings.kt` | 设置页 |
+| `Settings.kt` | 设置页（可前进后退的多页：液态玻璃、壁纸、主题颜色、存储、默认阅读器、语言） |
+| `Wallpaper.kt` | 首页壁纸：所选图片缩放后存进应用自己的文件夹，开了「壁纸模糊」时另存一份模糊版 |
 | `DefaultApp.kt` | 默认 PDF 阅读器的检测和设置引导 |
 | `ReaderScreen.kt` | 阅读页：按钮、菜单、搜索、文字识别调度、保存 |
 | `PdfViewer.kt`、`ViewerState.kt` | 页面显示：滚动、缩放、回弹、分块高清重绘 |

@@ -2,7 +2,7 @@
 
 为手机屏幕做的 Android PDF 阅读器：界面尽量不挡页面。
 
-*Lucent PDF is a lightweight Android PDF reader built so the interface stays out of the page's way. Pages fill the screen, the controls float over them in iOS 26–style liquid glass, and one tap hides everything, system bars included. Reading, search, text selection, offline text recognition, markup saved into the PDF, page rotation, password protection. About 4 MB, no ads, no account. UI in English, Simplified Chinese and Traditional Chinese.*
+流璃PDF 是一款轻量的 Android PDF 阅读器，设计上让界面尽量不挡页面：页面铺满屏幕，按钮以 iOS 26 风格的液态玻璃悬浮在页面上，点一下就全部隐藏，连系统状态栏和导航栏也一起收起。功能有阅读、搜索、选取文字、离线文字识别、写进 PDF 的标注、旋转页面和密码保护。安装包约 4 MB，没有广告，不需要账号。界面有简体中文、繁體中文和 English。
 
 ## 为什么做这个
 
@@ -24,7 +24,7 @@
 
 | 文件 | 适合 | OCR文字识别 |
 | --- | --- | --- |
-| `LucentPDF-N.apk` | 有 Google Play 服务的手机（大多数手机） | 第一次用OCR功能时由 Google Play 服务下载识别模型，安装包约 4 MB |
+| `LucentPDF-N.apk` | 有 Google Play 服务的手机（大多数手机） | 安装后由 Google Play 服务自动下载识别模型（只下载一次），安装包约 4 MB |
 | `LucentPDF-N-full.apk` | 没有 Google 服务的手机 | 识别模型装在安装包里，约 17 MB |
 
 两个版本可以互相覆盖安装，数据会保留。
@@ -66,7 +66,7 @@
   插入后自动选中，可直接调整
 - 撤销和重做。调色盘可收成一个随手拖动的小球，不挡页面
 - **保存**：标注直接写进 PDF 文件本身，用别的阅读器或电脑打开也能看到。在流璃PDF里重新打开后可以继续编辑
-  - 文件不能直接修改时（比如来自聊天应用的附件），会请求权限，可另存解锁版本
+  - 文件不能直接修改时（比如来自聊天应用的附件），会请求修改权限，或让你另存一份带标注的副本（文件名后加「_标注」）
 
 ### 页面与文件
 
@@ -95,10 +95,11 @@
 
 ## 隐私
 
-- 没有账号，没有统计，没有广告，不收集任何数据
+- 没有账号，没有广告。流璃PDF 自己不收集任何数据
 - 只能打开你自己选的文件（通过系统的文件选择器或「打开方式」），不申请读取全部存储的权限
 - 文件只在手机上打开和保存，不上传
-- 文字识别也在手机上完成，页面图片不会上传。安装时看到的「网络」权限是 Google 文字识别组件自带的：普通版用它让 Google Play 服务下载识别模型；完整版全程不联网
+- 壁纸用系统的照片选择器挑选，只复制你选的那一张到应用里，不申请读取相册的权限
+- 文字识别在手机上完成，页面图片和识别出的文字都不会上传。安装时看到的「网络」权限来自 Google 的文字识别组件（ML Kit）：普通版用它让 Google Play 服务下载识别模型；两个版本的 ML Kit 都会向 Google 发送使用统计（如识别耗时、出错代码），不含页面内容，详见 [ML Kit 数据披露](https://developers.google.com/ml-kit/android-data-disclosure)
 
 ## 已知限制
 
