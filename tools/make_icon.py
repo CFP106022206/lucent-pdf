@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Renders the launcher icon: a see-through glass PDF page on a near-black tile (both as in Lucent
-Browser's icon), with a liquid-glass capsule that really refracts what is behind it (pixels are
+"""Renders the launcher icon: a see-through glass PDF page on a near-black tile (the tile as in
+Lucent Browser's icon), with a liquid-glass capsule that really refracts what is behind it (pixels are
 resampled through a lens profile, not faked).
 
 Needs NumPy and Pillow. The "PDF" mark uses macOS's SF Rounded (Heavy); other systems fall back to
@@ -76,9 +76,9 @@ glow = np.clip(1 - np.hypot(xx - 36 / 108, yy - 34 / 108) / (48 / 108), 0, 1)
 img = over(img, (1, 1, 1), glow * (0x14 / 255))
 
 # ---------------------------------------------------------------- glass PDF page
-# Drawn as Lucent Browser's compass disc: flat, one even see-through tint (the tile shows through
-# the middle), a thin lit edge (bright at the upper left, fainter at the lower right, dim along the
-# other diagonal). No shadow under it.
+# See-through glass paper: a warm, faint tint in the middle (the tile shows through), a crisp bright
+# edge with a soft glow round it; the folded corner is a brighter, nearly solid flap, and the page
+# body's edge runs round it (the curve from the top edge, round the flap, into the right edge).
 cx, cy, hx, hy, rr = 0.500, 0.500, 0.175, 0.230, 0.036
 left, right, topy = cx - hx, cx + hx, cy - hy
 ear = 0.100
@@ -88,38 +88,37 @@ diag = ((xx - (right - ear)) - (yy - topy)) / np.sqrt(2)  # >0 above the diagona
 page = smax(page, diag, 0.034)  # the paper rolls over here: round where the fold meets the edges
 cover = aa(page)
 # the flap: the corner folded over along the diagonal, its tip rounded down-left; the page body
-# left over around it has filleted joins, so the outline is one continuous curve
+# left over around it has filleted joins, so its outline is one continuous curve
 quad = smax((right - ear) - xx, yy - (topy + ear), 0.050)          # flap quadrant, round tip
 box = sd_round_rect(cx, cy, hx, hy, rr)
 body_sd = smax(box, -quad, 0.040)                                   # page body, filleted joins
+body = aa(body_sd) * cover
 flap_sd = smax(page, -body_sd, 0.004)
 fold = aa(flap_sd)
 
+warm = np.array([1.0, 0.93, 0.84])
+img = over(img, warm, body * 0.26)                                  # the see-through middle
+# crisp edge + glow, all the way round the body (including its curve round the flap)
+rim = aa(np.abs(body_sd) - 0.0040) * aa(page + 0.004)
+img = over(img, warm, blur(rim, W * 0.006) * 0.70)
+img = over(img, (1.0, 0.97, 0.92), rim * 0.90)
 
-def lit(t):
-    """The browser disc's edge light along the diagonal from the upper left (0) to the lower right (1)."""
-    return np.interp(t, [0, 0.35, 0.65, 1], [0xF2, 0x40, 0x33, 0xB3]) / 255
-
-
-img = over(img, (1, 1, 1), cover * (0x47 / 255))                   # the tint, as the disc's #47FFFFFF
-# the flap is a second layer of the same glass: a little brighter, shaded where it rolls over
-roll = smooth(0.0, 0.040, -diag)                                    # 0 at the fold → 1 towards the tip
+# the flap: light cream paper, shaded darker where it rolls over at the fold
 fshadow = np.roll(np.roll(blur(fold, W * 0.007), int(W * 0.007), 0), -int(W * 0.006), 1)
-img = over(img, (0, 0, 0), fshadow * 0.30 * (1 - fold) * cover)
-img = over(img, (1, 1, 1), fold * (0.10 + 0.10 * roll))
-img = over(img, (0, 0, 0), fold * (1 - roll) * 0.12)
-# thin lit edges: the outline, and the fold's curve inside it (fainter)
-t = np.clip(((xx - left) + (yy - topy)) / (2 * hx + 2 * hy), 0, 1)
-img = over(img, (1, 1, 1), aa(np.abs(page) - 0.0048) * lit(t))
-img = over(img, (1, 1, 1), aa(np.abs(body_sd) - 0.0036) * aa(page + 0.006) * lit(t) * 0.55)
+img = over(img, (0, 0, 0), fshadow * 0.35 * (1 - fold) * cover)
+roll = smooth(0.0, 0.040, -diag)                                    # 0 at the fold → 1 towards the tip
+img = over(img, np.array([0.95, 0.90, 0.82]) * (0.72 + 0.28 * roll[..., None]), fold * 0.92)
+img = over(img, (1, 1, 1), np.exp(-np.abs(diag + 0.004) * W / 3.0) * fold * 0.18)  # soft sheen on the roll
+img = over(img, (1, 1, 1), aa(np.abs(flap_sd) - 0.0025) * cover * 0.35)            # its own thin edge
 
-# text lines (light bars, as the disc's ticks) — they run under the lens so the refraction shows
+# text lines (warm grey bars) — they run under the lens so the refraction shows
 for i, (y, w) in enumerate([(cy + 0.056, 0.250), (cy + 0.106, 0.250), (cy + 0.156, 0.250), (cy + 0.206, 0.215)]):
     bar = sd_round_rect(left + 0.055 + w / 2, y, w / 2, 0.0100, 0.0100)
-    img = over(img, (1, 1, 1), aa(bar) * 0.30)
+    img = over(img, (0.80, 0.75, 0.70), aa(bar) * 0.55)
 
-# "PDF" in lavender, lit like the browser's needle: a thin sharp shadow down and right, and its
-# colour spilling onto the glass under it, mostly on the shadow side, fading out within the page
+# "PDF" in lavender (Semibold, a little over half the page wide), lit like Lucent Browser's needle: a thin
+# sharp shadow down and right, and its colour spilling onto the glass round it, mostly on the
+# shadow side, fading out within the page
 mark = Image.new("L", (W, W), 0)
 font_path = None
 for path in ["/System/Library/Fonts/SFNSRounded.ttf", "/System/Library/Fonts/SFNS.ttf",
@@ -136,7 +135,7 @@ def pdf_font(size):
         return None
     f = ImageFont.truetype(font_path, int(size))
     try:
-        f.set_variation_by_name("Heavy")
+        f.set_variation_by_name("Semibold")
     except Exception:
         pass
     return f
@@ -144,23 +143,26 @@ def pdf_font(size):
 
 d = ImageDraw.Draw(mark)
 text = "PDF"
-font = pdf_font(W * 0.125)
+TEXT_W = 0.190                                                      # ≈ 0.54 of the page's width
+font = pdf_font(W * 0.090)
 tb = d.textbbox((0, 0), text, font=font)
-if font is not None and tb[2] - tb[0] > W * 0.262:                 # keep a margin inside the page
-    font = pdf_font(W * 0.125 * W * 0.262 / (tb[2] - tb[0]))
+if font is not None:
+    font = pdf_font(W * 0.090 * W * TEXT_W / (tb[2] - tb[0]))
     tb = d.textbbox((0, 0), text, font=font)
-d.text((cx * W - (tb[2] - tb[0]) / 2 - tb[0], (cy - 0.090) * W - (tb[3] - tb[1]) / 2 - tb[1]), text, fill=255, font=font)
+d.text((cx * W - (tb[2] - tb[0]) / 2 - tb[0], (cy - 0.085) * W - (tb[3] - tb[1]) / 2 - tb[1]), text, fill=255, font=font)
 m = np.asarray(mark, np.float32) / 255
 accent = np.array([0.66, 0.56, 1.0])  # bright lavender
 shift = lambda a, sx, sy: np.roll(np.roll(a, int(W * sy), 0), int(W * sx), 1)
-glow = shift(blur(m, W * 0.036), 0.016, 0.023)
+halo = blur(m, W * 0.010)
+halo = halo / max(halo.max(), 1e-6)
+glow = shift(blur(m, W * 0.032), 0.012, 0.018)
 glow = glow / max(glow.max(), 1e-6)
-img = over(img, accent, np.clip(glow * 0.55, 0, 1) * cover)
-img = over(img, (0, 0, 0), shift(m, 0.0069, 0.0100) * 0.30)         # needle shadow: (0.75, 1.08) of 108
+img = over(img, accent, np.clip(glow * 0.50 + halo * 0.25, 0, 1) * cover)
+img = over(img, (0, 0, 0), shift(m, 0.0050, 0.0072) * 0.30)         # needle shadow, scaled to the strokes
 img = over(img, accent, m * 0.97)
 
 # ---------------------------------------------------------------- liquid-glass lens
-# A clear capsule over the lower right of the page, sticking out past its edge. Pixels are bent
+# A violet-tinted glass capsule over the lower right of the page, sticking out past its edge. Pixels are bent
 # radially from the capsule's middle line, so the ends act like the old round lens and the long
 # sides like a cylinder: nearly flat in the middle, a strong bend in a narrow band at the rim.
 lx, ly, LW, LH = 0.573, 0.660, 0.190, 0.113
@@ -196,17 +198,19 @@ for c, k in enumerate([1.025, 1.0, 0.975]):  # tiny dispersion: channels bend di
     fx = sx - x0; fy = sy - y0
     out[..., c] = (ch[y0, x0] * (1 - fx) * (1 - fy) + ch[y0, x1] * fx * (1 - fy)
                    + ch[y1, x0] * (1 - fx) * fy + ch[y1, x1] * fx * fy)
-out = out * 1.02 + 0.008     # clear glass: no frost, barely any lift
+# violet glass: what is behind takes the glass's colour (filtered, not covered), plus a faint lift
+tint = np.array([0.60, 0.47, 1.00])                                # a little deeper than the lavender text
+out = out * (0.72 + 0.28 * tint) + tint * 0.16
 img = img * (1 - disc[..., None]) + out * disc[..., None]
-img = over(img, (1, 1, 1), disc * 0.012)
 
 # rim highlights on the top and bottom edges (light from above), sides stay dim
 edge = np.exp(-np.abs(dist - LH) * W / 2.6)
 ny = np.where(dist > 1e-6, dy / np.maximum(dist, 1e-6), 0)
 nx = np.where(dist > 1e-6, dx / np.maximum(dist, 1e-6), 0)
-img = over(img, (1, 1, 1), edge * (0.18 + 0.62 * np.abs(ny) ** 2.2))
+rim_c = 0.55 + 0.45 * tint                                        # the lit rim is pale violet
+img = over(img, rim_c, edge * (0.18 + 0.62 * np.abs(ny) ** 2.2))
 inner = np.exp(-np.maximum(LH - dist, 0) * W / 18) * disc
-img = over(img, (1, 1, 1), inner * 0.16 * np.abs(ny) ** 1.5)       # glow along top/bottom rims
+img = over(img, rim_c, inner * 0.16 * np.abs(ny) ** 1.5)          # glow along top/bottom rims
 img = over(img, (0, 0, 0), inner * 0.10 * np.abs(nx) ** 2)         # thickness: ends a bit darker
 spec = np.exp(-(((xx - (lx - 0.06)) / 0.070) ** 2 + ((yy - (ly - LH * 0.72)) / 0.012) ** 2)) * disc
 img = over(img, (1, 1, 1), spec * 0.22)                            # soft specular near the top
