@@ -8,7 +8,7 @@
     <path android:fillColor="#99B8C6E0" android:pathData="M62,30 L74,42 H66 Q62,42 62,38 Z" />
     <!-- text lines -->
     <path android:fillColor="#FF2A3A5C" android:pathData="M41,50 H66 V53 H41 Z M41,58 H66 V61 H41 Z M41,66 H58 V69 H41 Z" />
-    <!-- glass lens -->
+    <!-- glass capsule -->
     <path android:fillColor="#5590C8FF" android:strokeColor="#CCFFFFFF" android:strokeWidth="2"
-        android:pathData="M62,64 m-12,0 a12,12 0 1,0 24,0 a12,12 0 1,0 -24,0" />
+        android:pathData="M53.6,59.1 H70.2 A12.2,12.2 0 0 1 70.2,83.5 H53.6 A12.2,12.2 0 0 1 53.6,59.1 Z" />
 </vector>
