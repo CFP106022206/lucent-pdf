@@ -740,7 +740,9 @@ private fun Reader(
     // In markup mode, saved markup on the pages in view becomes editable (eraser, undo).
     LaunchedEffect(ink.active, doc.editGen) { selector.clear() }
 
-    LaunchedEffect(ink.active) {
+    // Also after a save while still in markup mode (leaving the app saves quietly): what was just
+    // written is taken out again, or the eraser and lasso could not reach it.
+    LaunchedEffect(ink.active, doc.editGen) {
         if (!ink.active) return@LaunchedEffect
         snapshotFlow { state.visibleRange() }.collect { range ->
             var changed = false

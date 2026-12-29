@@ -780,6 +780,8 @@ class InkSession {
     /** Saved markup taken out of the document for editing: drawn by us until written back. */
     fun loaded(page: Int, list: List<InkStroke>) {
         loadedPages += page
+        // the saved copies still drawn over the page until it is rendered again: these are them
+        if (list.isNotEmpty()) strokes.removeAll { it.page == page && it.savedGen != 0 }
         strokes.addAll(list)
     }
 
