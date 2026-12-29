@@ -85,11 +85,26 @@ class InkStroke(
     /** Same mark in another colour. */
     fun withColor(c: Int) = InkStroke(page, tool, c, width, pts, smooth, shape, fill, round)
 
+    /**
+     * An outline that comes back to where it began (a drawn or inserted shape): it can be filled.
+     * One read back from the file ends on its second corner instead (see PdfDoc.applyInk).
+     */
+    val closed: Boolean
+        get() {
+            if (shape != null || smooth || pts.size < 8) return false
+            val n = pts.size
+            if (hypot(pts[n - 2] - pts[0], pts[n - 1] - pts[1]) < 0.01f) return true
+            return n >= 10 && hypot(pts[n - 2] - pts[2], pts[n - 1] - pts[3]) < 0.05f
+        }
+
+    /** Same shape filled with its colour, or back to an outline. */
+    fun withFill(f: Boolean) = InkStroke(page, tool, color, width, pts, smooth, shape, f, round)
+
     /** Same rounded rectangle with another corner radius. */
     fun withRadius(r: Float): InkStroke {
         val q = round ?: return this
         val rr = r.coerceIn(0f, minOf(q[2] - q[0], q[3] - q[1]) / 2)
-        return InkStroke(page, tool, color, width, roundRectPts(q[0], q[1], q[2], q[3], rr), false, null, false,
+        return InkStroke(page, tool, color, width, roundRectPts(q[0], q[1], q[2], q[3], rr), false, null, fill,
             floatArrayOf(q[0], q[1], q[2], q[3], rr))
     }
 
@@ -107,7 +122,7 @@ class InkStroke(
         val r2 = round?.let { q ->
             val rect = RectF(q[0], q[1], q[2], q[3]).also { m.mapRect(it) }
             // a scaled rounded rectangle is rebuilt, so its corners stay round
-            return InkStroke(page, tool, color, width * k, roundRectPts(rect.left, rect.top, rect.right, rect.bottom, q[4]), false, null, false,
+            return InkStroke(page, tool, color, width * k, roundRectPts(rect.left, rect.top, rect.right, rect.bottom, q[4]), false, null, fill,
                 floatArrayOf(rect.left, rect.top, rect.right, rect.bottom, q[4].coerceAtMost(minOf(rect.width(), rect.height()) / 2)))
         }
         return copy(out, width * k, shape?.let { Path(it).apply { transform(m) } }, r2)
@@ -412,6 +427,26 @@ class InkSession {
         radiusOrig = null
         val cur = roundSelected ?: return
         if (cur !== orig) push(InkChange(listOf(orig), listOf(cur)))
+    }
+
+    /** Some of the selection is a closed shape, which can be filled or left as an outline. */
+    val canFill: Boolean get() = selection.any { it.closed }
+
+    /** Every closed shape in the selection is filled. */
+    val selectionFilled: Boolean get() = selection.filter { it.closed }.let { it.isNotEmpty() && it.all { s -> s.fill } }
+
+    /** Fills the selection's closed shapes, or (all filled already) makes them outlines again. */
+    fun toggleFill() {
+        val sel = selection
+        val to = !selectionFilled
+        val next = sel.map { if (it.closed && it.fill != to) it.withFill(to) else it }
+        if (next.indices.none { next[it] !== sel[it] }) return
+        sel.forEachIndexed { k, st ->
+            val i = strokes.indexOf(st)
+            if (i >= 0) strokes[i] = next[k]
+        }
+        push(InkChange(sel, next))
+        selection = next
     }
 
     /** Gives the selection another colour; picks in a row (dragging on the spectrum) are one undo step. */
@@ -853,7 +888,8 @@ class InkPainter {
         paint.strokeWidth = width
         paint.strokeCap = if (tool == InkTool.Highlighter) Paint.Cap.SQUARE else Paint.Cap.ROUND
         paint.blendMode = if (tool == InkTool.Highlighter) (if (dark) BlendMode.SCREEN else BlendMode.MULTIPLY) else null
-        paint.style = if (fill) Paint.Style.FILL else Paint.Style.STROKE
+        // a filled shape keeps its outline's width, so it is as big filled as it was empty
+        paint.style = if (!fill) Paint.Style.STROKE else if (width > 0f) Paint.Style.FILL_AND_STROKE else Paint.Style.FILL
         canvas.drawPath(path, paint)
     }
 }

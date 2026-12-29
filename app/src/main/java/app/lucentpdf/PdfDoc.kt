@@ -415,7 +415,8 @@ class PdfDoc private constructor(
             // text outlines: kept as one piece
             return InkStroke(page, InkTool.Pen, o.fillColor or (0xFF shl 24), 0f, FloatArray(0), shape = path, fill = true)
         }
-        if (o.renderMode != PdfPagePathObject.RENDER_MODE_STROKE) return null
+        val filled = o.renderMode == PdfPagePathObject.RENDER_MODE_FILL_STROKE
+        if (o.renderMode != PdfPagePathObject.RENDER_MODE_STROKE && !filled) return null
         val approx = path.approximate(0.25f) // [fraction, x, y] triples
         if (approx.size < 3) return null
         val pts = FloatArray(approx.size / 3 * 2)
@@ -432,7 +433,7 @@ class PdfDoc private constructor(
             else -> InkTool.Pen
         }
         // already finely flattened: draw as straight segments (keeps shape corners sharp)
-        return InkStroke(page, tool, color or (0xFF shl 24), w, pts, smooth = false)
+        return InkStroke(page, tool, color or (0xFF shl 24), w, pts, smooth = false, fill = filled)
     }
 
     @SuppressLint("NewApi")
@@ -469,7 +470,13 @@ class PdfDoc private constructor(
                     } else s.path
                     val path = android.graphics.Path(src).apply { transform(up) }
                     val obj = PdfPagePathObject(path).apply {
-                        if (s.fill) {
+                        if (s.fill && s.shape == null) {
+                            // a filled shape: filled and outlined (so it reads back as a shape)
+                            setFillColor(s.argb)
+                            setStrokeColor(s.argb)
+                            setStrokeWidth(s.width * PRECISION)
+                            setRenderMode(PdfPagePathObject.RENDER_MODE_FILL_STROKE)
+                        } else if (s.fill) {
                             setFillColor(s.argb)
                             setRenderMode(PdfPagePathObject.RENDER_MODE_FILL)
                         } else {

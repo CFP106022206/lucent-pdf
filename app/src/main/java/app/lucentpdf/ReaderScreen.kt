@@ -1420,6 +1420,21 @@ private fun Reader(
                 ) {
                     Box(Modifier.size(26.dp).background(Color(selColor), CapsuleShape).border(0.7.dp, style.separator, CapsuleShape))
                 }
+                // filled or outline, for closed shapes: the square shows which it is now
+                if (ink.canFill) {
+                    val filled = ink.selectionFilled
+                    Box(
+                        Modifier.size(width = 48.dp, height = 50.dp).pressable(style.press, insetX = 4.dp, insetY = 4.dp) { ink.toggleFill() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val sq = androidx.compose.foundation.shape.RoundedCornerShape(5.dp)
+                        Box(
+                            Modifier.size(20.dp).then(
+                                if (filled) Modifier.background(style.content, sq) else Modifier.border(2.dp, style.content, sq),
+                            ),
+                        )
+                    }
+                }
                 Box(Modifier.size(width = 1.dp, height = 26.dp).background(style.separator))
                 ToolbarItem(
                     style, if (ink.lockAspect) Glyphs.Lock else Glyphs.Unlock,
