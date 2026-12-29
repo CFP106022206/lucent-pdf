@@ -335,13 +335,13 @@ fun PdfViewer(
                                 painter.draw(nc, ink.livePath, ink.tool, ink.color(), ink.width(), dark)
                             }
                             // selection: dashed box with corner handles (scale from a corner) and a
-                            // handle above it to turn it; the box turns along while turning
+                            // handle beside it (right) to turn it; the box turns along while turning
                             ink.selectionBounds()?.takeIf { sel[0].page == i }?.let { b ->
                                 val r = android.graphics.RectF(b).apply { inset(-3f * unit, -3f * unit) }
-                                val (hx, hy) = rotateHandle(b, unit)
+                                val (hx, hy) = rotateHandle(b, unit, state.ptsW(i))
                                 val pts = floatArrayOf(
                                     r.left, r.top, r.right, r.top, r.right, r.bottom, r.left, r.bottom,
-                                    r.centerX(), if (hy < r.top) r.top else r.bottom, hx, hy,
+                                    if (hx > r.right) r.right else r.left, r.centerY(), hx, hy,
                                 )
                                 if (ink.moving) ink.xform.mapPoints(pts)
                                 val box = android.graphics.Path().apply {
@@ -695,7 +695,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
                 page = p
                 val pt = toPage(down.position, p)
                 if (erasing) ink.eraserAt = down.position
-                ink.begin(p, pt.x, pt.y, eraseR(p), touchR = 22f * density / scaleOf(p))
+                ink.begin(p, pt.x, pt.y, eraseR(p), touchR = 22f * density / scaleOf(p), pageW = state.ptsW(p))
                 drawing = true
                 down.consume()
             }

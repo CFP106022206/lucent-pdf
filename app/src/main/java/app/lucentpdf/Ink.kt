@@ -321,7 +321,7 @@ class InkSession {
     var moving by mutableStateOf(false); private set
     private var moveX = 0f
     private var moveY = 0f
-    /** Turning by the handle above the box: round [anchorX], [anchorY] (the box centre). */
+    /** Turning by the handle beside the box: round [anchorX], [anchorY] (the box centre). */
     var rotating = false; private set
     private var startAngle = 0f
     /** Caught at a quarter turn (0°, 90°, …), so a mark can be put straight again; ticks once. */
@@ -421,9 +421,9 @@ class InkSession {
 
     /**
      * [touchR]: how close (points) a touch must be to a selection corner to grab it (22 dp: a dp
-     * in points is touchR / 22, for where the turning handle sits).
+     * in points is touchR / 22, for where the turning handle sits); [pageW]: the page's width in points.
      */
-    fun begin(page: Int, x: Float, y: Float, eraseR: Float, touchR: Float = 8f) {
+    fun begin(page: Int, x: Float, y: Float, eraseR: Float, touchR: Float = 8f, pageW: Float = Float.MAX_VALUE) {
         livePage = page
         straight = false
         snappedShape = false
@@ -434,7 +434,7 @@ class InkSession {
             val b = selectionBounds()
             if (b != null && selection[0].page == page) {
                 val dp = touchR / 22f
-                val (hx, hy) = rotateHandle(b, dp)
+                val (hx, hy) = rotateHandle(b, dp, pageW)
                 if (hypot(x - hx, y - hy) <= touchR) {
                     moving = true
                     rotating = true
@@ -813,15 +813,16 @@ class InkPainter {
 }
 
 /**
- * Where the turning handle sits: above the middle of the selection box, or below it when the box is
- * at the page's top edge ([dp]: one dp in points).
+ * Where the turning handle sits: right of the selection box, halfway down (above it, the selection's
+ * menu would cover it), or left of it when the box is at the page's right edge ([dp]: one dp in
+ * points; [pageW]: the page's width in points).
  */
-fun rotateHandle(b: RectF, dp: Float): Pair<Float, Float> {
-    val above = b.top - 3f * dp - RotateGap * dp
-    return b.centerX() to if (above >= 4f * dp) above else b.bottom + 3f * dp + RotateGap * dp
+fun rotateHandle(b: RectF, dp: Float, pageW: Float): Pair<Float, Float> {
+    val right = b.right + 3f * dp + RotateGap * dp
+    return (if (right <= pageW - 4f * dp) right else b.left - 3f * dp - RotateGap * dp) to b.centerY()
 }
 
-/** The turning handle's distance above the selection box, in dp. */
+/** The turning handle's distance from the selection box, in dp. */
 const val RotateGap = 26f
 /** A turn catches at a quarter turn within this many degrees. */
 private const val RotateCatch = 4f
