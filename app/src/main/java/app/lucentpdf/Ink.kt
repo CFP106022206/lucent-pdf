@@ -321,9 +321,20 @@ class InkSession {
     var moving by mutableStateOf(false); private set
     private var moveX = 0f
     private var moveY = 0f
+    /**
+     * The selection's box, which keeps the turn it was given (so it can be turned on from there);
+     * null: the strokes' upright bounds.
+     */
+    private var frame: SelFrame? = null
     /** Turning by the handle beside the box: round [anchorX], [anchorY] (the box centre). */
     var rotating = false; private set
     private var startAngle = 0f
+    /** What the drag is doing to the box: its turn (degrees) and its scale along its own sides. */
+    private var dragTurn = 0f
+    private var dragKx = 1f
+    private var dragKy = 1f
+    /** The box's turn when the drag began. */
+    private var frameAngle = 0f
     /** Caught at a quarter turn (0°, 90°, …), so a mark can be put straight again; ticks once. */
     private var rotSnapped = false
     /** Scaling from a corner: the opposite corner stays put. NaN when moving. */
@@ -343,8 +354,16 @@ class InkSession {
         return RectF(sel[0].bounds).also { r -> sel.forEach { r.union(it.bounds) } }
     }
 
+    /** The selection's box: turned as far as it has been turned, else upright round the strokes. */
+    fun selectionFrame(): SelFrame? {
+        frame?.let { if (selection.isNotEmpty()) return it }
+        val b = selectionBounds() ?: return null
+        return SelFrame(b.centerX(), b.centerY(), b.width() / 2, b.height() / 2, 0f)
+    }
+
     fun clearSelection() {
         selection = emptyList()
+        frame = null
         moving = false
         rotating = false
         xform.reset()
@@ -356,9 +375,11 @@ class InkSession {
         val sel = selection
         if (sel.isEmpty()) return
         val dup = sel.map { it.moved(12f, 12f) }
+        val f = frame?.let { SelFrame(it.cx + 12f, it.cy + 12f, it.hw, it.hh, it.angle) }
         strokes.addAll(dup)
         push(InkChange(emptyList(), dup))
         selection = dup
+        frame = f
     }
 
     /** Puts new marks on the page (shape, text, signature) and selects them for placing. */
@@ -368,6 +389,7 @@ class InkSession {
         push(InkChange(emptyList(), list))
         tool = InkTool.Lasso
         selection = list
+        frame = null
     }
 
     /** The selection is one rounded rectangle: its corner radius can be changed. */
@@ -382,6 +404,7 @@ class InkSession {
         val i = strokes.indexOf(cur)
         if (i >= 0) strokes[i] = next
         selection = listOf(next)
+        frame = null
     }
 
     fun endRadius() {
@@ -431,30 +454,33 @@ class InkSession {
         dismissTouch = false
         // A selection (lasso, inserted, or a shape just drawn) can be moved or scaled with any tool.
         if (selection.isNotEmpty()) {
-            val b = selectionBounds()
-            if (b != null && selection[0].page == page) {
+            val f = selectionFrame()
+            if (f != null && selection[0].page == page) {
                 val dp = touchR / 22f
-                val (hx, hy) = rotateHandle(b, dp, pageW)
-                if (hypot(x - hx, y - hy) <= touchR) {
+                dragTurn = 0f; dragKx = 1f; dragKy = 1f
+                frameAngle = f.angle
+                val h = f.handle(dp, pageW)
+                if (hypot(x - h[2], y - h[3]) <= touchR) {
                     moving = true
                     rotating = true
                     rotSnapped = false
-                    anchorX = b.centerX(); anchorY = b.centerY()
+                    anchorX = f.cx; anchorY = f.cy
                     startAngle = Math.toDegrees(kotlin.math.atan2(y - anchorY, x - anchorX).toDouble()).toFloat()
                     xform.reset()
                     xformVersion++
                     return
                 }
-                val corners = listOf(b.left to b.top, b.right to b.top, b.left to b.bottom, b.right to b.bottom)
-                val grab = corners.indexOfFirst { (cx, cy) -> hypot(x - cx, y - cy) <= touchR }
-                val inside = x in b.left - touchR / 2..b.right + touchR / 2 && y in b.top - touchR / 2..b.bottom + touchR / 2
+                // corners clockwise from the box's own top left; the opposite one stays put
+                val c = f.corners(0f)
+                val grab = (0 until 4).indexOfFirst { k -> hypot(x - c[k * 2], y - c[k * 2 + 1]) <= touchR }
+                val (lx, ly) = f.toLocal(x, y)
+                val inside = kotlin.math.abs(lx) <= f.hw + touchR / 2 && kotlin.math.abs(ly) <= f.hh + touchR / 2
                 if (grab >= 0 || inside) {
                     moving = true
                     moveX = x; moveY = y
                     if (grab >= 0) {
-                        val (cx, cy) = corners[grab]
-                        val (ax, ay) = corners[3 - grab]
-                        cornerX = cx; cornerY = cy; anchorX = ax; anchorY = ay
+                        val o = (grab + 2) % 4
+                        cornerX = c[grab * 2]; cornerY = c[grab * 2 + 1]; anchorX = c[o * 2]; anchorY = c[o * 2 + 1]
                     } else {
                         anchorX = Float.NaN
                     }
@@ -486,10 +512,12 @@ class InkSession {
             if (rotating) {
                 val a = Math.toDegrees(kotlin.math.atan2(y - anchorY, x - anchorX).toDouble()).toFloat()
                 var turn = a - startAngle
-                // caught within a few degrees of a quarter turn
-                val quarter = Math.round(turn / 90f) * 90f
-                val snap = kotlin.math.abs(turn - quarter) < RotateCatch
-                if (snap) turn = quarter
+                // caught within a few degrees of a quarter turn (of the box itself: upright again)
+                val total = frameAngle + turn
+                val quarter = Math.round(total / 90f) * 90f
+                val snap = kotlin.math.abs(total - quarter) < RotateCatch
+                if (snap) turn = quarter - frameAngle
+                dragTurn = turn
                 if (snap != rotSnapped) {
                     rotSnapped = snap
                     if (snap) axisTick?.invoke()
@@ -503,11 +531,20 @@ class InkSession {
                 val ey = cornerY - anchorY
                 val l2 = ex * ex + ey * ey
                 val k = if (l2 < 0.25f) 1f else (((x - anchorX) * ex + (y - anchorY) * ey) / l2).coerceAtLeast(0.1f)
+                dragKx = k; dragKy = k
                 xform.setScale(k, k, anchorX, anchorY)
             } else {
-                fun k(cur: Float, a: Float, c: Float) =
-                    if (kotlin.math.abs(c - a) < 0.5f) 1f else ((cur - a) / (c - a)).coerceAtLeast(0.1f)
-                xform.setScale(k(x, anchorX, cornerX), k(y, anchorY, cornerY), anchorX, anchorY)
+                // along the box's own sides (it may be turned)
+                val r = Math.toRadians(-frameAngle.toDouble())
+                val cs = kotlin.math.cos(r).toFloat(); val sn = kotlin.math.sin(r).toFloat()
+                fun lx(px: Float, py: Float) = (px - anchorX) * cs - (py - anchorY) * sn
+                fun ly(px: Float, py: Float) = (px - anchorX) * sn + (py - anchorY) * cs
+                fun k(cur: Float, c: Float) = if (kotlin.math.abs(c) < 0.5f) 1f else (cur / c).coerceAtLeast(0.1f)
+                dragKx = k(lx(x, y), lx(cornerX, cornerY))
+                dragKy = k(ly(x, y), ly(cornerX, cornerY))
+                xform.setRotate(-frameAngle, anchorX, anchorY)
+                xform.postScale(dragKx, dragKy, anchorX, anchorY)
+                xform.postRotate(frameAngle, anchorX, anchorY)
             }
             xformVersion++
             return
@@ -608,6 +645,7 @@ class InkSession {
         if (moving) {
             val sel = selection
             if (!xform.isIdentity) {
+                val f = selectionFrame()
                 val moved = sel.map { it.transformed(xform) }
                 sel.forEachIndexed { k, st ->
                     val i = strokes.indexOf(st)
@@ -615,6 +653,11 @@ class InkSession {
                 }
                 push(InkChange(sel, moved))
                 selection = moved
+                // the box goes along: moved, scaled along its sides, turned
+                frame = f?.let {
+                    val c = floatArrayOf(it.cx, it.cy).also { p -> xform.mapPoints(p) }
+                    SelFrame(c[0], c[1], it.hw * dragKx, it.hh * dragKy, it.angle + dragTurn)
+                }
             }
             moving = false
             rotating = false
@@ -624,6 +667,7 @@ class InkSession {
             if (gestureRemoved.isNotEmpty() || gestureAdded.isNotEmpty()) push(InkChange(gestureRemoved, gestureAdded))
         } else if (tool == InkTool.Lasso) {
             selection = select(livePage, live.copyOf(liveN))
+            frame = null
         } else if (dismissTouch && liveLength() < 3f) {
             // a tap that only dismissed the selection: no dot
         } else {
@@ -631,7 +675,7 @@ class InkSession {
             strokes += s
             push(InkChange(emptyList(), listOf(s)))
             // a closed shape the finger rested on comes out selected, ready to move or resize
-            if (snappedShape) selection = listOf(s)
+            if (snappedShape) { selection = listOf(s); frame = null }
         }
         cancel()
     }
@@ -812,14 +856,35 @@ class InkPainter {
     }
 }
 
-/**
- * Where the turning handle sits: right of the selection box, halfway down (above it, the selection's
- * menu would cover it), or left of it when the box is at the page's right edge ([dp]: one dp in
- * points; [pageW]: the page's width in points).
- */
-fun rotateHandle(b: RectF, dp: Float, pageW: Float): Pair<Float, Float> {
-    val right = b.right + 3f * dp + RotateGap * dp
-    return (if (right <= pageW - 4f * dp) right else b.left - 3f * dp - RotateGap * dp) to b.centerY()
+/** A selection box: centre, half width and height along its own sides, and its turn in degrees. */
+class SelFrame(val cx: Float, val cy: Float, val hw: Float, val hh: Float, val angle: Float) {
+    private val cs = kotlin.math.cos(Math.toRadians(angle.toDouble())).toFloat()
+    private val sn = kotlin.math.sin(Math.toRadians(angle.toDouble())).toFloat()
+
+    fun toWorld(lx: Float, ly: Float) = floatArrayOf(cx + lx * cs - ly * sn, cy + lx * sn + ly * cs)
+
+    fun toLocal(x: Float, y: Float): Pair<Float, Float> {
+        val dx = x - cx; val dy = y - cy
+        return (dx * cs + dy * sn) to (-dx * sn + dy * cs)
+    }
+
+    /** Its corners, [pad] outside the box: top left, top right, bottom right, bottom left (its own). */
+    fun corners(pad: Float): FloatArray {
+        val w = hw + pad; val h = hh + pad
+        return toWorld(-w, -h) + toWorld(w, -h) + toWorld(w, h) + toWorld(-w, h)
+    }
+
+    /**
+     * The turning handle: where its line leaves the box, then the knob. Right of the box halfway
+     * along (above it, the selection's menu would cover it); left when that is off the page's
+     * right edge ([dp]: one dp in points; [pageW]: the page's width in points).
+     */
+    fun handle(dp: Float, pageW: Float): FloatArray {
+        val edge = hw + 3f * dp
+        val knob = toWorld(edge + RotateGap * dp, 0f)
+        val side = if (knob[0] <= pageW - 4f * dp) 1f else -1f
+        return toWorld(side * edge, 0f) + toWorld(side * (edge + RotateGap * dp), 0f)
+    }
 }
 
 /** The turning handle's distance from the selection box, in dp. */

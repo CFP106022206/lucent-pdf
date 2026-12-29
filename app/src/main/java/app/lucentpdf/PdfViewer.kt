@@ -336,13 +336,8 @@ fun PdfViewer(
                             }
                             // selection: dashed box with corner handles (scale from a corner) and a
                             // handle beside it (right) to turn it; the box turns along while turning
-                            ink.selectionBounds()?.takeIf { sel[0].page == i }?.let { b ->
-                                val r = android.graphics.RectF(b).apply { inset(-3f * unit, -3f * unit) }
-                                val (hx, hy) = rotateHandle(b, unit, state.ptsW(i))
-                                val pts = floatArrayOf(
-                                    r.left, r.top, r.right, r.top, r.right, r.bottom, r.left, r.bottom,
-                                    if (hx > r.right) r.right else r.left, r.centerY(), hx, hy,
-                                )
+                            ink.selectionFrame()?.takeIf { sel[0].page == i }?.let { f ->
+                                val pts = f.corners(3f * unit) + f.handle(unit, state.ptsW(i))
                                 if (ink.moving) ink.xform.mapPoints(pts)
                                 val box = android.graphics.Path().apply {
                                     moveTo(pts[0], pts[1]); lineTo(pts[2], pts[3]); lineTo(pts[4], pts[5]); lineTo(pts[6], pts[7]); close()
