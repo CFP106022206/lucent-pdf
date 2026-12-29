@@ -116,7 +116,7 @@ for i, (y, w) in enumerate([(cy + 0.056, 0.250), (cy + 0.106, 0.250), (cy + 0.15
     bar = sd_round_rect(left + 0.055 + w / 2, y, w / 2, 0.0100, 0.0100)
     img = over(img, (0.80, 0.75, 0.70), aa(bar) * 0.55)
 
-# "PDF" in lavender (Semibold, a little over half the page wide), lit like Lucent Browser's needle: a thin
+# "PDF" in bright lavender (Bold, a little over half the page wide), lit like Lucent Browser's needle: a thin
 # sharp shadow down and right, and its colour spilling onto the glass round it, mostly on the
 # shadow side, fading out within the page
 mark = Image.new("L", (W, W), 0)
@@ -135,7 +135,7 @@ def pdf_font(size):
         return None
     f = ImageFont.truetype(font_path, int(size))
     try:
-        f.set_variation_by_name("Semibold")
+        f.set_variation_by_name("Bold")
     except Exception:
         pass
     return f
@@ -151,13 +151,14 @@ if font is not None:
     tb = d.textbbox((0, 0), text, font=font)
 d.text((cx * W - (tb[2] - tb[0]) / 2 - tb[0], (cy - 0.085) * W - (tb[3] - tb[1]) / 2 - tb[1]), text, fill=255, font=font)
 m = np.asarray(mark, np.float32) / 255
-accent = np.array([0.66, 0.56, 1.0])  # bright lavender
+accent = np.array([0.78, 0.70, 1.0])  # bright lavender
+spill = np.array([0.56, 0.40, 1.0])   # the colour it casts: deeper, so the letters stay the brightest
 shift = lambda a, sx, sy: np.roll(np.roll(a, int(W * sy), 0), int(W * sx), 1)
-halo = blur(m, W * 0.010)
+halo = blur(m, W * 0.012)
 halo = halo / max(halo.max(), 1e-6)
-glow = shift(blur(m, W * 0.032), 0.012, 0.018)
+glow = shift(blur(m, W * 0.048), 0.014, 0.022)
 glow = glow / max(glow.max(), 1e-6)
-img = over(img, accent, np.clip(glow * 0.50 + halo * 0.25, 0, 1) * cover)
+img = over(img, spill, np.clip(glow * 0.85 + halo * 0.15, 0, 1) * cover)
 img = over(img, (0, 0, 0), shift(m, 0.0050, 0.0072) * 0.30)         # needle shadow, scaled to the strokes
 img = over(img, accent, m * 0.97)
 
