@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Renders the launcher icon: a see-through glass PDF page on a near-black tile (the tile as in
-Lucent Browser's icon), with a liquid-glass capsule that really refracts what is behind it (pixels are
+Lucent Browser's icon), with a violet liquid-glass lens that really refracts what is behind it (pixels are
 resampled through a lens profile, not faked).
 
 Needs NumPy and Pillow. The "PDF" mark uses macOS's SF Rounded (Heavy); other systems fall back to
@@ -162,10 +162,10 @@ img = over(img, (0, 0, 0), shift(m, 0.0050, 0.0072) * 0.30)         # needle sha
 img = over(img, accent, m * 0.97)
 
 # ---------------------------------------------------------------- liquid-glass lens
-# A violet-tinted glass capsule over the lower right of the page, sticking out past its edge. Pixels are bent
-# radially from the capsule's middle line, so the ends act like the old round lens and the long
-# sides like a cylinder: nearly flat in the middle, a strong bend in a narrow band at the rim.
-lx, ly, LW, LH = 0.573, 0.660, 0.190, 0.113
+# A violet-tinted round glass lens over the lower right of the page, sticking out past its edge.
+# Pixels are bent radially: a flat-ish magnifier in the middle, a strong bend in a narrow band at the
+# rim (iOS-like). LW > LH would stretch it into a capsule (bent from its middle line).
+lx, ly, LW, LH = 0.650, 0.662, 0.114, 0.114
 qx = np.clip(xx, lx - (LW - LH), lx + (LW - LH))
 qy = np.full_like(yy, ly)
 dx, dy = xx - qx, yy - qy
@@ -182,7 +182,7 @@ img = over(img, (0, 0, 0), lshadow * 0.40 * (1 - disc))
 
 def profile(rn, k):
     rim_band = smooth(0.68, 1.0, rn)
-    return rn * (0.92 + 0.08 * rn ** 2) * (1 - 0.40 * k * rim_band ** 1.5)
+    return rn * (0.82 + 0.18 * rn ** 2) * (1 - 0.40 * k * rim_band ** 1.5)
 
 
 out = np.empty_like(img)
@@ -212,7 +212,7 @@ img = over(img, rim_c, edge * (0.18 + 0.62 * np.abs(ny) ** 2.2))
 inner = np.exp(-np.maximum(LH - dist, 0) * W / 18) * disc
 img = over(img, rim_c, inner * 0.16 * np.abs(ny) ** 1.5)          # glow along top/bottom rims
 img = over(img, (0, 0, 0), inner * 0.10 * np.abs(nx) ** 2)         # thickness: ends a bit darker
-spec = np.exp(-(((xx - (lx - 0.06)) / 0.070) ** 2 + ((yy - (ly - LH * 0.72)) / 0.012) ** 2)) * disc
+spec = np.exp(-(((xx - (lx - 0.035)) / 0.030) ** 2 + ((yy - (ly - 0.080)) / 0.012) ** 2)) * disc
 img = over(img, (1, 1, 1), spec * 0.22)                            # soft specular near the top
 
 # ---------------------------------------------------------------- write
