@@ -194,7 +194,7 @@ fun ReaderScreen(uri: Uri, prefs: Prefs, onBack: () -> Unit, onOpenOther: () -> 
         }
         is Load.NeedPassword -> PasswordScreen(basics.name, l.wrong, onBack) { password = it }
         is Load.Failed -> MessageScreen(stringResource(R.string.cant_open_file), l.message, onBack)
-        Load.Loading -> Box(Modifier.fillMaxSize().background(if (prefs.dark) ReaderGapDark else ReaderGapLight))
+        Load.Loading -> Box(Modifier.fillMaxSize().background(if (prefs.dark(uri)) ReaderGapDark else ReaderGapLight))
     }
 }
 
@@ -274,7 +274,8 @@ private fun Reader(
     val backdrop = rememberLayerBackdrop()
     val sampler = remember(doc) { ContentSampler() }
 
-    var dark by remember { mutableStateOf(prefs.dark) }
+    // each file keeps its own 深色背景 (a new one opens light)
+    var dark by remember { mutableStateOf(prefs.darkFor(uri, basics.name, basics.size)) }
     // Dark pages always get dark glass; with 设置 → 跟随系统深色模式 on, so does the system's dark mode.
     // Pages stay as chosen either way.
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
@@ -983,7 +984,7 @@ private fun Reader(
 
     fun toggleDark() {
         dark = !dark
-        prefs.dark = dark
+        prefs.setDark(uri, dark)
     }
 
     LaunchedEffect(search) {

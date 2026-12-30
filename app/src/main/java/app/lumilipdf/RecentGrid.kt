@@ -157,8 +157,8 @@ object Tiles {
 fun RecentGrid(
     style: GlassStyle,
     recents: List<RecentFile>,
-    /** 深色背景 (the reader's): the thumbnails show the pages as it does. */
-    dark: Boolean,
+    /** Each file's own 深色背景: its thumbnail shows the page as the file opens. */
+    prefs: Prefs,
     onOpen: (RecentFile) -> Unit,
     onLongPress: (RecentFile, androidx.compose.ui.geometry.Rect) -> Unit,
 ) {
@@ -184,7 +184,7 @@ fun RecentGrid(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(Modifier.fillMaxWidth().aspectRatio(0.78f), contentAlignment = Alignment.BottomCenter) {
-                            Thumb(style, r.uri, dark)
+                            Thumb(style, r.uri, prefs.dark(r.uri))
                         }
                         Spacer(Modifier.height(8.dp))
                         Txt(r.name.removeSuffix(".pdf").removeSuffix(".PDF"), style.content, size = 13.sp, maxLines = 2, center = true)

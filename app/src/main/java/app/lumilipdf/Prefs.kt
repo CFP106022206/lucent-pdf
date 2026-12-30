@@ -42,6 +42,15 @@ class Prefs(context: Context) {
         themeAccent = sp.getInt("accent", 0)
         wallBlur = sp.getBoolean("wall_blur", false)
         Stylus.load(context)
+        // 深色背景 was one setting for all files: the files listed then keep the look they had
+        if (!sp.getBoolean("dark_per_file", false)) {
+            val was = sp.getBoolean("dark", systemDark)
+            sp.edit().apply {
+                if (was) for (r in recents()) putBoolean(darkKey(r.uri), true)
+                remove("dark")
+                putBoolean("dark_per_file", true)
+            }.apply()
+        }
     }
 
     var accent: Int
@@ -76,9 +85,22 @@ class Prefs(context: Context) {
             sp.edit().putBoolean("glass_readable", v).apply()
         }
 
-    var dark: Boolean
-        get() = sp.getBoolean("dark", systemDark)
-        set(v) = sp.edit().putBoolean("dark", v).apply()
+    /**
+     * 深色背景 of one file, by its address: each file keeps its own look (the home screen's
+     * thumbnail shows it as it opens); a file opened for the first time is light.
+     */
+    fun dark(uri: Uri): Boolean = sp.getBoolean(darkKey(uri), false)
+
+    fun setDark(uri: Uri, v: Boolean) {
+        sp.edit().apply { if (v) putBoolean(darkKey(uri), true) else remove(darkKey(uri)) }.apply()
+    }
+
+    /** As [dark], also for the same file reached another way (a recent one of that name and size). */
+    fun darkFor(uri: Uri, name: String, size: Long): Boolean =
+        if (sp.contains(darkKey(uri)) || size < 0) dark(uri)
+        else recents().firstOrNull { it.uri != uri && it.size == size && it.name == name }?.let { dark(it.uri) } ?: false
+
+    private fun darkKey(uri: Uri) = "dark:$uri"
 
     /** Markup tool settings (tool, colours, widths), see [InkSession.dump]. */
     var inkTools: String?
@@ -114,14 +136,20 @@ class Prefs(context: Context) {
      */
     fun addRecent(uri: Uri, name: String, size: Long = -1) {
         val same = { r: RecentFile -> r.uri == uri || (size >= 0 && r.size == size && r.name == name) }
-        saveRecents(listOf(RecentFile(uri, name, size)) + recents().filterNot(same))
+        val old = recents()
+        // the same file reached another way keeps its 深色背景
+        old.firstOrNull { it.uri != uri && same(it) }?.let { if (dark(it.uri) && !sp.contains(darkKey(uri))) setDark(uri, true) }
+        saveRecents(listOf(RecentFile(uri, name, size)) + old.filterNot(same))
     }
 
     fun removeRecent(uri: Uri) = saveRecents(recents().filter { it.uri != uri })
 
     /** The entry for [old] now lives at [uri] under [name] (after a rename); keeps its place. */
-    fun replaceRecent(old: Uri, uri: Uri, name: String) =
+    fun replaceRecent(old: Uri, uri: Uri, name: String) {
         saveRecents(recents().map { if (it.uri == old) RecentFile(uri, name, it.size) else it })
+        // 深色背景 follows a renamed file whose address changed
+        if (old != uri && dark(old)) { setDark(old, false); setDark(uri, true) }
+    }
 
     /** Reading position follows a renamed file. */
     fun movePosition(oldName: String, newName: String, size: Long) {

@@ -122,7 +122,7 @@ class MainActivity : ComponentActivity() {
             fun openDoc(u: Uri) {
                 scope.launch {
                     tile = Tiles.rect(u.toString())
-                    coverPic = if (tile != null) Thumbs.peek(u, prefs.dark)?.asImageBitmap() else null
+                    coverPic = if (tile != null) Thumbs.peek(u, prefs.dark(u))?.asImageBitmap() else null
                     if (tile != null) Tiles.hidden = u.toString()
                     fly.snapTo(1f)
                     cover.snapTo(if (coverPic != null) 1f else 0f)
@@ -152,7 +152,7 @@ class MainActivity : ComponentActivity() {
                     while (Tiles.rect(k) == null && waited++ < 12) withFrameNanos { }
                     tile = Tiles.rect(k)
                     // 深色背景 may have changed in the reader: the thumbnail in that look, made now if need be
-                    val dark = prefs.dark
+                    val dark = prefs.dark(u)
                     coverPic = if (tile != null) Thumbs.peek(u, dark)?.asImageBitmap() else null
                     cover.snapTo(0f)
                     if (tile != null) launch {
@@ -455,7 +455,7 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                 Txt(stringResource(R.string.recent), style.secondary, Modifier.padding(start = 6.dp), size = 14.sp)
                 Spacer(Modifier.height(10.dp))
                 RecentGrid(
-                    style, recents, prefs.dark,
+                    style, recents, prefs,
                     onOpen = { r ->
                         val ok = runCatching {
                             context.contentResolver.openFileDescriptor(r.uri, "r")?.close()
