@@ -107,7 +107,6 @@ public final class PdfPages {
         int[] next = {PdfRotate.nextFree(pdf, p)};
         TreeMap<Integer, Indirect> changed = new TreeMap<>();
         boolean[] used = new boolean[leaves.size()];
-        Ref[] first = new Ref[leaves.size()];
         Arr kids = new Arr();
         for (int k = 0; k < src.length; k++) {
             int t = ((turn[k] % 360) + 360) % 360;
@@ -148,7 +147,6 @@ public final class PdfPages {
                     o.value = d;
                     changed.put(num, o);
                 }
-                if (!copy) first[src[k]] = new Ref(num, gen);
                 kids.items.add(new Ref(num, gen));
             } else {
                 int li = like[k] >= 0 && like[k] < leaves.size() ? like[k] : leaves.size() - 1;
@@ -179,75 +177,215 @@ public final class PdfPages {
         Dict rd = (Dict) editable(root, changed).value;
         rd.map.put("/Kids", kids);
         rd.map.put("/Count", new Num(Integer.toString(src.length)));
-        redirect(p, leaves, used, first, changed);
+        unlink(p, catalog, kids, leaves, used, changed);
         return PdfRotate.updateOnly(pdf, p, changed);
     }
 
-    private static final java.util.Set<String> FitTypes = new HashSet<>(java.util.Arrays.asList(
-        "/XYZ", "/Fit", "/FitH", "/FitV", "/FitR", "/FitB", "/FitBH", "/FitBV"));
-
     /**
-     * Pages left out: bookmarks (the outline), links, named destinations and the open action that
-     * went to one of them now go to the page that followed it (or, at the end, the one before),
-     * fitted. A moved, turned or copied page is still the same object: what pointed at it still
-     * does. Found by their shape ([page /Fit…]) in every object, wherever they are.
+     * Pages left out take what pointed at them along: a link on a remaining page that went to one
+     * of them is taken off (the text stays, it is just no longer a link), a bookmark that went to
+     * one is taken out of the outline (or, if it has bookmarks under it, stays as a heading that
+     * goes nowhere), and an open action to one is dropped. Pointing them at some other page would
+     * be a guess, and after deleting most of a document all of them would end up on the same one.
+     * A moved, turned or copied page is still the same object: what pointed at it still does.
      */
-    private static void redirect(Parser p, List<Leaf> leaves, boolean[] used, Ref[] first, TreeMap<Integer, Indirect> changed) {
-        HashMap<Integer, Ref> gone = new HashMap<>();
-        for (int d = 0; d < leaves.size(); d++) {
-            if (used[d]) continue;
-            Ref to = null;
-            for (int e = d + 1; e < leaves.size() && to == null; e++) if (used[e]) to = first[e];
-            for (int e = d - 1; e >= 0 && to == null; e--) if (used[e]) to = first[e];
-            if (to != null) gone.put(leaves.get(d).num, to);
-        }
+    private static void unlink(Parser p, Dict catalog, Arr kids, List<Leaf> leaves, boolean[] used, TreeMap<Integer, Indirect> changed) throws IOException {
+        HashSet<Integer> gone = new HashSet<>();
+        for (int d = 0; d < leaves.size(); d++) if (!used[d]) gone.add(leaves.get(d).num);
         if (gone.isEmpty()) return;
-        for (Indirect io : new ArrayList<>(p.objects.values())) {
-            if (io.hasStream || io.stream != null || io.value == null || gone.containsKey(io.num)) continue;
-            Indirect c = changed.get(io.num);
-            Obj base = c != null ? c.value : io.value;
-            Obj fixed = fix(base, gone);
-            if (fixed == base) continue;
-            Indirect o = new Indirect(io.num, io.gen);
-            o.value = fixed;
-            changed.put(io.num, o);
+        Dead dead = new Dead(p, gone);
+        dead.names(catalog);
+
+        // links on the pages that stay (copies included: their links are clones)
+        for (Obj k : kids.items) {
+            int n = ((Ref) k).n;
+            Indirect page = changed.containsKey(n) ? changed.get(n) : p.objects.get(n);
+            if (page == null || !(page.value instanceof Dict)) continue;
+            Obj an = ((Dict) page.value).map.get("/Annots");
+            Indirect holder = an instanceof Ref ? p.objects.get(((Ref) an).n) : null;
+            if (holder != null && changed.containsKey(holder.num)) holder = changed.get(holder.num);
+            Obj list = holder != null ? holder.value : an;
+            if (!(list instanceof Arr)) continue;
+            Arr kept = new Arr();
+            for (Obj item : ((Arr) list).items) {
+                Obj v = item instanceof Ref && changed.containsKey(((Ref) item).n) ? changed.get(((Ref) item).n).value : PdfRotate.resolve(p, item);
+                if (v instanceof Dict && subtype((Dict) v, "/Link") && dead.item((Dict) v)) continue;
+                kept.items.add(item);
+            }
+            if (kept.items.size() == ((Arr) list).items.size()) continue;
+            if (holder != null) {
+                editable(holder, changed).value = kept;
+            } else {
+                ((Dict) editable(page, changed).value).map.put("/Annots", kept);
+            }
+        }
+
+        // bookmarks
+        Obj ol = catalog.map.get("/Outlines");
+        if (ol instanceof Ref && p.objects.get(((Ref) ol).n) != null) {
+            outline(p, ((Ref) ol).n, true, dead, changed, new HashSet<>());
+        }
+
+        // the open action
+        Obj open = PdfRotate.resolve(p, catalog.map.get("/OpenAction"));
+        boolean deadOpen = open instanceof Arr ? dead.dest(open) : open instanceof Dict && dead.action((Dict) open);
+        if (deadOpen) {
+            Obj root = p.trailer.map.get("/Root");
+            Indirect c = p.objects.get(((Ref) root).n);
+            ((Dict) editable(c, changed).value).map.remove("/OpenAction");
         }
     }
 
-    /** [o] with destinations to pages in [gone] pointed elsewhere; [o] itself when there are none. */
-    private static Obj fix(Obj o, HashMap<Integer, Ref> gone) {
-        if (o instanceof Arr) {
-            List<Obj> items = ((Arr) o).items;
-            if (items.size() >= 2 && items.get(0) instanceof Ref && gone.containsKey(((Ref) items.get(0)).n)
-                && items.get(1) instanceof Name && FitTypes.contains(((Name) items.get(1)).raw)) {
-                Arr a = new Arr();
-                a.items.add(gone.get(((Ref) items.get(0)).n));
-                a.items.add(new Name("/Fit"));
-                return a;
+    /**
+     * Goes through the bookmarks under [num], taking out those that go to a page left out; returns
+     * how many lines its bookmarks take when it is open (the magnitude of its /Count).
+     */
+    private static int outline(Parser p, int num, boolean top, Dead dead, TreeMap<Integer, Indirect> changed, HashSet<Integer> seen) throws IOException {
+        if (!seen.add(num)) return 0;
+        List<Integer> kids = new ArrayList<>();
+        Dict node = cur(p, num, changed);
+        if (node == null) return 0;
+        Obj at = node.map.get("/First");
+        while (at instanceof Ref && kids.size() < 100000) {
+            int n = ((Ref) at).n;
+            if (seen.contains(n) || kids.contains(n)) break;
+            Dict kd = cur(p, n, changed);
+            if (kd == null) break;
+            kids.add(n);
+            at = kd.map.get("/Next");
+        }
+        List<Integer> kept = new ArrayList<>();
+        int lines = 0;
+        for (int n : kids) {
+            int sub = outline(p, n, false, dead, changed, seen);
+            Dict kd = cur(p, n, changed);
+            if (dead.item(kd)) {
+                if (!(kd.map.get("/First") instanceof Ref)) continue; // nothing under it: out
+                Dict e = (Dict) editable(p.objects.get(n), changed).value;
+                e.map.remove("/Dest");
+                e.map.remove("/A");
+                kd = e;
             }
-            Arr out = null;
-            for (int k = 0; k < items.size(); k++) {
-                Obj x = items.get(k);
-                Obj y = fix(x, gone);
-                if (y != x) {
-                    if (out == null) { out = new Arr(); out.items.addAll(items); }
-                    out.items.set(k, y);
+            kept.add(n);
+            lines += 1 + (count(p, kd.map.get("/Count")) > 0 ? sub : 0);
+        }
+        if (!kept.equals(kids)) {
+            for (int k = 0; k < kept.size(); k++) {
+                Dict e = (Dict) editable(p.objects.get(kept.get(k)), changed).value;
+                if (k > 0) e.map.put("/Prev", ref(p, kept.get(k - 1))); else e.map.remove("/Prev");
+                if (k < kept.size() - 1) e.map.put("/Next", ref(p, kept.get(k + 1))); else e.map.remove("/Next");
+            }
+            Dict e = (Dict) editable(p.objects.get(num), changed).value;
+            if (kept.isEmpty()) {
+                e.map.remove("/First");
+                e.map.remove("/Last");
+                if (e.map.containsKey("/Count")) e.map.put("/Count", new Num("0"));
+            } else {
+                e.map.put("/First", ref(p, kept.get(0)));
+                e.map.put("/Last", ref(p, kept.get(kept.size() - 1)));
+            }
+            node = e;
+        }
+        int old = count(p, node.map.get("/Count"));
+        int now = top || old > 0 ? lines : -lines;
+        if (!kept.isEmpty() && old != now && (old != 0 || top)) {
+            ((Dict) editable(p.objects.get(num), changed).value).map.put("/Count", new Num(Integer.toString(now)));
+        }
+        return lines;
+    }
+
+    private static int count(Parser p, Obj o) {
+        Obj v = PdfRotate.resolve(p, o);
+        if (!(v instanceof Num)) return 0;
+        try {
+            return (int) Double.parseDouble(((Num) v).raw);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static Dict cur(Parser p, int num, TreeMap<Integer, Indirect> changed) {
+        Indirect c = changed.containsKey(num) ? changed.get(num) : p.objects.get(num);
+        return c != null && c.value instanceof Dict ? (Dict) c.value : null;
+    }
+
+    private static Ref ref(Parser p, int num) {
+        Indirect o = p.objects.get(num);
+        return new Ref(num, o == null ? 0 : o.gen);
+    }
+
+    /** Which destinations go to a page left out: direct ones, and named ones through the catalog. */
+    private static final class Dead {
+        final Parser p;
+        final HashSet<Integer> gone;
+        final HashSet<String> names = new HashSet<>();
+
+        Dead(Parser p, HashSet<Integer> gone) {
+            this.p = p;
+            this.gone = gone;
+        }
+
+        /** The named destinations that go to a page left out (old /Dests dictionary, /Names tree). */
+        void names(Dict catalog) {
+            Dict old = PdfRotate.dict(p, catalog.map.get("/Dests"));
+            if (old != null) {
+                for (java.util.Map.Entry<String, Obj> e : old.map.entrySet()) {
+                    if (direct(e.getValue())) names.add("N" + e.getKey());
                 }
             }
-            return out != null ? out : o;
+            Dict nm = PdfRotate.dict(p, catalog.map.get("/Names"));
+            if (nm != null) tree(nm.map.get("/Dests"), new HashSet<>(), 0);
         }
-        if (o instanceof Dict) {
-            Dict out = null;
-            for (java.util.Map.Entry<String, Obj> e : ((Dict) o).map.entrySet()) {
-                Obj y = fix(e.getValue(), gone);
-                if (y != e.getValue()) {
-                    if (out == null) { out = new Dict(); out.map.putAll(((Dict) o).map); }
-                    out.map.put(e.getKey(), y);
+
+        private void tree(Obj node, HashSet<Integer> seen, int depth) {
+            if (depth > 64) return;
+            if (node instanceof Ref && !seen.add(((Ref) node).n)) return;
+            Obj v = PdfRotate.resolve(p, node);
+            if (!(v instanceof Dict)) return;
+            Obj kids = PdfRotate.resolve(p, ((Dict) v).map.get("/Kids"));
+            if (kids instanceof Arr) for (Obj k : ((Arr) kids).items) tree(k, seen, depth + 1);
+            Obj list = PdfRotate.resolve(p, ((Dict) v).map.get("/Names"));
+            if (!(list instanceof Arr)) return;
+            List<Obj> items = ((Arr) list).items;
+            for (int k = 0; k + 1 < items.size(); k += 2) {
+                Obj key = PdfRotate.resolve(p, items.get(k));
+                if (key instanceof PdfEncryptor.Str && direct(items.get(k + 1))) {
+                    names.add("S" + new String(((PdfEncryptor.Str) key).v, java.nio.charset.StandardCharsets.ISO_8859_1));
                 }
             }
-            return out != null ? out : o;
         }
-        return o;
+
+        /** An explicit destination ([page /Fit…], or a dictionary holding one in /D) to a page left out. */
+        private boolean direct(Obj o) {
+            Obj v = PdfRotate.resolve(p, o);
+            if (v instanceof Dict) v = PdfRotate.resolve(p, ((Dict) v).map.get("/D"));
+            if (!(v instanceof Arr) || ((Arr) v).items.isEmpty()) return false;
+            Obj pg = ((Arr) v).items.get(0);
+            return pg instanceof Ref && gone.contains(((Ref) pg).n);
+        }
+
+        /** A destination (explicit or named) to a page left out. */
+        boolean dest(Obj o) {
+            Obj v = PdfRotate.resolve(p, o);
+            if (v instanceof Name) return names.contains("N" + ((Name) v).raw);
+            if (v instanceof PdfEncryptor.Str) {
+                return names.contains("S" + new String(((PdfEncryptor.Str) v).v, java.nio.charset.StandardCharsets.ISO_8859_1));
+            }
+            return direct(v);
+        }
+
+        /** A go-to action to a page left out. */
+        boolean action(Dict a) {
+            Obj s = a.map.get("/S");
+            return s instanceof Name && ((Name) s).raw.equals("/GoTo") && dest(a.map.get("/D"));
+        }
+
+        /** A link or bookmark that goes to a page left out (by /Dest or by a go-to action). */
+        boolean item(Dict d) {
+            if (d.map.containsKey("/Dest")) return dest(d.map.get("/Dest"));
+            Obj a = PdfRotate.resolve(p, d.map.get("/A"));
+            return a instanceof Dict && action((Dict) a);
+        }
     }
 
     /** A page as found in the tree: its object, its dictionary and the nodes above it (root first). */

@@ -189,7 +189,9 @@ internal fun PageBoard(
                 val old = doc.ocr
                 val ocr = HashMap<Int, OcrPage>()
                 src.forEachIndexed { k, s -> if (s >= 0 && turn[k] % 360 == 0) old[s]?.let { ocr[k] = it } }
-                doc.arrange(context, src, turn, like, thumbs.ids.toList(), newIds, ocr)
+                if (!doc.arrange(context, src, turn, like, thumbs.ids.toList(), newIds, ocr)) {
+                    toast(context.getString(R.string.pages_no_undo_space))
+                }
                 thumbs.set(newIds)
                 chosen.retainAll(newIds.toSet())
                 onEdited(focus)

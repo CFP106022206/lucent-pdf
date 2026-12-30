@@ -230,9 +230,84 @@ class PdfDoc private constructor(
      * save-as-copy: objects are copied as they are, nothing is re-rendered). Same idea as saving
      * with PDF_ENCRYPT_NONE in PyMuPDF.
      */
-    suspend fun writeUnlocked(out: ParcelFileDescriptor) = withContext(dispatcher) {
+    suspend fun writeUnlocked(context: Context, out: ParcelFileDescriptor) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
-        renderer.write(out, true)
+        if (!pagesEdited) {
+            renderer.write(out, true)
+            return@withContext
+        }
+        val tmp = File(context.cacheDir, "copy-${++workSeq}.pdf")
+        try {
+            writeTo(tmp, unlock = true)
+            java.io.FileOutputStream(out.fileDescriptor).use { o -> tmp.inputStream().use { it.copyTo(o, 1 shl 16) } }
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    /** Pages were edited (管理页面) since the document was opened: what is saved gets [PdfCompact]ed. */
+    private var pagesEdited = false
+
+    /**
+     * The document as it is now into [f]; after page edits without what nothing points at any more
+     * (pages taken out would otherwise still be in the file, see [PdfCompact]). If that fails,
+     * [f] is simply the engine's copy.
+     */
+    private fun writeTo(f: File, unlock: Boolean) {
+        ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE).use { renderer.write(it, unlock) }
+        if (!pagesEdited || (encrypted && !unlock)) return
+        val c = File(f.path + ".compact")
+        try {
+            val did = c.outputStream().buffered().use { PdfCompact.compact(f.readBytes(), it) }
+            if (did && !c.renameTo(f)) error("can't replace the file")
+        } catch (e: Throwable) {
+            if (e is OutOfMemoryError || e is Exception) android.util.Log.w("LucentPDF", "compact", e) else throw e
+        } finally {
+            c.delete()
+        }
+    }
+
+    /**
+     * Writes a copy of the document to [out]: as it is (still encrypted, if it was), or, with
+     * [unlock], without encryption and permission flags. With [dark], 深色背景 goes into the copy
+     * ([PdfDark]); an encrypted document is then unlocked for it and, if it has an open password,
+     * encrypted again with that password (AES-256, all permissions).
+     */
+    suspend fun writeCopy(context: Context, out: ParcelFileDescriptor, unlock: Boolean, dark: Boolean) = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        if (!dark && (!pagesEdited || (encrypted && !unlock))) {
+            renderer.write(out, unlock)
+            return@withContext
+        }
+        val tmp = File(context.cacheDir, "copy-${++workSeq}.pdf")
+        if (!dark) {
+            try {
+                writeTo(tmp, unlock)
+                java.io.FileOutputStream(out.fileDescriptor).use { o -> tmp.inputStream().use { it.copyTo(o, 1 shl 16) } }
+            } finally {
+                tmp.delete()
+            }
+            return@withContext
+        }
+        try {
+            writeTo(tmp, unlock = true)
+            val plain = tmp.readBytes()
+            tmp.delete()
+            val tail = PdfDark.darkUpdate(plain)
+            java.io.FileOutputStream(out.fileDescriptor).buffered().use { o ->
+                val pw = password
+                if (encrypted && !unlock && !pw.isNullOrEmpty()) {
+                    val all = plain.copyOf(plain.size + tail.size)
+                    System.arraycopy(tail, 0, all, plain.size, tail.size)
+                    PdfEncryptor.encrypt(all, pw, o)
+                } else {
+                    o.write(plain)
+                    o.write(tail)
+                }
+            }
+        } finally {
+            tmp.delete()
+        }
     }
 
     /**
@@ -246,17 +321,26 @@ class PdfDoc private constructor(
         applyInk(strokes.filter { it !in applied })
         val cr = context.contentResolver
         if (target != source) {
-            (cr.openFileDescriptor(target, "wt") ?: error("can't write the file")).use { renderer.write(it, false) }
+            if (pagesEdited && !encrypted) {
+                val copy = File(context.cacheDir, "copy-${++workSeq}.pdf")
+                try {
+                    writeTo(copy, unlock = false)
+                    (cr.openOutputStream(target, "wt") ?: error("can't write the file")).use { out ->
+                        copy.inputStream().use { it.copyTo(out, 1 shl 16) }
+                    }
+                } finally {
+                    copy.delete()
+                }
+            } else {
+                (cr.openFileDescriptor(target, "wt") ?: error("can't write the file")).use { renderer.write(it, false) }
+            }
             withContext(Dispatchers.Main) { pagesDirty = false }
             return@withContext
         }
         // Probe write access before anything irreversible.
         (cr.openFileDescriptor(target, "rw") ?: error("can't write the file")).close()
         val tmp = File(context.cacheDir, "save.pdf")
-        ParcelFileDescriptor.open(
-            tmp,
-            ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE,
-        ).use { renderer.write(it, false) }
+        writeTo(tmp, unlock = false)
         runCatching { renderer.close() }
         runCatching { pfd.close() }
         try {
@@ -313,60 +397,105 @@ class PdfDoc private constructor(
      * [newOcr] go with the result, [oldIds] with the pages as they were (the first step). The open
      * document, with whatever markup is in it, is the starting point.
      *
-     * Fails with [PagesNoSpace] or [PagesNoMemory] when the device runs out; nothing changes then.
+     * Returns false when the edit went through but cannot be undone: there was no room on the
+     * device for the history, so it was let go. Fails with [PagesNoSpace] when there is not even
+     * room for the edit, or [PagesNoMemory]; nothing changes then.
      */
     suspend fun arrange(
         context: Context, src: IntArray, turn: IntArray, like: IntArray,
         oldIds: List<Long>, ids: List<Long>, newOcr: Map<Int, OcrPage>,
-    ) = withContext(dispatcher) {
+    ): Boolean = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
-        roomy {
-            var made: File? = null
-            val first = steps.isEmpty()
-            if (first) {
-                made = newWork(context)
-                ParcelFileDescriptor.open(
-                    made,
-                    ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE,
-                ).use { renderer.write(it, false) }
-            }
-            val delta = newWork(context, "delta")
-            val f = newWork(context)
-            try {
-                val now = if (first) made!!.readBytes() else stateBytes(stepAt)
-                val tail = PdfPages.arrangeUpdate(now, src, turn, like)
-                delta.writeBytes(tail)
-                f.outputStream().use { it.write(now); it.write(tail) }
-                switchTo(f)
-            } catch (e: Throwable) {
-                made?.delete()
-                delta.delete()
-                if (workFile != f) f.delete()
-                throw e
-            }
-            if (first) {
-                historyBase = made
-                steps += PageStep(null, ocr, oldIds)
-                stepAt = 0
-            }
-            while (steps.size > stepAt + 1) steps.removeAt(steps.lastIndex).delta?.delete()
-            steps += PageStep(delta, newOcr, ids)
-            stepAt = steps.lastIndex
-            // keep the last MAX_PAGE_UNDO undos: the oldest edit becomes part of the base
-            if (steps.size > MAX_PAGE_UNDO + 1) {
-                val d = steps[1].delta!!
-                runCatching {
-                    java.io.FileOutputStream(historyBase!!, true).use { out -> d.inputStream().use { it.copyTo(out) } }
-                }.onSuccess {
-                    d.delete()
-                    steps.removeAt(0)
-                    steps[0] = PageStep(null, steps[0].ocr, steps[0].ids)
-                    stepAt--
-                }
-            }
+        try {
+            roomy { arrangeKept(context, src, turn, like, oldIds, ids, newOcr) }
+            pagesEdited = true
+            true
+        } catch (e: PagesNoSpace) {
+            // the history needs a copy of the document more: let it go and do the edit alone
+            forgetHistory()
+            roomy { arrangeAlone(context, src, turn, like) }
+            pagesEdited = true
             ocr = newOcr
             updateSteps()
+            false
         }
+    }
+
+    /** [arrange], kept in the history. */
+    private suspend fun arrangeKept(
+        context: Context, src: IntArray, turn: IntArray, like: IntArray,
+        oldIds: List<Long>, ids: List<Long>, newOcr: Map<Int, OcrPage>,
+    ) {
+        var made: File? = null
+        val first = steps.isEmpty()
+        if (first) {
+            made = newWork(context)
+            ParcelFileDescriptor.open(
+                made,
+                ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE,
+            ).use { renderer.write(it, false) }
+        }
+        val delta = newWork(context, "delta")
+        val f = newWork(context)
+        try {
+            val now = if (first) made!!.readBytes() else stateBytes(stepAt)
+            val tail = PdfPages.arrangeUpdate(now, src, turn, like)
+            delta.writeBytes(tail)
+            f.outputStream().use { it.write(now); it.write(tail) }
+            switchTo(f)
+        } catch (e: Throwable) {
+            made?.delete()
+            delta.delete()
+            if (workFile != f) f.delete()
+            throw e
+        }
+        if (first) {
+            historyBase = made
+            steps += PageStep(null, ocr, oldIds)
+            stepAt = 0
+        }
+        while (steps.size > stepAt + 1) steps.removeAt(steps.lastIndex).delta?.delete()
+        steps += PageStep(delta, newOcr, ids)
+        stepAt = steps.lastIndex
+        // keep the last MAX_PAGE_UNDO undos: the oldest edit becomes part of the base
+        if (steps.size > MAX_PAGE_UNDO + 1) {
+            val d = steps[1].delta!!
+            runCatching {
+                java.io.FileOutputStream(historyBase!!, true).use { out -> d.inputStream().use { it.copyTo(out) } }
+            }.onSuccess {
+                d.delete()
+                steps.removeAt(0)
+                steps[0] = PageStep(null, steps[0].ocr, steps[0].ids)
+                stepAt--
+            }
+        }
+        ocr = newOcr
+        updateSteps()
+    }
+
+    /** [arrange] without a history: one copy of the document, the edit appended to it. */
+    private suspend fun arrangeAlone(context: Context, src: IntArray, turn: IntArray, like: IntArray) {
+        val f = newWork(context)
+        try {
+            ParcelFileDescriptor.open(
+                f,
+                ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE,
+            ).use { renderer.write(it, false) }
+            val tail = PdfPages.arrangeUpdate(f.readBytes(), src, turn, like)
+            java.io.FileOutputStream(f, true).use { it.write(tail) }
+            switchTo(f)
+        } catch (e: Throwable) {
+            if (workFile != f) f.delete()
+            throw e
+        }
+    }
+
+    private fun forgetHistory() {
+        steps.forEach { it.delta?.delete() }
+        steps.clear()
+        historyBase?.delete()
+        historyBase = null
+        stepAt = -1
     }
 
     /** The document as it is at step [k]: the base and the updates up to it. */
@@ -427,11 +556,7 @@ class PdfDoc private constructor(
 
     /** Forgets the page history (keeps the copy that is open). */
     suspend fun clearPageHistory() = withContext(dispatcher) {
-        steps.forEach { it.delta?.delete() }
-        steps.clear()
-        historyBase?.delete()
-        historyBase = null
-        stepAt = -1
+        forgetHistory()
         updateSteps()
     }
 

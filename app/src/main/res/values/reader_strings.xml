@@ -115,7 +115,14 @@
     <string name="rename_failed">Couldn’t rename: %1$s</string>
     <string name="pages_failed">Couldn’t change the pages: %1$s</string>
     <string name="pages_no_space">Not enough storage space to change the pages. Nothing was changed.</string>
+    <string name="pages_no_undo_space">Storage is almost full: done, but this change can’t be undone.</string>
     <string name="pages_no_memory">This document is too large to change its pages on this device. Nothing was changed.</string>
+    <string name="save_copy_menu">Save a Copy</string>
+    <string name="saved_copy">Copy saved</string>
+    <string name="keep_dark">Keep Dark Background</string>
+    <string name="keep_dark_on">Whoever opens the copy sees light text on black too.</string>
+    <string name="keep_dark_off">The copy keeps the document’s own colors.</string>
+    <string name="dark_file_suffix">_dark</string>
 
     <!-- search -->
     <string name="search_placeholder">Search in Document</string>

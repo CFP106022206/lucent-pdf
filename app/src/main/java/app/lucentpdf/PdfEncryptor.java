@@ -47,6 +47,7 @@ public final class PdfEncryptor {
         Obj value;
         byte[] stream; // raw (still filtered) stream bytes, or null
         boolean hasStream; // a stream object, even when its bytes were not kept (Parser.keepStreams)
+        int streamStart = -1, streamEnd = -1; // where its bytes are in the parsed file (not for unpacked objects)
         Indirect(int num, int gen) { this.num = num; this.gen = gen; }
     }
 
@@ -403,6 +404,8 @@ public final class PdfEncryptor {
                 int end = dataStart + len;
                 if (len < 0 || end > b.length || !endstreamAt(end)) end = findEndstream(dataStart);
                 o.hasStream = true;
+                o.streamStart = dataStart;
+                o.streamEnd = end;
                 if (keepStreams || isType((Dict) o.value, "/ObjStm")) o.stream = Arrays.copyOfRange(b, dataStart, end);
                 i = end;
                 skipWs();
@@ -598,7 +601,7 @@ public final class PdfEncryptor {
             }
         }
 
-        private static byte[] inflate(byte[] in) throws IOException {
+        static byte[] inflate(byte[] in) throws IOException {
             Inflater inf = new Inflater();
             inf.setInput(in);
             ByteArrayOutputStream bo = new ByteArrayOutputStream(in.length * 3);

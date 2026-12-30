@@ -361,6 +361,15 @@ object Glyphs {
         }
     }
 
+    /** A tray with an arrow down into it: save a copy. */
+    val SaveCopy = icon("savecopy") {
+        stroke(1.9f) {
+            moveTo(12f, 3.5f); lineTo(12f, 14.5f)
+            moveTo(7.5f, 10f); lineTo(12f, 14.5f); lineTo(16.5f, 10f)
+            moveTo(4f, 14f); lineTo(4f, 19.5f); lineTo(20f, 19.5f); lineTo(20f, 14f)
+        }
+    }
+
     /** A page with a plus at its lower right: a new page, a new document. */
     val AddPage = icon("addpage") {
         stroke(1.8f) {

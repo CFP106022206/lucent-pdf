@@ -95,7 +95,15 @@ public final class PdfRotate {
             offsets.put(o.num, w.pos);
             gens.put(o.num, o.gen);
             w.ascii(o.num + " " + o.gen + " obj\n");
-            w.obj(o.value, null);
+            if (o.stream != null && o.value instanceof Dict) {
+                ((Dict) o.value).map.put("/Length", new Num(Integer.toString(o.stream.length)));
+                w.obj(o.value, null);
+                w.ascii("\nstream\n");
+                w.raw(o.stream);
+                w.ascii("\nendstream");
+            } else {
+                w.obj(o.value, null);
+            }
             w.ascii("\nendobj\n");
         }
 

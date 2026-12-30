@@ -285,6 +285,11 @@ private fun Reader(
     var gotoOpen by remember { mutableStateOf(false) }
     var protectOpen by remember { mutableStateOf(false) }
     var protectPw by remember { mutableStateOf("") }
+    /** The copy being saved gets 深色背景 written in. */
+    var copyDark by remember { mutableStateOf(false) }
+    /** The 「保留深色背景」 question is open, for this kind of copy. */
+    var copyAsk by remember { mutableStateOf<CopyKind?>(null) }
+    var copyAsked by remember { mutableStateOf(CopyKind.Plain) }
     var searchOpen by remember { mutableStateOf(false) }
     /** The scrollbar thumb is held: it shows the page number itself. */
     var scrubbing by remember { mutableStateOf(false) }
@@ -456,9 +461,24 @@ private fun Reader(
             val ok = runCatching {
                 val out = withContext(Dispatchers.IO) { context.contentResolver.openFileDescriptor(dest, "wt") }
                     ?: error("can't write the file")
-                out.use { doc.writeUnlocked(it) }
-            }.isSuccess
+                out.use { doc.writeCopy(context, it, unlock = true, dark = copyDark) }
+            }.onFailure { android.util.Log.w("LucentPDF", "save unlocked", it) }.isSuccess
             Toast.makeText(context, context.getString(if (ok) R.string.saved_unlocked else R.string.save_failed), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Save a plain copy (as it is, or with 深色背景 written in) wherever the user picks.
+    val copySaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { dest ->
+        if (dest == null) return@rememberLauncherForActivityResult
+        Toast.makeText(context, context.getString(R.string.saving), Toast.LENGTH_SHORT).show()
+        scope.launch {
+            val ok = runCatching {
+                val out = withContext(Dispatchers.IO) { context.contentResolver.openFileDescriptor(dest, "wt") }
+                    ?: error("can't write the file")
+                out.use { doc.writeCopy(context, it, unlock = false, dark = copyDark) }
+            }.onFailure { android.util.Log.w("LucentPDF", "save copy", it) }.isSuccess
+            if (!ok) runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, dest) }
+            Toast.makeText(context, context.getString(if (ok) R.string.saved_copy else R.string.save_failed), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -475,10 +495,12 @@ private fun Reader(
                 val plain = ParcelFileDescriptor.open(
                     tmp, ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE or ParcelFileDescriptor.MODE_READ_WRITE,
                 )
-                plain.use { doc.writeUnlocked(it) }
+                plain.use { doc.writeUnlocked(context, it) }
+                val keepDark = copyDark
                 withContext(Dispatchers.Default) {
-                    val bytes = tmp.readBytes()
+                    var bytes = tmp.readBytes()
                     tmp.delete()
+                    if (keepDark) bytes = PdfDark.dark(bytes)
                     val out = context.contentResolver.openOutputStream(dest, "wt") ?: error("can't write the file")
                     out.buffered().use { PdfEncryptor.encrypt(bytes, pw, it) }
                 }
@@ -599,8 +621,25 @@ private fun Reader(
         ocrPending = (0 until doc.pageCount).count { needsOcr(it) }
     }
 
+    val baseName = basics.name.removeSuffix(".pdf").removeSuffix(".PDF")
+    fun darkSuffix() = if (copyDark) context.getString(R.string.dark_file_suffix) else ""
+
+    /** Saves a copy of [kind]; while 深色背景 is on, asks first whether to keep it in the copy. */
+    fun saveCopy(kind: CopyKind, ask: Boolean = dark) {
+        if (ask) {
+            copyAsk = kind
+            copyAsked = kind
+            return
+        }
+        when (kind) {
+            CopyKind.Plain -> copySaver.launch(baseName + darkSuffix() + ".pdf")
+            CopyKind.Unlocked -> unlockSaver.launch(baseName + "_unlocked" + darkSuffix() + ".pdf")
+        }
+    }
+
     fun saveUnlocked() {
-        unlockSaver.launch(basics.name.removeSuffix(".pdf").removeSuffix(".PDF") + "_unlocked.pdf")
+        copyDark = false
+        saveCopy(CopyKind.Unlocked)
     }
 
     fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -935,11 +974,12 @@ private fun Reader(
         }
     }
 
-    BackHandler(enabled = titleMenuOpen || renameOpen || selector.sel != null || protectOpen || menuOpen || infoOpen || gotoOpen || searchOpen || colorOpen || widthOpen || selColorOpen || plusOpen || ink.active) {
+    BackHandler(enabled = titleMenuOpen || renameOpen || selector.sel != null || protectOpen || copyAsk != null || menuOpen || infoOpen || gotoOpen || searchOpen || colorOpen || widthOpen || selColorOpen || plusOpen || ink.active) {
         when {
             renameOpen -> renameOpen = false
             titleMenuOpen -> titleMenuOpen = false
             protectOpen -> protectOpen = false
+            copyAsk != null -> copyAsk = null
             selector.sel != null -> selector.clear()
             sigPadOpen -> sigPadOpen = false
             sigManageOpen -> sigManageOpen = false
@@ -1250,6 +1290,7 @@ private fun Reader(
                     if (doc.encrypted) {
                         MenuRow(style, Glyphs.Unlock, stringResource(R.string.save_unlocked_menu)) { menuOpen = false; saveUnlocked() }
                     }
+                    MenuRow(style, Glyphs.SaveCopy, stringResource(R.string.save_copy_menu)) { menuOpen = false; copyDark = false; saveCopy(CopyKind.Plain) }
                     MenuRow(style, Glyphs.Lock, stringResource(R.string.save_protected_menu)) { menuOpen = false; protectOpen = true }
                     MenuRow(style, Glyphs.Folder, stringResource(R.string.open_other_menu)) { menuOpen = false; onOpenOther() }
                 }
@@ -1537,12 +1578,29 @@ private fun Reader(
                 Modifier
                     .align(Alignment.Center)
                     .windowInsetsPadding(WindowInsets.ime),
-                onConfirm = { pw ->
+                darkOption = dark,
+                onConfirm = { pw, keepDark ->
                     protectOpen = false
                     protectPw = pw
-                    protectSaver.launch(basics.name.removeSuffix(".pdf").removeSuffix(".PDF") + context.getString(R.string.protected_file_suffix) + ".pdf")
+                    copyDark = keepDark
+                    protectSaver.launch(baseName + context.getString(R.string.protected_file_suffix) + darkSuffix() + ".pdf")
                 },
                 onCancel = { protectOpen = false },
+            )
+        }
+        Overlay(copyAsk != null, { copyAsk = null }) { p ->
+            val kind = copyAsked
+            SaveCopyDialog(
+                backdrop, style,
+                stringResource(if (kind == CopyKind.Unlocked) R.string.save_unlocked_menu else R.string.save_copy_menu),
+                p,
+                Modifier.align(Alignment.Center),
+                onConfirm = { keep ->
+                    copyAsk = null
+                    copyDark = keep
+                    saveCopy(kind, ask = false)
+                },
+                onCancel = { copyAsk = null },
             )
         }
         Overlay(textOpen, { textOpen = false }) { p ->
@@ -1928,6 +1986,9 @@ private fun GoToDialog(
         }
     }
 }
+
+/** The kinds of copy 「保留深色背景」 is asked for. */
+enum class CopyKind { Plain, Unlocked }
 
 @Composable
 fun DialogButton(label: String, fg: Color, bg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {

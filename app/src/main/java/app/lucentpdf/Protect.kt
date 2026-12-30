@@ -42,9 +42,12 @@ fun PasswordDialog(
     style: GlassStyle,
     p: () -> Float,
     modifier: Modifier,
-    onConfirm: (String) -> Unit,
+    /** 深色背景 is on: offer to keep it in the copy. */
+    darkOption: Boolean,
+    onConfirm: (String, Boolean) -> Unit,
     onCancel: () -> Unit,
 ) {
+    var keepDark by remember { mutableStateOf(true) }
     var pw by remember { mutableStateOf("") }
     var again by remember { mutableStateOf("") }
     var tried by remember { mutableStateOf(false) }
@@ -55,7 +58,7 @@ fun PasswordDialog(
     val ok = pw.isNotEmpty() && pw == again
     fun submit() {
         tried = true
-        if (ok) onConfirm(pw)
+        if (ok) onConfirm(pw, darkOption && keepDark)
     }
 
     Column(
@@ -106,9 +109,55 @@ fun PasswordDialog(
             else -> stringResource(R.string.password_remember)
         }
         Txt(note, if (mismatch || (tried && pw.isEmpty())) Color(0xFFFF453A) else style.secondary, size = 13.sp)
+        if (darkOption) KeepDarkRow(style, keepDark) { keepDark = it }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DialogButton(stringResource(R.string.cancel), style.content, style.separator, Modifier.weight(1f), onCancel)
             DialogButton(stringResource(R.string.save_as), Color.White, if (ok) accentColor(style.dark) else accentColor(style.dark).copy(alpha = 0.4f), Modifier.weight(1f)) { submit() }
+        }
+    }
+}
+
+/** The 「保留深色背景」 switch of the save dialogs, with what it means. */
+@Composable
+fun KeepDarkRow(style: GlassStyle, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Txt(stringResource(R.string.keep_dark), style.content, size = 16.sp)
+            Txt(stringResource(if (on) R.string.keep_dark_on else R.string.keep_dark_off), style.secondary, size = 13.sp)
+        }
+        GlassSwitch(on, onChange, style.dark, Modifier.padding(start = 10.dp), surface = style.well)
+    }
+}
+
+/**
+ * Asked before a copy is saved while 深色背景 is on: keep it in the copy (the default) or not.
+ * [title] names the kind of copy.
+ */
+@Composable
+fun SaveCopyDialog(
+    backdrop: LayerBackdrop,
+    style: GlassStyle,
+    title: String,
+    p: () -> Float,
+    modifier: Modifier,
+    onConfirm: (Boolean) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var keepDark by remember { mutableStateOf(true) }
+    Column(
+        modifier
+            .width(320.dp)
+            .glassPanel(backdrop, style, panelShape(28.dp))
+            .popIn(p, TransformOrigin(0.5f, 0.5f))
+            .eatTaps()
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Txt(title, style.content, size = 17.sp, weight = FontWeight.SemiBold)
+        KeepDarkRow(style, keepDark) { keepDark = it }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DialogButton(stringResource(R.string.cancel), style.content, style.separator, Modifier.weight(1f), onCancel)
+            DialogButton(stringResource(R.string.save_as), Color.White, accentColor(style.dark), Modifier.weight(1f)) { onConfirm(keepDark) }
         }
     }
 }
