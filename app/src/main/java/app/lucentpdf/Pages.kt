@@ -168,6 +168,21 @@ internal fun PageBoard(
         else menuAnim.snapTo(0f)
     }
 
+    // the held page stays lifted (as big as under the finger) while its menu is up, as the
+    // browser's tab cards do, and shrinks back into its place when the menu goes
+    var heldId by remember { mutableStateOf<Long?>(null) }
+    val heldGrow = remember { Animatable(0f) }
+    LaunchedEffect(heldId, menuFor) {
+        when {
+            heldId == null -> heldGrow.snapTo(0f)
+            menuFor != null -> heldGrow.snapTo(1f)
+            else -> {
+                heldGrow.animateTo(0f, tween(170))
+                heldId = null
+            }
+        }
+    }
+
     BackHandler {
         when {
             menuFor != null -> menuFor = null
@@ -286,6 +301,7 @@ internal fun PageBoard(
         val id = key.toLong()
         menuAnchor = drag.rectOf(key) ?: Rect.Zero
         menuFor = id
+        heldId = id
     }
     val canHold by rememberUpdatedState(!selecting && !busy)
 
@@ -326,7 +342,7 @@ internal fun PageBoard(
                             if (from >= 0 && to in order.indices) order.add(to, order.removeAt(from))
                         },
                         onHold = { key, at -> if (canHold) holdCard(key, at) },
-                        onMoved = { menuFor = null },
+                        onMoved = { menuFor = null; heldId = null }, // a drag after all: the drag lifts it
                         onDrop = { key -> moved(key.toLong()) },
                     ),
                 ),
@@ -338,9 +354,13 @@ internal fun PageBoard(
                         doc, thumbs, id, i, ratioOf, style, darkPages,
                         checked = if (selecting) id in chosen else null,
                         modifier = drag.track(key)
-                            .graphicsLayer { alpha = if (menuFor == id) 0.55f else 1f }
                             .then(
-                                if (drag.id == key) drag.dragged(key)
+                                if (heldId == id) Modifier.zIndex(1f).graphicsLayer {
+                                    val sc = 1f + (liftScale(size.width, size.height, density) - 1f) * heldGrow.value
+                                    scaleX = sc
+                                    scaleY = sc
+                                }
+                                else if (drag.id == key) drag.dragged(key)
                                 else Modifier.animateItem().zIndex(if (drag.pressing == key) 1f else 0f).then(drag.pressed(key)),
                             ),
                         onTap = {
