@@ -23,10 +23,10 @@ import app.lucentpdf.PdfEncryptor.Parser;
 import app.lucentpdf.PdfEncryptor.Ref;
 
 /**
- * New documents and pages: an empty one-page PDF, a blank page added after the last one, and that
- * page taken away again (its undo). Page-tree edits are written as an incremental update, as
- * [PdfRotate] does; a new page holds no string and no stream, so encrypted files work too as long
- * as their page tree is not inside an encrypted object stream.
+ * New documents and page edits: an empty one-page PDF, and the pages put in a new order — moved,
+ * turned, copied, deleted, blank ones added (管理页面). Page-tree edits are written as an
+ * incremental update, as [PdfRotate] does; encrypted files work too as long as their page tree is
+ * not inside an encrypted object stream.
  */
 public final class PdfPages {
 
@@ -73,62 +73,191 @@ public final class PdfPages {
     }
 
     /**
-     * Adds a blank page after the last one, with the last page's size and turn (its media box,
-     * crop box and /Rotate, inherited ones included), so the new page looks like the one before.
+     * The pages in a new order (管理页面): entry k of the result is page [src][k] of [pdf] (counted
+     * as they are now), turned by [turn][k] degrees, or with src -1 a blank page the size of page
+     * [like][k]. A page may be left out (deleted) or come more than once (copied: the copy gets its
+     * own markup, cloned). Written as an incremental update; the root page-tree node stays and holds
+     * all the pages directly, the nodes under it are left unused. A page keeps its own object and
+     * with it its markup, links and everything else; what it inherited from those nodes is written
+     * into it.
      */
-    public static byte[] appendBlank(byte[] pdf) throws IOException {
+    public static byte[] arrange(byte[] pdf, int[] src, int[] turn, int[] like) throws IOException {
+        if (src.length == 0) throw new IOException("no pages left");
         Parser p = open(pdf);
-        Last last = last(p);
-        int rot = 0;
-        float[] media = null, crop = null;
-        for (Dict d : last.chain) {
-            rot = PdfRotate.rotation(p, d, rot);
-            float[] m = PdfRotate.box(p, d.map.get("/MediaBox"));
-            if (m != null) media = m;
-            float[] c = PdfRotate.box(p, d.map.get("/CropBox"));
-            if (c != null) crop = c;
+        Dict catalog = PdfRotate.dict(p, p.trailer.map.get("/Root"));
+        if (catalog == null || !(catalog.map.get("/Pages") instanceof Ref)) throw new IOException("document catalog not found");
+        Indirect root = p.objects.get(((Ref) catalog.map.get("/Pages")).n);
+        if (root == null || !(root.value instanceof Dict) || Parser.isType((Dict) root.value, "/Page")) {
+            throw new IOException("page tree unreadable (maybe in an encrypted object stream)");
         }
-        if (media == null) media = new float[] {0, 0, A4_W, A4_H};
+        List<Leaf> leaves = new ArrayList<>();
+        leaves(p, new Ref(root.num, root.gen), new ArrayList<>(), leaves, new HashSet<>());
+        if (leaves.isEmpty()) throw new IOException("page tree unreadable (maybe in an encrypted object stream)");
 
-        int num = PdfRotate.nextFree(pdf, p);
-        Indirect parent = p.objects.get(last.path.get(last.path.size() - 1));
-        Dict page = new Dict();
-        page.map.put("/Type", new Name("/Page"));
-        page.map.put("/Parent", new Ref(parent.num, parent.gen));
-        page.map.put("/MediaBox", arr(media));
-        if (crop != null) page.map.put("/CropBox", arr(crop));
-        if (rot != 0) page.map.put("/Rotate", new Num(Integer.toString(rot)));
-        page.map.put("/Resources", new Dict());
-        Indirect np = new Indirect(num, 0);
-        np.value = page;
-
+        int[] next = {PdfRotate.nextFree(pdf, p)};
         TreeMap<Integer, Indirect> changed = new TreeMap<>();
-        changed.put(num, np);
-        editKids(p, parent, changed, kids -> kids.add(new Ref(num, 0)));
-        recount(p, last.path, changed, +1);
+        boolean[] used = new boolean[leaves.size()];
+        Arr kids = new Arr();
+        for (int k = 0; k < src.length; k++) {
+            int t = ((turn[k] % 360) + 360) % 360;
+            if (src[k] >= 0) {
+                if (src[k] >= leaves.size()) throw new IOException("page number out of range");
+                Leaf l = leaves.get(src[k]);
+                boolean copy = used[src[k]];
+                used[src[k]] = true;
+                Dict d = new Dict();
+                d.map.putAll(l.dict.map);
+                boolean modified = false;
+                // what came from the nodes between the root and the page (the root stays its parent)
+                for (String key : new String[] {"/Resources", "/MediaBox", "/CropBox", "/Rotate"}) {
+                    if (d.map.containsKey(key)) continue;
+                    for (int c = l.chain.size() - 1; c >= 1; c--) {
+                        Obj v = l.chain.get(c).map.get(key);
+                        if (v != null) { d.map.put(key, v); modified = true; break; }
+                    }
+                }
+                Obj par = d.map.get("/Parent");
+                if (!(par instanceof Ref) || ((Ref) par).n != root.num) {
+                    d.map.put("/Parent", new Ref(root.num, root.gen));
+                    modified = true;
+                }
+                if (t != 0) {
+                    d.map.put("/Rotate", new Num(Integer.toString((l.rotation(p) + t) % 360)));
+                    modified = true;
+                }
+                int num = l.num, gen = l.gen;
+                if (copy) {
+                    num = next[0]++;
+                    gen = 0;
+                    cloneAnnots(p, d, num, next, changed);
+                    modified = true;
+                }
+                if (modified) {
+                    Indirect o = new Indirect(num, gen);
+                    o.value = d;
+                    changed.put(num, o);
+                }
+                kids.items.add(new Ref(num, gen));
+            } else {
+                int li = like[k] >= 0 && like[k] < leaves.size() ? like[k] : leaves.size() - 1;
+                Leaf l = leaves.get(li);
+                int rot = l.rotation(p);
+                float[] media = null, crop = null;
+                for (Dict d : l.all()) {
+                    float[] m = PdfRotate.box(p, d.map.get("/MediaBox"));
+                    if (m != null) media = m;
+                    float[] c = PdfRotate.box(p, d.map.get("/CropBox"));
+                    if (c != null) crop = c;
+                }
+                if (media == null) media = new float[] {0, 0, A4_W, A4_H};
+                Dict page = new Dict();
+                page.map.put("/Type", new Name("/Page"));
+                page.map.put("/Parent", new Ref(root.num, root.gen));
+                page.map.put("/MediaBox", arr(media));
+                if (crop != null) page.map.put("/CropBox", arr(crop));
+                if ((rot + t) % 360 != 0) page.map.put("/Rotate", new Num(Integer.toString((rot + t) % 360)));
+                page.map.put("/Resources", new Dict());
+                int num = next[0]++;
+                Indirect o = new Indirect(num, 0);
+                o.value = page;
+                changed.put(num, o);
+                kids.items.add(new Ref(num, 0));
+            }
+        }
+        Dict rd = (Dict) editable(root, changed).value;
+        rd.map.put("/Kids", kids);
+        rd.map.put("/Count", new Num(Integer.toString(src.length)));
         return PdfRotate.writeUpdate(pdf, p, changed);
     }
 
-    /** Takes the last page out of the page tree (the page object stays, unused). Not the only page. */
-    public static byte[] removeLast(byte[] pdf) throws IOException {
-        Parser p = open(pdf);
-        Last last = last(p);
-        if (countPages(p) < 2) throw new IOException("the only page");
-        Indirect parent = p.objects.get(last.path.get(last.path.size() - 1));
-        TreeMap<Integer, Indirect> changed = new TreeMap<>();
-        boolean[] found = {false};
-        editKids(p, parent, changed, kids -> {
-            for (int k = kids.size() - 1; k >= 0; k--) {
-                if (kids.get(k) instanceof Ref && ((Ref) kids.get(k)).n == last.leaf) {
-                    kids.remove(k);
-                    found[0] = true;
-                    return;
-                }
-            }
-        });
-        if (!found[0]) throw new IOException("page tree unreadable");
-        recount(p, last.path, changed, -1);
-        return PdfRotate.writeUpdate(pdf, p, changed);
+    /** A page as found in the tree: its object, its dictionary and the nodes above it (root first). */
+    private static final class Leaf {
+        int num, gen;
+        Dict dict;
+        List<Dict> chain;
+
+        List<Dict> all() {
+            List<Dict> a = new ArrayList<>(chain);
+            a.add(dict);
+            return a;
+        }
+
+        int rotation(Parser p) {
+            int r = 0;
+            for (Dict d : all()) r = PdfRotate.rotation(p, d, r);
+            return r;
+        }
+    }
+
+    private static void leaves(Parser p, Obj node, List<Dict> chain, List<Leaf> out, HashSet<Integer> seen) throws IOException {
+        if (!(node instanceof Ref)) return;
+        int num = ((Ref) node).n;
+        if (!seen.add(num)) return;
+        Indirect io = p.objects.get(num);
+        if (io == null) throw new IOException("page object unreadable (maybe in an encrypted object stream)");
+        if (!(io.value instanceof Dict)) return;
+        Dict d = (Dict) io.value;
+        Obj kids = PdfRotate.resolve(p, d.map.get("/Kids"));
+        if (kids instanceof Arr && !Parser.isType(d, "/Page")) {
+            chain.add(d);
+            for (Obj k : ((Arr) kids).items) leaves(p, k, chain, out, seen);
+            chain.remove(chain.size() - 1);
+        } else {
+            Leaf l = new Leaf();
+            l.num = io.num;
+            l.gen = io.gen;
+            l.dict = d;
+            l.chain = new ArrayList<>(chain);
+            out.add(l);
+        }
+    }
+
+    /**
+     * Gives the copied page [d] (object [page]) markup of its own: each annotation cloned, pointing
+     * at the copy. Form fields stay with the original (a field belongs on one page) and so do popup
+     * notes. In a file encrypted the older way (keys per object), a cloned annotation's strings
+     * would no longer decrypt: refused there.
+     */
+    private static void cloneAnnots(Parser p, Dict d, int page, int[] next, TreeMap<Integer, Indirect> changed) throws IOException {
+        Obj a = PdfRotate.resolve(p, d.map.get("/Annots"));
+        if (!(a instanceof Arr)) { d.map.remove("/Annots"); return; }
+        Arr out = new Arr();
+        for (Obj item : ((Arr) a).items) {
+            Obj v = PdfRotate.resolve(p, item);
+            if (!(v instanceof Dict)) continue;
+            Dict ad = (Dict) v;
+            if (subtype(ad, "/Widget") || subtype(ad, "/Popup")) continue;
+            if (oldEncryption(p)) throw new IOException("encrypted");
+            Dict c = new Dict();
+            c.map.putAll(ad.map);
+            c.map.remove("/Popup");
+            c.map.put("/P", new Ref(page, 0));
+            if (item instanceof Ref) {
+                int n = next[0]++;
+                Indirect o = new Indirect(n, 0);
+                o.value = c;
+                changed.put(n, o);
+                out.items.add(new Ref(n, 0));
+            } else out.items.add(c);
+        }
+        if (out.items.isEmpty()) d.map.remove("/Annots"); else d.map.put("/Annots", out);
+    }
+
+    private static boolean subtype(Dict d, String type) {
+        Obj v = d.map.get("/Subtype");
+        return v instanceof Name && ((Name) v).raw.equals(type);
+    }
+
+    /** Encrypted with a key per object (revision 4 and older): strings cannot move to a new object. */
+    private static boolean oldEncryption(Parser p) {
+        Dict e = PdfRotate.dict(p, p.trailer.map.get("/Encrypt"));
+        if (e == null) return false;
+        Obj r = PdfRotate.resolve(p, e.map.get("/R"));
+        try {
+            return !(r instanceof Num) || Double.parseDouble(((Num) r).raw) < 5;
+        } catch (NumberFormatException ex) {
+            return true;
+        }
     }
 
     // ---- page tree ----
@@ -140,65 +269,6 @@ public final class PdfPages {
         if (!p.trailer.map.containsKey("/Encrypt")) p.unpackObjectStreams();
         return p;
     }
-
-    /** The last page in reading order: the page-tree nodes down to it (object numbers), their dictionaries and its own. */
-    private static final class Last {
-        final List<Integer> path = new ArrayList<>();
-        final List<Dict> chain = new ArrayList<>();
-        int leaf = -1;
-    }
-
-    private static Last last(Parser p) throws IOException {
-        Dict catalog = PdfRotate.dict(p, p.trailer.map.get("/Root"));
-        if (catalog == null) throw new IOException("document catalog not found");
-        Last l = new Last();
-        if (!find(p, catalog.map.get("/Pages"), l, new HashSet<>()) || l.path.isEmpty()) {
-            throw new IOException("page tree unreadable (maybe in an encrypted object stream)");
-        }
-        return l;
-    }
-
-    private static boolean find(Parser p, Obj node, Last l, HashSet<Integer> seen) {
-        if (!(node instanceof Ref)) return false;
-        int num = ((Ref) node).n;
-        if (!seen.add(num)) return false;
-        Indirect io = p.objects.get(num);
-        if (io == null || !(io.value instanceof Dict)) return false;
-        Dict d = (Dict) io.value;
-        Obj kids = PdfRotate.resolve(p, d.map.get("/Kids"));
-        if (kids instanceof Arr && !Parser.isType(d, "/Page")) {
-            l.path.add(num);
-            l.chain.add(d);
-            List<Obj> items = ((Arr) kids).items;
-            for (int k = items.size() - 1; k >= 0; k--) if (find(p, items.get(k), l, seen)) return true;
-            l.path.remove(l.path.size() - 1);
-            l.chain.remove(l.chain.size() - 1);
-            return false;
-        }
-        l.leaf = num;
-        l.chain.add(d);
-        return true;
-    }
-
-    private static int countPages(Parser p) {
-        Dict catalog = PdfRotate.dict(p, p.trailer.map.get("/Root"));
-        int[] n = {0};
-        if (catalog != null) count(p, catalog.map.get("/Pages"), n, new HashSet<>());
-        return n[0];
-    }
-
-    private static void count(Parser p, Obj node, int[] n, HashSet<Integer> seen) {
-        if (!(node instanceof Ref) || !seen.add(((Ref) node).n)) return;
-        Indirect io = p.objects.get(((Ref) node).n);
-        if (io == null || !(io.value instanceof Dict)) return;
-        Dict d = (Dict) io.value;
-        Obj kids = PdfRotate.resolve(p, d.map.get("/Kids"));
-        if (kids instanceof Arr && !Parser.isType(d, "/Page")) {
-            for (Obj k : ((Arr) kids).items) count(p, k, n, seen);
-        } else n[0]++;
-    }
-
-    private interface KidsEdit { void apply(List<Obj> kids); }
 
     /** A copy of [o] in [changed] (the one already there when it was edited before), to change. */
     private static Indirect editable(Indirect o, TreeMap<Integer, Indirect> changed) {
@@ -216,36 +286,6 @@ public final class PdfPages {
         } else c.value = o.value;
         changed.put(o.num, c);
         return c;
-    }
-
-    /** Edits the /Kids of [node], held in the node or in an array object of its own. */
-    private static void editKids(Parser p, Indirect node, TreeMap<Integer, Indirect> changed, KidsEdit edit) throws IOException {
-        Dict d = (Dict) editable(node, changed).value;
-        Obj kids = d.map.get("/Kids");
-        if (kids instanceof Ref) {
-            Indirect ko = p.objects.get(((Ref) kids).n);
-            if (ko == null || !(ko.value instanceof Arr)) throw new IOException("page tree unreadable");
-            edit.apply(((Arr) editable(ko, changed).value).items);
-        } else if (kids instanceof Arr) {
-            Arr a = new Arr();
-            a.items.addAll(((Arr) kids).items);
-            edit.apply(a.items);
-            d.map.put("/Kids", a);
-        } else throw new IOException("page tree unreadable");
-    }
-
-    /** Adds [delta] to /Count on every node in [path]. */
-    private static void recount(Parser p, List<Integer> path, TreeMap<Integer, Indirect> changed, int delta) {
-        for (int num : path) {
-            Indirect io = p.objects.get(num);
-            Dict d = (Dict) editable(io, changed).value;
-            Obj c = PdfRotate.resolve(p, d.map.get("/Count"));
-            int n = 0;
-            if (c instanceof Num) {
-                try { n = (int) Math.round(Double.parseDouble(((Num) c).raw)); } catch (NumberFormatException ignored) {}
-            }
-            d.map.put("/Count", new Num(Integer.toString(Math.max(0, n + delta))));
-        }
     }
 
     private static Arr arr(float[] v) {

@@ -150,12 +150,6 @@ fun Txt(
     overflow = TextOverflow.Ellipsis,
 )
 
-/** A change to the pages, undoable from the "…" menu: a page turned, or a blank page added at the end. */
-private sealed interface PageOp {
-    data class Turn(val page: Int, val delta: Int) : PageOp
-    data object Add : PageOp
-}
-
 private sealed interface Load {
     data object Loading : Load
     data class NeedPassword(val wrong: Boolean) : Load
@@ -868,83 +862,55 @@ private fun Reader(
         barPhase = 0
     }
 
-    // ---- page edits (turning, a blank page at the end): written into the PDF at the next save, with their own undo/redo ----
-    val pageUndo = remember(doc) { mutableStateListOf<PageOp>() }
-    val pageRedo = remember(doc) { mutableStateListOf<PageOp>() }
-    var rotating by remember { mutableStateOf(false) }
+    // ---- 管理页面: the pages as cards to move, turn, copy, delete (see PageBoard) ----
+    val pageThumbs = remember(doc) { PageThumbs() }
+    var pagesOpen by remember { mutableStateOf(false) }
+    // new markup: the older copies of the pages would not have it
+    LaunchedEffect(ink.dirty) { if (ink.dirty) doc.clearPageHistory() }
 
-    /** Does [op] ([back]: its undo), then [onDone]. */
-    fun applyPageOp(op: PageOp, back: Boolean, onDone: () -> Unit) {
-        if (rotating) return
-        suspend fun turn(page: Int, delta: Int) {
-            doc.rotate(context, mapOf(page to delta))
-            // saved markup still drawn by us would show the old orientation
-            ink.strokes.removeAll { it.page == page && it.savedGen != 0 }
-            doc.ocr = doc.ocr - page
-            selector.clear()
-            state.updateSizes(page, doc.pageSizes(page, page + 1))
-        }
-        suspend fun add() {
-            doc.appendPage(context)
-            val last = doc.pageCount - 1
-            val sz = doc.pageSizes(last, last + 1)
-            state.addPage(sz[0], sz[1])
-            scrollToPage(last)
-        }
-        suspend fun remove() {
-            val last = doc.pageCount - 1
-            doc.removeLastPage(context)
-            ink.strokes.removeAll { it.page == last }
-            ink.loadedPages.remove(last)
-            doc.ocr = doc.ocr - last
-            selector.clear()
-            state.removeLastPage()
-        }
-        fun run() {
-            rotating = true
-            scope.launch {
-                try {
-                    when (op) {
-                        is PageOp.Turn -> turn(op.page, if (back) -op.delta else op.delta)
-                        PageOp.Add -> if (back) remove() else add()
-                    }
-                    doc.editGen += 1
-                    if (search.query.isNotBlank()) search.run(search.query, state.currentPage) { }
-                    onDone()
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    val msg = e.message ?: e.javaClass.simpleName
-                    toast(context.getString(if (op is PageOp.Turn) R.string.rotate_failed else R.string.pages_failed, msg))
-                } finally {
-                    rotating = false
-                }
-            }
-        }
-        // A new page at the end leaves the others as they are: markup mode stays on. Otherwise the
-        // markup is written in first, so it turns with the page (or goes with it).
-        if (op == PageOp.Add && !back) run()
-        else if (ink.active || ink.dirty) {
-            commit {
-                if (ink.active) {
-                    colorOpen = false; widthOpen = false; selColorOpen = false; plusOpen = false
-                    ink.active = false
-                }
-                run()
-            }
-        } else run()
+    /**
+     * All markup into the open document (not into the file yet), so it is part of its page and
+     * goes wherever the page goes. The file changes at the next save, as with any page edit.
+     */
+    suspend fun flushInk() {
+        val list = ink.pending()
+        val changed = ink.dirty
+        doc.putBackInk(list)
+        val g = doc.editGen + 1
+        ink.markSaved(list, g)
+        // drawn by us until the page shows them: the pages are about to move
+        ink.strokes.clear()
+        doc.editGen = g
+        if (changed) doc.pagesDirty = true
     }
 
-    fun doPageOp(op: PageOp) = applyPageOp(op, back = false) { pageUndo += op; pageRedo.clear() }
-
-    fun undoPageOp() {
-        val op = pageUndo.lastOrNull() ?: return
-        applyPageOp(op, back = true) { pageUndo.removeAt(pageUndo.lastIndex); pageRedo += op }
+    fun openPages() {
+        menuOpen = false
+        scope.launch {
+            if (ink.active) {
+                colorOpen = false; widthOpen = false; selColorOpen = false; plusOpen = false
+                ink.active = false
+            }
+            selector.clear()
+            runCatching { flushInk() }.onFailure {
+                toast(context.getString(R.string.markup_save_failed, it.message ?: it.javaClass.simpleName))
+                return@launch
+            }
+            val ids = doc.pageIds
+            if (ids != null && ids.size == doc.pageCount) pageThumbs.set(ids) else pageThumbs.reset(doc.pageCount)
+            pagesOpen = true
+        }
     }
 
-    fun redoPageOp() {
-        val op = pageRedo.lastOrNull() ?: return
-        applyPageOp(op, back = false) { pageRedo.removeAt(pageRedo.lastIndex); pageUndo += op }
+    /** The pages changed: lay them out again, with [focus] (or the page that was there) at the top. */
+    suspend fun pagesEdited(focus: Int?) {
+        selector.clear()
+        if (search.query.isNotBlank()) search.clear()
+        ink.strokes.clear()
+        val n = doc.pageCount
+        val at = (focus ?: state.currentPage).coerceIn(0, n - 1)
+        state.setPages(doc.pageSizes(0, n), at)
+        doc.editGen += 1
     }
 
     // Leaving the app (home, recents): save quietly so nothing is lost if the process dies.
@@ -1269,18 +1235,9 @@ private fun Reader(
                         .graphicsLayer { alpha = ((menuAnim.value - 0.45f) / 0.4f).coerceIn(0f, 1f) }
                         .padding(vertical = 6.dp),
                 ) {
-                    if (!ink.active && (pageUndo.isNotEmpty() || pageRedo.isNotEmpty())) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
-                            MenuHalf(style, Glyphs.Undo, stringResource(R.string.undo), pageUndo.isNotEmpty() && !rotating, Modifier.weight(1f), ::undoPageOp)
-                            MenuHalf(style, Glyphs.Redo, stringResource(R.string.redo), pageRedo.isNotEmpty() && !rotating, Modifier.weight(1f), ::redoPageOp)
-                        }
-                        MenuDivider(style)
-                    }
                     MenuRow(style, Glyphs.Contrast, stringResource(R.string.dark_background), checked = dark) { toggleDark() }
                     MenuDivider(style)
-                    MenuRow(style, Glyphs.RotateLeft, stringResource(R.string.rotate_left)) { doPageOp(PageOp.Turn(state.currentPage, -90)) }
-                    MenuRow(style, Glyphs.RotateRight, stringResource(R.string.rotate_right)) { doPageOp(PageOp.Turn(state.currentPage, 90)) }
-                    MenuRow(style, Glyphs.AddPage, stringResource(R.string.add_page), enabled = !rotating) { menuOpen = false; doPageOp(PageOp.Add) }
+                    MenuRow(style, Glyphs.Pages, stringResource(R.string.manage_pages)) { openPages() }
                     MenuDivider(style)
                     MenuRow(style, Glyphs.GoTo, stringResource(R.string.go_to_page_menu)) { menuOpen = false; gotoOpen = true }
                     MenuRow(style, Glyphs.Search, stringResource(R.string.search)) { menuOpen = false; searchOpen = true }
@@ -1653,6 +1610,22 @@ private fun Reader(
                 onCancel = { gotoOpen = false },
             )
         }
+
+        // ---- 管理页面 ----
+        if (pagesOpen) {
+            PageBoard(
+                doc, pageThumbs, style,
+                statusTop = with(density) { topInset.toDp() },
+                navBottom = with(density) { bottomInset.toDp() },
+                ratioOf = { i -> if (i in 0 until state.pageCount) state.ptsW(i) / state.ptsH(i).coerceAtLeast(1f) else 0.707f },
+                onEdited = { pagesEdited(it) },
+                onOpen = { i ->
+                    pagesOpen = false
+                    state.setOffsets(0f, state.offsetForPage(i))
+                },
+                onClose = { pagesOpen = false },
+            )
+        }
     }
 }
 }
@@ -1735,7 +1708,7 @@ private fun MenuHalf(
 }
 
 @Composable
-private fun MenuDivider(style: GlassStyle) {
+internal fun MenuDivider(style: GlassStyle) {
     Box(
         Modifier
             .fillMaxWidth()

@@ -56,14 +56,14 @@ class PdfDoc private constructor(
     @Volatile
     private var closed = false
 
-    /** Grows (and shrinks back) with [appendPage] / [removeLastPage]: pages are only ever added or taken at the end. */
+    /** Changes with the page edits ([arrange], undo, redo). */
     var pageCount by mutableIntStateOf(renderer.pageCount)
         private set
 
     /** Bumped whenever the document content changes (annotations written): pages must re-render. */
     var editGen by mutableIntStateOf(0)
 
-    /** Pages were turned, added or taken away since the last save: the open copy differs from the file (see [rotate]). */
+    /** The pages were edited since the last save: the open copy differs from the file (see [arrange]). */
     var pagesDirty by mutableStateOf(false)
 
     /**
@@ -88,7 +88,7 @@ class PdfDoc private constructor(
         else floatArrayOf(0f, 0f, 0f)
     }
 
-    /** Working copy in the cache that the renderer reads after a rotation (until the next save). */
+    /** Working copy in the cache that the renderer reads after a page edit (until the next save). */
     private var workFile: File? = null
     private var workSeq = 0
 
@@ -258,8 +258,7 @@ class PdfDoc private constructor(
             pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
             renderer = openRenderer(pfd, password)
             fileUri = Uri.fromFile(tmp)
-            workFile?.delete()
-            workFile = null
+            dropWork()
             geometryRead = false
             throw e
         }
@@ -269,41 +268,118 @@ class PdfDoc private constructor(
         geometryRead = false
         applied.clear()
         tmp.delete()
-        workFile?.delete()
-        workFile = null
+        dropWork()
         withContext(Dispatchers.Main) { pagesDirty = false }
     }
 
+    // ---- page edits (管理页面) ----
+
+    /** One state of the pages: a working copy of its own, and what goes with it. */
+    private class PageStep(val file: File, val ocr: Map<Int, OcrPage>, val ids: List<Long>)
+
     /**
-     * Turns pages ([deltas]: page → degrees, multiples of 90). The open document (with any markup
-     * already in it) is written out, /Rotate is set on the pages as an incremental update, and the
-     * renderer reopens on that copy; the original file changes at the next save.
+     * The states the page edits went through, oldest first; [stepAt] is the one open. Undo and redo
+     * just reopen another one: nothing is worked out backwards. Cleared when the markup changes
+     * (the older copies would not have it), see [clearPageHistory].
      */
-    suspend fun rotate(context: Context, deltas: Map<Int, Int>) = rewrite(context) { PdfRotate.rotate(it, deltas) }
+    private val steps = ArrayList<PageStep>()
+    private var stepAt = -1
+    var canUndoPages by mutableStateOf(false)
+        private set
+    var canRedoPages by mutableStateOf(false)
+        private set
 
-    /** Adds a blank page after the last one, like the last one in size (see [PdfPages.appendBlank]); saved as [rotate] is. */
-    suspend fun appendPage(context: Context) = rewrite(context) { PdfPages.appendBlank(it) }
+    /** The page board's ids for the pages as they are now, while there is a history; else null. */
+    val pageIds: List<Long>? get() = steps.getOrNull(stepAt)?.ids
 
-    /** Takes the last page away again (undoing [appendPage]); its markup goes with it. */
-    suspend fun removeLastPage(context: Context) = rewrite(context) { PdfPages.removeLast(it) }
-
-    /** Writes the open document out, changes its bytes with [edit] and reopens on the result (a working copy until the next save). */
-    private suspend fun rewrite(context: Context, edit: (ByteArray) -> ByteArray) = withContext(dispatcher) {
+    /**
+     * Puts the pages in a new order (see [PdfPages.arrange] for [src], [turn], [like]); [ids] and
+     * [newOcr] go with the result, [oldIds] with the pages as they were (the first step). The open
+     * document, with whatever markup is in it, is the starting point.
+     */
+    suspend fun arrange(
+        context: Context, src: IntArray, turn: IntArray, like: IntArray,
+        oldIds: List<Long>, ids: List<Long>, newOcr: Map<Int, OcrPage>,
+    ) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
-        val src = File(context.cacheDir, "rewrite-src.pdf")
+        val base = newWork(context)
         ParcelFileDescriptor.open(
-            src,
+            base,
             ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE,
         ).use { renderer.write(it, false) }
-        val bytes = try { edit(src.readBytes()) } finally { src.delete() }
-        val f = File(context.cacheDir, "work-${++workSeq}.pdf")
+        val bytes = try {
+            PdfPages.arrange(base.readBytes(), src, turn, like)
+        } catch (e: Exception) {
+            base.delete()
+            throw e
+        }
+        if (steps.isEmpty()) {
+            steps += PageStep(base, ocr, oldIds)
+            stepAt = 0
+        } else base.delete()
+        val f = newWork(context)
         f.writeBytes(bytes)
+        try {
+            switchTo(f)
+        } catch (e: Exception) {
+            f.delete()
+            throw e
+        }
+        while (steps.size > stepAt + 1) steps.removeAt(steps.lastIndex).file.takeIf { it != workFile }?.delete()
+        steps += PageStep(f, newOcr, ids)
+        stepAt = steps.lastIndex
+        ocr = newOcr
+        updateSteps()
+    }
+
+    /** Back to the pages as they were before the last edit. */
+    suspend fun undoPages() = goToStep(-1)
+
+    suspend fun redoPages() = goToStep(1)
+
+    private suspend fun goToStep(d: Int) = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        val to = stepAt + d
+        if (to !in steps.indices) return@withContext
+        switchTo(steps[to].file)
+        stepAt = to
+        ocr = steps[to].ocr
+        updateSteps()
+    }
+
+    /** Forgets the page history (keeps the copy that is open). */
+    suspend fun clearPageHistory() = withContext(dispatcher) {
+        steps.forEach { if (it.file != workFile) it.file.delete() }
+        steps.clear()
+        stepAt = -1
+        updateSteps()
+    }
+
+    private suspend fun updateSteps() {
+        val u = stepAt > 0
+        val r = stepAt in 0 until steps.lastIndex
+        withContext(Dispatchers.Main) {
+            canUndoPages = u
+            canRedoPages = r
+        }
+    }
+
+    private fun newWork(context: Context) = File(context.cacheDir, "work-${++workSeq}.pdf")
+
+    /** The working copy, unless the page history still needs it. */
+    private fun dropWork() {
+        val w = workFile ?: return
+        if (steps.none { it.file == w }) w.delete()
+        workFile = null
+    }
+
+    /** The renderer reads [f] from now on (until the next save); the file itself changes at the next save. */
+    private suspend fun switchTo(f: File) {
         val nextPfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
         val next = try {
             openRenderer(nextPfd, password)
         } catch (e: Exception) {
             runCatching { nextPfd.close() }
-            f.delete()
             throw e
         }
         runCatching { renderer.close() }
@@ -311,11 +387,10 @@ class PdfDoc private constructor(
         pfd = nextPfd
         renderer = next
         geometryRead = false
-        workFile?.delete()
+        if (workFile != f) dropWork()
         workFile = f
+        drawnByUs.clear()
         val n = next.pageCount
-        // a page taken away must not keep its cached markup
-        drawnByUs.keys.removeAll { it >= n }
         withContext(Dispatchers.Main) {
             pageCount = n
             pagesDirty = true
@@ -610,6 +685,7 @@ class PdfDoc private constructor(
             runCatching { renderer.close() }
             runCatching { pfd.close() }
             workFile?.delete()
+            steps.forEach { it.file.delete() }
         }
         executor.shutdown()
     }

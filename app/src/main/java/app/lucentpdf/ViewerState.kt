@@ -18,7 +18,7 @@ import kotlin.math.min
 @Stable
 class ViewerState(initialPageCount: Int, firstPageW: Float, firstPageH: Float) {
 
-    /** Pages are only ever added or taken away at the end (see [addPage] / [removeLastPage]). */
+    /** Changes when the pages are edited (see [setPages]). */
     var pageCount by mutableIntStateOf(initialPageCount); private set
 
     // Page sizes in PDF points (w,h pairs). Unknown pages borrow the first page's size until loaded.
@@ -91,11 +91,14 @@ class ViewerState(initialPageCount: Int, firstPageW: Float, firstPageH: Float) {
         }
     }
 
-    /** A page of [w] × [h] points added after the last one. Keeps the visible page where it is. */
-    fun addPage(w: Float, h: Float) = resize(pageCount + 1) { it[pageCount * 2] = w; it[pageCount * 2 + 1] = h }
-
-    /** The last page taken away again. */
-    fun removeLastPage() { if (pageCount > 1) resize(pageCount - 1) { } }
+    /**
+     * The pages changed (管理页面): [data] holds every page's size (w,h pairs), [page] is shown at
+     * the top afterwards.
+     */
+    fun setPages(data: FloatArray, page: Int) {
+        resize(data.size / 2) { data.copyInto(it) }
+        if (isReady) restoreAnchor(Anchor(page.coerceIn(0, pageCount - 1), 0f))
+    }
 
     private fun resize(n: Int, fill: (FloatArray) -> Unit) {
         val anchor = if (isReady) anchor() else null

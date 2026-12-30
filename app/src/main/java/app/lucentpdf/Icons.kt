@@ -345,6 +345,16 @@ object Glyphs {
         }
     }
 
+    /** Four pages in a grid: 管理页面. */
+    val Pages = icon("pages") {
+        stroke(1.8f) {
+            moveTo(4.5f, 4f); lineTo(10.5f, 4f); lineTo(10.5f, 11f); lineTo(4.5f, 11f); close()
+            moveTo(13.5f, 4f); lineTo(19.5f, 4f); lineTo(19.5f, 11f); lineTo(13.5f, 11f); close()
+            moveTo(4.5f, 13f); lineTo(10.5f, 13f); lineTo(10.5f, 20f); lineTo(4.5f, 20f); close()
+            moveTo(13.5f, 13f); lineTo(19.5f, 13f); lineTo(19.5f, 20f); lineTo(13.5f, 20f); close()
+        }
+    }
+
     /** A page with a plus at its lower right: a new page, a new document. */
     val AddPage = icon("addpage") {
         stroke(1.8f) {

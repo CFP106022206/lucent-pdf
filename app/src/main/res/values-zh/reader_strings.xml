@@ -54,9 +54,6 @@
     <string name="undo">撤销</string>
     <string name="redo">重做</string>
     <string name="dark_background">深色背景</string>
-    <string name="rotate_left">本页向左旋转</string>
-    <string name="rotate_right">本页向右旋转</string>
-    <string name="add_page">添加空白页</string>
     <string name="go_to_page_menu">前往页面…</string>
     <string name="recognize_text">识别文字</string>
     <string name="stop_recognizing">停止识别</string>
@@ -102,7 +99,6 @@
     <string name="markup_file_suffix">_标注</string>
     <string name="protected_file_suffix">_加密</string>
     <string name="rename_failed">无法重命名：%1$s</string>
-    <string name="rotate_failed">无法旋转：%1$s</string>
     <string name="pages_failed">无法更改页面：%1$s</string>
 
     <string name="search_placeholder">在文档中搜索</string>
@@ -165,4 +161,20 @@
     <string name="delete_file">删除文件</string>
     <string name="delete_message">「%1$s」将从存储中删除，无法恢复。</string>
     <string name="copy_file_name">%1$s 副本.pdf</string>
+
+    <!-- 管理页面 -->
+    <string name="manage_pages">管理页面</string>
+    <string name="select">选择</string>
+    <string name="pages_done">完成</string>
+    <string name="select_pages">选择页面</string>
+    <plurals name="pages_selected">
+        <item quantity="one">已选择 %d 页</item>
+        <item quantity="other">已选择 %d 页</item>
+    </plurals>
+    <string name="deselect_all">全部取消</string>
+    <string name="page_duplicate">复制</string>
+    <string name="page_rotate_left">向左旋转</string>
+    <string name="page_rotate_right">向右旋转</string>
+    <string name="keep_one_page">至少要留下一页</string>
+    <string name="cant_copy_encrypted">这份加密文件里带标注的页面无法复制</string>
 </resources>

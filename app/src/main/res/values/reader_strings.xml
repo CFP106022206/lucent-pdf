@@ -63,9 +63,6 @@
     <string name="undo">Undo</string>
     <string name="redo">Redo</string>
     <string name="dark_background">Dark Background</string>
-    <string name="rotate_left">Rotate Page Left</string>
-    <string name="rotate_right">Rotate Page Right</string>
-    <string name="add_page">Add Blank Page</string>
     <string name="go_to_page_menu">Go to Page…</string>
     <string name="recognize_text">Recognize Text</string>
     <string name="stop_recognizing">Stop Recognizing</string>
@@ -116,7 +113,6 @@
     <string name="markup_file_suffix">_markup</string>
     <string name="protected_file_suffix">_encrypted</string>
     <string name="rename_failed">Couldn’t rename: %1$s</string>
-    <string name="rotate_failed">Couldn’t rotate: %1$s</string>
     <string name="pages_failed">Couldn’t change the pages: %1$s</string>
 
     <!-- search -->
@@ -185,4 +181,20 @@
     <string name="delete_file">Delete File</string>
     <string name="delete_message">“%1$s” will be deleted from storage. This can’t be undone.</string>
     <string name="copy_file_name">%1$s copy.pdf</string>
+
+    <!-- 管理页面 -->
+    <string name="manage_pages">Manage Pages</string>
+    <string name="select">Select</string>
+    <string name="pages_done">Done</string>
+    <string name="select_pages">Select Pages</string>
+    <plurals name="pages_selected">
+        <item quantity="one">%d Selected</item>
+        <item quantity="other">%d Selected</item>
+    </plurals>
+    <string name="deselect_all">Deselect All</string>
+    <string name="page_duplicate">Duplicate</string>
+    <string name="page_rotate_left">Rotate Left</string>
+    <string name="page_rotate_right">Rotate Right</string>
+    <string name="keep_one_page">At least one page has to stay</string>
+    <string name="cant_copy_encrypted">Pages with markup can’t be duplicated in this encrypted file</string>
 </resources>
