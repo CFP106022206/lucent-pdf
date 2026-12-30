@@ -41,13 +41,13 @@ class ContentSampler {
 
     /** Displayed luminance at a doc point (after 深色背景's filter where it applies). */
     private fun sample(dx: Float, dy: Float, s: ViewerState): Float {
-        val gap = if (dark) 0f else 0.86f // gap colour: black, or 0xDCDCE0
+        val gap = if (dark) 0.11f else 0.86f // gap colour: ReaderGapDark, ReaderGapLight
         if (dy < 0f || dy > s.docH || dx < s.margin || dx > s.margin + s.pageW) return gap
         val p = s.pageAtDocY(dy)
         val top = s.tops[p]
         if (dy < top || dy > top + s.heights[p]) return gap
         val inverted = dark && darkPages[p] != true
-        val img = cache[p] ?: return if (dark) 0.09f else 1f // blank page placeholder
+        val img = cache[p] ?: return if (dark) 0f else 1f // blank page placeholder
         val bmp = img.asAndroidBitmap()
         val bx = ((dx - s.margin) / s.pageW * bmp.width).toInt().coerceIn(0, bmp.width - 1)
         val by = ((dy - top) / s.heights[p] * bmp.height).toInt().coerceIn(0, bmp.height - 1)

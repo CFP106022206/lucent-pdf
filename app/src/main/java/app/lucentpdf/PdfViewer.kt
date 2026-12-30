@@ -101,6 +101,13 @@ val DarkMatrix: FloatArray = run {
 
 val DarkPageFilter: ColorFilter = ColorFilter.colorMatrix(ColorMatrix(DarkMatrix))
 
+/**
+ * Round the pages: a light grey under white pages, and with 深色背景 a dark grey (iOS's dark
+ * grouped grey) rather than black, so the pages, black now, still stand out from it.
+ */
+val ReaderGapLight = Color(0xFFDCDCE0)
+val ReaderGapDark = Color(0xFF1C1C1E)
+
 @Composable
 fun PdfViewer(
     doc: PdfDoc,
@@ -218,8 +225,8 @@ fun PdfViewer(
         }
     }
 
-    val bg = if (dark) Color.Black else Color(0xFFDCDCE0)
-    val blankPage = if (dark) Color(0xFF161616) else Color.White
+    val bg = if (dark) ReaderGapDark else ReaderGapLight
+    val blankPage = if (dark) Color.Black else Color.White
     val hl = if (dark) Color(0x66FFD60A) else Color(0x66FFCC00)
     val hlCurrent = if (dark) Color(0xAAFF9F0A) else Color(0x99FF9500)
     // pages dark of themselves stay as they are (see PdfDoc.darkPages)

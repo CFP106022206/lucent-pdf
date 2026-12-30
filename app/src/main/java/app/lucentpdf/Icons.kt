@@ -43,6 +43,44 @@ object Glyphs {
         close()
     }
 
+    /** The gear's outline: per tooth its root, tip, tip, root corners (radius, angle) as x, y, isTip. */
+    private fun gearPoints(): List<Triple<Float, Float, Boolean>> {
+        val out = ArrayList<Triple<Float, Float, Boolean>>()
+        for (k in 0 until 8) {
+            val th = k * 45.0 - 90.0
+            for ((rad, da) in listOf(7.3 to -16.0, 9.6 to -10.0, 9.6 to 10.0, 7.3 to 16.0)) {
+                val a = Math.toRadians(th + da)
+                out += Triple((12 + rad * kotlin.math.cos(a)).toFloat(), (12 + rad * kotlin.math.sin(a)).toFloat(), rad > 8.0)
+            }
+        }
+        return out
+    }
+
+    /** A closed polygon with each corner cut back by [tip] / [root] along its edges and rounded. */
+    private fun PathBuilder.roundedPolygon(pts: List<Triple<Float, Float, Boolean>>, tip: Float, root: Float) {
+        val m = pts.size
+        fun cut(i: Int): Pair<FloatArray, FloatArray> {
+            val (x0, y0) = pts[(i - 1 + m) % m]
+            val (x1, y1, isTip) = pts[i]
+            val (x2, y2) = pts[(i + 1) % m]
+            val r = if (isTip) tip else root
+            val d01 = kotlin.math.hypot(x1 - x0, y1 - y0)
+            val d12 = kotlin.math.hypot(x2 - x1, y2 - y1)
+            val t0 = minOf(r / d01, 0.5f)
+            val t1 = minOf(r / d12, 0.5f)
+            return floatArrayOf(x1 + (x0 - x1) * t0, y1 + (y0 - y1) * t0) to floatArrayOf(x1 + (x2 - x1) * t1, y1 + (y2 - y1) * t1)
+        }
+        val start = cut(0).second
+        moveTo(start[0], start[1])
+        for (k in 1..m) {
+            val i = k % m
+            val (a, b) = cut(i)
+            lineTo(a[0], a[1])
+            quadTo(pts[i].first, pts[i].second, b[0], b[1])
+        }
+        close()
+    }
+
     private fun PathBuilder.circle(cx: Float, cy: Float, r: Float) {
         moveTo(cx - r, cy)
         arcToRelative(r, r, 0f, true, true, 2 * r, 0f)
@@ -54,21 +92,14 @@ object Glyphs {
 
     val Forward = icon("forward") { stroke(2.2f) { moveTo(9f, 4.5f); lineTo(16.5f, 12f); lineTo(9f, 19.5f) } }
 
-    /** Gear: settings. Eight teeth around a ring. */
+    /**
+     * Gear: settings. Eight teeth, narrower at the tip than at the root, every corner rounded (as
+     * the folder and the new-page icons), round a hole.
+     */
     val Gear = icon("gear") {
         stroke(1.8f) {
-            val n = 8
-            for (i in 0 until n * 2) {
-                val a0 = Math.PI * 2 * i / (n * 2) - Math.PI / 2
-                val r = if (i % 2 == 0) 9.2f else 7.2f
-                val a1 = a0 + Math.PI * 2 / (n * 2)
-                val x0 = 12f + r * kotlin.math.cos(a0).toFloat(); val y0 = 12f + r * kotlin.math.sin(a0).toFloat()
-                val x1 = 12f + r * kotlin.math.cos(a1).toFloat(); val y1 = 12f + r * kotlin.math.sin(a1).toFloat()
-                if (i == 0) moveTo(x0, y0) else lineTo(x0, y0)
-                lineTo(x1, y1)
-            }
-            close()
-            circle(12f, 12f, 3.2f)
+            roundedPolygon(gearPoints(), tip = 1.1f, root = 0.9f)
+            circle(12f, 12f, 4f)
         }
     }
 

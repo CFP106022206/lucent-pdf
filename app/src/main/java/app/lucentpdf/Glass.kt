@@ -341,6 +341,36 @@ fun Modifier.glassPanel(
     onDrawSurface = { drawRect(style.panelTint) },
 )
 
+/**
+ * Glass for a big card over the page (文件信息): any page can be behind a card full of text, so
+ * it is blurred more than a menu's and the tint is a little denser, still letting the page show
+ * through (more so with 通透). The same as the browser's cards over a web page (its glassCard).
+ */
+fun Modifier.glassCard(
+    backdrop: LayerBackdrop,
+    style: GlassStyle,
+    shape: Shape,
+    layer: (androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit)? = null,
+): Modifier = drawBackdrop(
+    backdrop = backdrop,
+    shape = { shape },
+    effects = {
+        vibrancy()
+        blur(12.dp.toPx())
+        lens(16.dp.toPx(), 36.dp.toPx(), depthEffect = false, chromaticAberration = true)
+    },
+    highlight = { PanelHighlight },
+    shadow = { Shadow(radius = 28.dp, color = Color.Black.copy(alpha = if (style.dark) 0.45f else 0.18f)) },
+    layerBlock = layer,
+    onDrawSurface = { drawRect(cardTint(style)) },
+)
+
+/** [glassCard]'s tint: 通透 50% → ~62%, 易读 89% → ~92% (as the browser's). */
+fun cardTint(style: GlassStyle): Color {
+    val t = style.panelTint
+    return t.copy(alpha = t.alpha + (1f - t.alpha) * 0.25f)
+}
+
 fun panelShape(radius: Dp = 28.dp): Shape = RoundedRectangle(radius)
 
 /**

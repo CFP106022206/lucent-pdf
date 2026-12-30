@@ -81,7 +81,10 @@ import com.kyant.shapes.RoundedRectangle
 internal class PageThumbs {
     val ids = mutableStateListOf<Long>()
     private var next = 0L
-    val cache = android.util.LruCache<Long, ImageBitmap>(160)
+    /** Thumbnails by id, up to about 48 MB of pixels (some 70 pages at a phone's card size). */
+    val cache = object : android.util.LruCache<Long, ImageBitmap>(48 * 1024 * 1024) {
+        override fun sizeOf(key: Long, value: ImageBitmap) = value.width * value.height * 4
+    }
     /** The pictures in [cache] were made for dark pages (深色背景). */
     var dark = false
 
@@ -101,7 +104,6 @@ internal class PageThumbs {
     }
 }
 
-private const val ThumbWidth = 240
 
 /**
  * 管理页面: every page as a card, three to a row, as the browser's tab overview shows tabs. Tap a
@@ -138,6 +140,9 @@ internal fun PageBoard(
     val scope = rememberCoroutineScope()
     val backdrop = rememberLayerBackdrop()
     val grid = rememberLazyGridState()
+    // a card's width in pixels: three columns between 14 dp margins, 6 dp apart
+    val screenW = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
+    val thumbW = with(density) { ((screenW - (14 + 14 + 6 + 6).dp.toPx()) / 3f).roundToInt() }.coerceIn(120, 900)
     val drag = remember(grid) { GridDrag(grid, scope) }
     // the order shown: the pages as they are, or as a drag has them so far
     val order = remember { mutableStateListOf<Long>().apply { addAll(thumbs.ids) } }
@@ -351,7 +356,7 @@ internal fun PageBoard(
                     val key = id.toString()
                     androidx.compose.runtime.DisposableEffect(key) { onDispose { drag.forget(key) } }
                     PageCard(
-                        doc, thumbs, id, i, ratioOf, style, darkPages,
+                        doc, thumbs, id, i, ratioOf, style, darkPages, thumbW,
                         checked = if (selecting) id in chosen else null,
                         modifier = drag.track(key)
                             .then(
@@ -451,7 +456,7 @@ internal fun PageBoard(
             // a little to one side (towards the middle of the screen): centred, its edges would
             // line up with the thumbnails' and the glass would show little of them
             val side = if (a.center.x > rootSize.width * 0.6f) -1f else 1f
-            val shift = with(density) { 22.dp.toPx() } * side
+            val shift = with(density) { 44.dp.toPx() } * side
             val x = (a.center.x - menuW / 2f + shift).coerceIn(gap * 2, rootSize.width - menuW - gap * 2)
             val y = if (below) a.bottom + gap else (a.top - gap - menuH).coerceAtLeast(with(density) { statusTop.toPx() })
             fun act(run: () -> Unit) { menuFor = null; run() }
@@ -495,6 +500,8 @@ private fun PageCard(
     ratioOf: (Int) -> Float,
     style: GlassStyle,
     darkPages: Boolean,
+    /** Pixels across a card: the thumbnail is rendered that wide, so it is sharp. */
+    thumbW: Int,
     checked: Boolean?,
     modifier: Modifier,
     onTap: () -> Unit,
@@ -505,7 +512,7 @@ private fun PageCard(
         if (i < 0) return@produceState
         value = runCatching {
             val sz = doc.pageSizes(i, i + 1)
-            val w = ThumbWidth
+            val w = thumbW
             val h = (w * sz[1] / sz[0].coerceAtLeast(1f)).roundToInt().coerceIn(40, w * 3)
             doc.renderFull(i, w, h, withInk = true, dark = darkPages).asImageBitmap()
         }.getOrNull()?.also { thumbs.cache.put(id, it) }

@@ -194,7 +194,7 @@ fun ReaderScreen(uri: Uri, prefs: Prefs, onBack: () -> Unit, onOpenOther: () -> 
         }
         is Load.NeedPassword -> PasswordScreen(basics.name, l.wrong, onBack) { password = it }
         is Load.Failed -> MessageScreen(stringResource(R.string.cant_open_file), l.message, onBack)
-        Load.Loading -> Box(Modifier.fillMaxSize().background(if (prefs.dark) Color.Black else Color(0xFFDCDCE0)))
+        Load.Loading -> Box(Modifier.fillMaxSize().background(if (prefs.dark) ReaderGapDark else ReaderGapLight))
     }
 }
 
@@ -1053,7 +1053,7 @@ private fun Reader(
 
         // frosted status bar: the pages scroll under it (fades with the system bars)
         StatusBarGlass(
-            backdrop, if (dark) Color.Black else Color(0xFFDCDCE0), chrome || searchOpen,
+            backdrop, if (dark) ReaderGapDark else ReaderGapLight, chrome || searchOpen,
             Modifier.align(Alignment.TopCenter),
         )
 
@@ -1894,7 +1894,7 @@ private fun InfoSheet(
         modifier
             .fillMaxWidth()
             .heightIn(max = 560.dp)
-            .glassPanel(backdrop, style, panelShape(30.dp)) {
+            .glassCard(backdrop, style, panelShape(30.dp)) {
                 val v = p()
                 alpha = v.coerceIn(0f, 1f)
                 translationY = (1f - v) * 80.dp.toPx()
