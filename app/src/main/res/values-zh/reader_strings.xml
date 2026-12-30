@@ -54,6 +54,8 @@
     <string name="undo">撤销</string>
     <string name="redo">重做</string>
     <string name="dark_background">深色背景</string>
+    <string name="background_light">背景：浅色</string>
+    <string name="background_dark">背景：深色</string>
     <string name="go_to_page_menu">前往页面…</string>
     <string name="recognize_text">识别文字</string>
     <string name="stop_recognizing">停止识别</string>
@@ -103,8 +105,8 @@
     <string name="pages_no_space">存储空间不足，无法更改页面。页面未作任何改动。</string>
     <string name="pages_no_undo_space">存储空间快满了：已完成，但这次改动不能撤销</string>
     <string name="pages_no_memory">文件太大，这台设备的内存不足以更改页面。页面未作任何改动。</string>
-    <string name="reader_save_copy">另存一份</string>
-    <string name="saved_copy">已另存</string>
+    <string name="reader_save_copy">导出 PDF</string>
+    <string name="saved_copy">已导出</string>
     <string name="keep_dark">保留深色背景</string>
     <string name="keep_dark_on">别人打开也是黑底白字</string>
     <string name="keep_dark_off">按文件原来的颜色保存</string>

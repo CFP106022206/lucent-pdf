@@ -130,6 +130,7 @@ fun PdfViewer(
         sampler.state = state
         sampler.cache = cache
         sampler.dark = dark
+        sampler.darkPages = doc.darkPages
     }
 
     // Base renders: one screen-width bitmap per page, visible pages first, then 2 either side.
@@ -217,7 +218,8 @@ fun PdfViewer(
     val blankPage = if (dark) Color(0xFF161616) else Color.White
     val hl = if (dark) Color(0x66FFD60A) else Color(0x66FFCC00)
     val hlCurrent = if (dark) Color(0xAAFF9F0A) else Color(0x99FF9500)
-    val filter = if (dark) DarkPageFilter else null
+    // pages dark of themselves stay as they are (see PdfDoc.darkPages)
+    fun filterFor(i: Int) = if (dark && doc.darkPages[i] != true) DarkPageFilter else null
 
     Spacer(
         modifier
@@ -274,7 +276,7 @@ fun PdfViewer(
                             dstOffset = dstOff,
                             dstSize = dstSize,
                             filterQuality = FilterQuality.Low,
-                            colorFilter = filter,
+                            colorFilter = filterFor(i),
                         )
                     } else {
                         drawRect(blankPage, Offset(left, top), Size(w, h))
@@ -291,7 +293,7 @@ fun PdfViewer(
                                 ((t.docBottom - t.docTop) * z).roundToInt(),
                             ),
                             filterQuality = FilterQuality.Low,
-                            colorFilter = filter,
+                            colorFilter = filterFor(i),
                         )
                     }
                     // our saved markup the page was rendered without: drawn here, unfiltered, so the

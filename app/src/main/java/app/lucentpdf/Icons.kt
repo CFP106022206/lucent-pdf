@@ -12,6 +12,8 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -347,10 +349,18 @@ object Glyphs {
         }
     }
 
+    /** A folder with rounded corners: open a file. */
     val Folder = icon("folder") {
         stroke(1.9f) {
-            moveTo(3.5f, 6.5f); lineTo(9.5f, 6.5f); lineTo(11.5f, 8.5f); lineTo(20.5f, 8.5f)
-            lineTo(20.5f, 18.5f); lineTo(3.5f, 18.5f); close()
+            moveTo(3.5f, 7.5f)
+            arcTo(2f, 2f, 0f, false, true, 5.5f, 5.5f)
+            lineTo(9.2f, 5.5f); lineTo(11.2f, 7.5f); lineTo(18.5f, 7.5f)
+            arcTo(2f, 2f, 0f, false, true, 20.5f, 9.5f)
+            lineTo(20.5f, 17f)
+            arcTo(2f, 2f, 0f, false, true, 18.5f, 19f)
+            lineTo(5.5f, 19f)
+            arcTo(2f, 2f, 0f, false, true, 3.5f, 17f)
+            close()
         }
     }
 
@@ -370,13 +380,19 @@ object Glyphs {
         }
     }
 
-    /** A page with a plus at its lower right: a new page, a new document. */
+    /** A page with rounded corners and a plus at its lower right: a new page, a new document. */
     val AddPage = icon("addpage") {
         stroke(1.8f) {
-            moveTo(12.5f, 20.5f); lineTo(5.5f, 20.5f); lineTo(5.5f, 3.5f); lineTo(12.5f, 3.5f); lineTo(17.5f, 8.5f); lineTo(17.5f, 12.5f)
-            moveTo(12.5f, 3.5f); lineTo(12.5f, 8.5f); lineTo(17.5f, 8.5f)
+            moveTo(11f, 20.5f); lineTo(7.5f, 20.5f)
+            arcTo(2f, 2f, 0f, false, true, 5.5f, 18.5f)
+            lineTo(5.5f, 5.5f)
+            arcTo(2f, 2f, 0f, false, true, 7.5f, 3.5f)
+            lineTo(12.5f, 3.5f); lineTo(17.5f, 8.5f); lineTo(17.5f, 12f)
+            moveTo(12.5f, 3.5f); lineTo(12.5f, 7f)
+            arcTo(1.5f, 1.5f, 0f, false, false, 14f, 8.5f)
+            lineTo(17.5f, 8.5f)
         }
-        stroke(2f) { moveTo(18f, 15f); lineTo(18f, 22f); moveTo(14.5f, 18.5f); lineTo(21.5f, 18.5f) }
+        stroke(2f) { moveTo(18f, 14.5f); lineTo(18f, 21.5f); moveTo(14.5f, 18f); lineTo(21.5f, 18f) }
     }
 
     val Check = icon("check") { stroke(2.2f) { moveTo(5f, 12.5f); lineTo(10f, 17.5f); lineTo(19f, 7f) } }
@@ -397,4 +413,49 @@ fun Glyph(icon: ImageVector, tint: Color, modifier: Modifier = Modifier, size: D
         colorFilter = ColorFilter.tint(tint),
         modifier = modifier.size(size),
     )
+}
+
+/**
+ * 深色背景's icon, after iOS's dark mode control: a ring with half a disc filled inside it on one
+ * side and the band round the other half filled. [dark] turns it over: half a turn, the band
+ * lagging behind, swung out a little, and settling back.
+ */
+@Composable
+fun ContrastGlyph(dark: Boolean, tint: Color, size: Dp = 21.dp) {
+    val turn = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(if (dark) 180f else 0f) }
+    val band = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(if (dark) 180f else 0f) }
+    androidx.compose.runtime.LaunchedEffect(dark) {
+        val to = if (dark) 180f else 0f
+        kotlinx.coroutines.coroutineScope {
+            kotlinx.coroutines.launch {
+                turn.animateTo(to, androidx.compose.animation.core.spring(dampingRatio = 0.62f, stiffness = 240f))
+            }
+            band.animateTo(to, androidx.compose.animation.core.spring(dampingRatio = 0.5f, stiffness = 150f))
+        }
+    }
+    androidx.compose.foundation.Canvas(Modifier.size(size)) {
+        val u = this.size.minDimension / 24f
+        val c = center
+        drawCircle(tint, radius = 8.6f * u, center = c, style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f * u))
+        val r = 5.4f * u
+        rotate(turn.value, c) {
+            drawArc(
+                tint, 90f, 180f, useCenter = true,
+                topLeft = androidx.compose.ui.geometry.Offset(c.x - r, c.y - r),
+                size = androidx.compose.ui.geometry.Size(2 * r, 2 * r),
+            )
+        }
+        val lag = (kotlin.math.abs(turn.value - band.value) / 180f).coerceIn(0f, 1f)
+        val br = 8.0f * u
+        rotate(band.value, c) {
+            scale(1f + 0.16f * lag, c) {
+                drawArc(
+                    tint, -90f, 180f, useCenter = false,
+                    topLeft = androidx.compose.ui.geometry.Offset(c.x - br, c.y - br),
+                    size = androidx.compose.ui.geometry.Size(2 * br, 2 * br),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(2.8f * u),
+                )
+            }
+        }
+    }
 }

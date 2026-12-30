@@ -54,13 +54,23 @@
   - 识别出的文字按新顺序对应过去，转过的页丢掉；阅读器按新的页数和尺寸重新排版
   - 拖动排序的手势取自浏览器标签页总览（[`GridDrag.kt`](app/src/main/java/app/lucentpdf/GridDrag.kt)）
 - **新建 PDF**：`PdfPages.blank`，手写的一页 A4 最小 PDF
-- **保留深色背景另存**（[`PdfDark.java`](app/src/main/java/app/lucentpdf/PdfDark.java)）：每页原来的内容做成表单 XObject，新内容是：白纸上画一遍原页，盖一层白色 Difference（全部颜色反转，红变青），再把原页包成隔离透明组用 Hue 混合叠上（色相取回原来的，饱和度和反转后的亮度保持，所以只翻转了亮度），最后盖 90% 灰 Multiply（和阅读器的 `DarkMatrix` 一样柔和一点）。第二遍一定要包成透明组：Chrome、Word 生成的 PDF 会在自己的图形状态里写明 `/BM /Normal`，会盖过外面设的 Hue。注释画在页面内容之后，所以标注和照片保持原色。文字还是文字，文件只多几十 KB。加密文件先解除再处理，有打开密码的话用同一个密码重新加密（AES-256）
+- **深色背景**：页面位图通过 `DarkMatrix` 颜色矩阵显示（反相再转 180° 色相，乘 0.9）。本身就是深色的页面不处理：每页渲染时取 40×40 个点的平均亮度，低于 0.4 就记进 `PdfDoc.darkPages`，这页不加滤镜，管理页面的缩略图、玻璃下的亮度取样、导出时也照这个判断。菜单里的图标（`ContrastGlyph`）切换时转半圈，外半环落后一点、向外甩开再收回
+- **导出 PDF 时保留深色背景**（[`PdfDark.java`](app/src/main/java/app/lucentpdf/PdfDark.java)）：每页原来的内容做成表单 XObject，新内容是：白纸上画一遍原页，盖一层白色 Difference（全部颜色反转，红变青），再把原页包成隔离透明组用 Hue 混合叠上（色相取回原来的，饱和度和反转后的亮度保持，所以只翻转了亮度），最后盖 90% 灰 Multiply（和阅读器的 `DarkMatrix` 一样柔和一点）。第二遍一定要包成透明组：Chrome、Word 生成的 PDF 会在自己的图形状态里写明 `/BM /Normal`，会盖过外面设的 Hue。注释画在页面内容之后，所以标注和照片保持原色。文字还是文字，文件只多几十 KB。本身就是深色的页面跳过。加密文件先解除再处理，有打开密码的话用同一个密码重新加密（AES-256）
 - **加密**：[`PdfEncryptor.java`](app/src/main/java/app/lucentpdf/PdfEncryptor.java) 是一个不依赖第三方库的 PDF 解析和重写器，支持对象流和增量更新，用来写 AES-256（PDF 2.0 / R6）加密。解除限制另存直接用 `PdfRenderer.write(out, removePasswordProtection = true)`
 - **文字识别**：Google ML Kit Text Recognition（中文模型，同时识别拉丁字母）。识别引擎抽象为 `OcrEngine` 接口（[`Ocr.kt`](app/src/main/java/app/lucentpdf/Ocr.kt)），以后可以换成更强的模型
   - 没有文字层的页面整页识别；有文字也有图片的页面只补上图片里的字：识别出的一行如果已经在文字层里（按相邻字符对比较，容忍个别识别错字），就丢掉
   - 结果按文档缓存，搜索和选字直接用
 - **文件信息**：PdfRenderer 不提供 PDF 版本和 `/Info` 字典，[`FileInfo.kt`](app/src/main/java/app/lucentpdf/FileInfo.kt) 自己读文件头和 trailer（字符串按 PDFDocEncoding 或 UTF-16 解码）
 - **文件访问**：只通过系统文件选择器（SAF）和「打开方式」拿到的 URI，最近文件保留持久授权；重命名、删除走 DocumentsProvider
+
+## 已知限制
+
+- 只支持 Android 15 及以上（见上面「渲染」）
+- 显示效果和对少数特殊 PDF 的兼容性取决于手机系统自带的 PDF 引擎
+- 标注在其他阅读器里是图章注释：能看到，也能整体移动或删除，但不能逐笔修改
+- 加密的 PDF 在管理页面里删掉的页面不再显示，但内容仍留在文件里（`PdfCompact` 不处理加密文件）。要彻底清除，可以先解除限制另存，在副本里删页后再加密
+- 管理页面最多撤销 30 步；之后再画标注，页面的撤销历史就清掉
+- 导出时保留深色背景靠 PDF 的混合模式：不支持 Hue、Difference 混合模式的阅读器会显示得不对；页面自己的内容里还有特殊混合模式或透明组时，颜色可能和阅读器里略有不同
 
 ## 代码结构
 

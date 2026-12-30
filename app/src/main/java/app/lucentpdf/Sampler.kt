@@ -15,6 +15,8 @@ class ContentSampler {
     internal var state: ViewerState? = null
     internal var cache: Map<Int, ImageBitmap> = emptyMap()
     internal var dark = false
+    /** Pages dark of themselves, shown without the inverting filter (see PdfDoc.darkPages). */
+    internal var darkPages: Map<Int, Boolean> = emptyMap()
 
     /** Average displayed luminance 0..1 under [rect] (root coordinates); null if unknown. */
     fun luminance(rect: Rect): Float? {
@@ -34,21 +36,18 @@ class ContentSampler {
                 n++
             }
         }
-        val l = sum / n
-        // Dark mode shows pages through an inverting filter (see DarkPageFilter).
-        return if (dark) (1f - l) * 0.9f else l
+        return sum / n
     }
 
-    /** Luminance of the undarkened content at a doc point. */
+    /** Displayed luminance at a doc point (after 深色背景's filter where it applies). */
     private fun sample(dx: Float, dy: Float, s: ViewerState): Float {
-        val bgLight = 0.86f // light-mode gap colour 0xDCDCE0
-        if (dy < 0f || dy > s.docH || dx < s.margin || dx > s.margin + s.pageW) {
-            return if (dark) 1f else bgLight // dark gap is black = "1" before inversion
-        }
+        val gap = if (dark) 0f else 0.86f // gap colour: black, or 0xDCDCE0
+        if (dy < 0f || dy > s.docH || dx < s.margin || dx > s.margin + s.pageW) return gap
         val p = s.pageAtDocY(dy)
         val top = s.tops[p]
-        if (dy < top || dy > top + s.heights[p]) return if (dark) 1f else bgLight
-        val img = cache[p] ?: return 1f // blank page is white
+        if (dy < top || dy > top + s.heights[p]) return gap
+        val inverted = dark && darkPages[p] != true
+        val img = cache[p] ?: return if (dark) 0.09f else 1f // blank page placeholder
         val bmp = img.asAndroidBitmap()
         val bx = ((dx - s.margin) / s.pageW * bmp.width).toInt().coerceIn(0, bmp.width - 1)
         val by = ((dy - top) / s.heights[p] * bmp.height).toInt().coerceIn(0, bmp.height - 1)
@@ -56,7 +55,9 @@ class ContentSampler {
         val r = (c shr 16 and 0xFF) / 255f
         val g = (c shr 8 and 0xFF) / 255f
         val b = (c and 0xFF) / 255f
-        return 0.2126f * r + 0.7152f * g + 0.0722f * b
+        val l = 0.2126f * r + 0.7152f * g + 0.0722f * b
+        // 深色背景 shows pages through an inverting filter (see DarkPageFilter)
+        return if (inverted) (1f - l) * 0.9f else l
     }
 }
 

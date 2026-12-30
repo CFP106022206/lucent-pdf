@@ -54,6 +54,8 @@
     <string name="undo">還原</string>
     <string name="redo">重做</string>
     <string name="dark_background">深色背景</string>
+    <string name="background_light">背景：淺色</string>
+    <string name="background_dark">背景：深色</string>
     <string name="go_to_page_menu">前往頁面…</string>
     <string name="recognize_text">辨識文字</string>
     <string name="stop_recognizing">停止辨識</string>
@@ -103,8 +105,8 @@
     <string name="pages_no_space">儲存空間不足，無法變更頁面。頁面未做任何變動。</string>
     <string name="pages_no_undo_space">儲存空間快滿了：已完成，但這次變動無法還原</string>
     <string name="pages_no_memory">檔案太大，這台裝置的記憶體不足以變更頁面。頁面未做任何變動。</string>
-    <string name="reader_save_copy">另存一份</string>
-    <string name="saved_copy">已另存</string>
+    <string name="reader_save_copy">匯出 PDF</string>
+    <string name="saved_copy">已匯出</string>
     <string name="keep_dark">保留深色背景</string>
     <string name="keep_dark_on">別人開啟也是黑底白字</string>
     <string name="keep_dark_off">按檔案原本的顏色儲存</string>

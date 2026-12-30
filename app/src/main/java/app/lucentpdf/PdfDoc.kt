@@ -115,14 +115,48 @@ class PdfDoc private constructor(
     }
 
     /**
+     * Pages whose own colours are already dark (a copy saved with 深色背景, dark slides): 深色背景
+     * shows them as they are instead of turning them light. Filled in as pages are rendered.
+     */
+    val darkPages = androidx.compose.runtime.mutableStateMapOf<Int, Boolean>()
+
+    /** For every page, whether it is dark of itself (see [darkPages]). */
+    suspend fun darkOfThemselves(): BooleanArray = withContext(dispatcher) { BooleanArray(pageCount) { isDarkPageNow(it) } }
+
+    /** [isDarkPage] from inside the document's own thread. */
+    private fun isDarkPageNow(index: Int): Boolean = darkPages[index] ?: renderer.openPage(index).use { page ->
+        val w = 48
+        val h = (w * page.height.toFloat() / page.width.coerceAtLeast(1)).toInt().coerceIn(8, 200)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(Color.WHITE)
+        page.render(bmp, null, null, paramsFor(index, page))
+        mostlyDark(bmp).also { bmp.recycle(); darkPages[index] = it }
+    }
+
+    /** Whether page [index] is dark of itself (see [darkPages]); renders a small picture if not known yet. */
+    suspend fun isDarkPage(index: Int): Boolean = darkPages[index] ?: withPage(index) { page ->
+        val w = 48
+        val h = (w * page.height.toFloat() / page.width.coerceAtLeast(1)).toInt().coerceIn(8, 200)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(Color.WHITE)
+        page.render(bmp, null, null, paramsFor(index, page))
+        val d = mostlyDark(bmp)
+        bmp.recycle()
+        darkPages[index] = d
+        d
+    }
+
+    /**
      * Renders the whole page scaled to the bitmap. [withInk]: our own markup too, where the viewer
-     * would draw it itself (see [drawnByUs]): for a picture of the page.
+     * would draw it itself (see [drawnByUs]): for a picture of the page. [dark]: as 深色背景 shows it.
      */
     suspend fun renderFull(index: Int, width: Int, height: Int, withInk: Boolean = false, dark: Boolean = false): Bitmap = withPage(index) { page ->
         var bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         bmp.eraseColor(Color.WHITE)
         page.render(bmp, null, null, paramsFor(index, page))
-        if (dark) {
+        val darkOfItself = mostlyDark(bmp)
+        darkPages[index] = darkOfItself
+        if (dark && !darkOfItself) {
             // as the viewer shows it: the page through DarkMatrix, the markup in its own colours
             val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val paint = android.graphics.Paint().apply {
@@ -293,7 +327,8 @@ class PdfDoc private constructor(
             writeTo(tmp, unlock = true)
             val plain = tmp.readBytes()
             tmp.delete()
-            val tail = PdfDark.darkUpdate(plain)
+            val already = BooleanArray(pageCount) { isDarkPageNow(it) }
+            val tail = PdfDark.darkUpdate(plain, already)
             java.io.FileOutputStream(out.fileDescriptor).buffered().use { o ->
                 val pw = password
                 if (encrypted && !unlock && !pw.isNullOrEmpty()) {
@@ -594,6 +629,7 @@ class PdfDoc private constructor(
         if (workFile != f) dropWork()
         workFile = f
         drawnByUs.clear()
+        darkPages.clear()
         val n = next.pageCount
         withContext(Dispatchers.Main) {
             pageCount = n
@@ -986,3 +1022,24 @@ class PagesNoSpace : java.io.IOException("no space")
 
 /** A page edit stopped because the document did not fit in memory; nothing was changed. */
 class PagesNoMemory : java.io.IOException("no memory")
+
+/**
+ * A page that is dark of itself: its average brightness, over a grid of samples, is below 0.4
+ * (paper is about 1, a page saved with 深色背景 about 0.1).
+ */
+internal fun mostlyDark(bmp: Bitmap): Boolean {
+    val n = 40
+    val row = IntArray(bmp.width)
+    var sum = 0f
+    var count = 0
+    for (gy in 0 until n) {
+        val y = ((gy + 0.5f) / n * bmp.height).toInt().coerceIn(0, bmp.height - 1)
+        bmp.getPixels(row, 0, bmp.width, 0, y, bmp.width, 1)
+        for (gx in 0 until n) {
+            val c = row[((gx + 0.5f) / n * bmp.width).toInt().coerceIn(0, bmp.width - 1)]
+            sum += (0.2126f * (c shr 16 and 0xFF) + 0.7152f * (c shr 8 and 0xFF) + 0.0722f * (c and 0xFF)) / 255f
+            count++
+        }
+    }
+    return sum / count < 0.4f
+}

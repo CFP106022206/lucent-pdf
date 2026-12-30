@@ -386,32 +386,31 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                 GlassIconButton(backdrop, style, Glyphs.Gear, { settingsOpen = true }, size = 46.dp)
             }
             Spacer(Modifier.height(24.dp))
-            Row(Modifier.fillMaxWidth()) {
-                GlassBox(
-                    backdrop, style,
-                    Modifier.weight(1f).height(58.dp),
-                    onClick = onPick,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Glyph(Glyphs.Folder, style.content)
-                        Spacer(Modifier.width(10.dp))
-                        Txt(stringResource(R.string.open_pdf), style.content, size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1)
-                    }
+            // new above open: the recent files list under it belongs with opening
+            GlassBox(
+                backdrop, style,
+                Modifier.fillMaxWidth().height(58.dp),
+                onClick = {
+                    val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+                    creator.launch(context.getString(R.string.new_pdf_name, day) + ".pdf")
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Glyph(Glyphs.AddPage, style.content)
+                    Spacer(Modifier.width(10.dp))
+                    Txt(stringResource(R.string.new_pdf), style.content, size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1)
                 }
-                Spacer(Modifier.width(12.dp))
-                GlassBox(
-                    backdrop, style,
-                    Modifier.weight(1f).height(58.dp),
-                    onClick = {
-                        val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
-                        creator.launch(context.getString(R.string.new_pdf_name, day) + ".pdf")
-                    },
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Glyph(Glyphs.AddPage, style.content)
-                        Spacer(Modifier.width(10.dp))
-                        Txt(stringResource(R.string.new_pdf), style.content, size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1)
-                    }
+            }
+            Spacer(Modifier.height(12.dp))
+            GlassBox(
+                backdrop, style,
+                Modifier.fillMaxWidth().height(58.dp),
+                onClick = onPick,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Glyph(Glyphs.Folder, style.content)
+                    Spacer(Modifier.width(10.dp))
+                    Txt(stringResource(R.string.open_pdf), style.content, size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
             DefaultPdfBar(backdrop, style)

@@ -497,10 +497,11 @@ private fun Reader(
                 )
                 plain.use { doc.writeUnlocked(context, it) }
                 val keepDark = copyDark
+                val already = if (keepDark) doc.darkOfThemselves() else null
                 withContext(Dispatchers.Default) {
                     var bytes = tmp.readBytes()
                     tmp.delete()
-                    if (keepDark) bytes = PdfDark.dark(bytes)
+                    if (keepDark) bytes = PdfDark.dark(bytes, already)
                     val out = context.contentResolver.openOutputStream(dest, "wt") ?: error("can't write the file")
                     out.buffered().use { PdfEncryptor.encrypt(bytes, pw, it) }
                 }
@@ -1275,7 +1276,11 @@ private fun Reader(
                         .graphicsLayer { alpha = ((menuAnim.value - 0.45f) / 0.4f).coerceIn(0f, 1f) }
                         .padding(vertical = 6.dp),
                 ) {
-                    MenuRow(style, Glyphs.Contrast, stringResource(R.string.dark_background), checked = dark) { toggleDark() }
+                    MenuRow(
+                        style, null,
+                        stringResource(if (dark) R.string.background_dark else R.string.background_light),
+                        iconContent = { ContrastGlyph(dark, it) },
+                    ) { toggleDark() }
                     MenuDivider(style)
                     MenuRow(style, Glyphs.Pages, stringResource(R.string.manage_pages)) { openPages() }
                     MenuDivider(style)
@@ -1717,11 +1722,12 @@ internal fun Modifier.swallowTaps() = pointerInput(Unit) { detectTapGestures { }
 @Composable
 internal fun MenuRow(
     style: GlassStyle,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
     label: String,
-    checked: Boolean? = null,
     tint: Color? = null,
     enabled: Boolean = true,
+    /** Drawn in place of [icon] (an animated one), given the row's colour. */
+    iconContent: (@Composable (Color) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -1729,14 +1735,11 @@ internal fun MenuRow(
             .fillMaxWidth()
             .height(46.dp)
             .then(if (enabled) Modifier.pillPress(style.dark, insetX = 6.dp, insetY = 1.dp, onClick = onClick) else Modifier)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val c = (tint ?: style.content).copy(alpha = if (enabled) 1f else 0.3f)
-        Box(Modifier.width(24.dp)) {
-            if (checked == true) Glyph(Glyphs.Check, c, size = 16.dp)
-        }
-        Glyph(icon, c, size = 21.dp)
+        if (iconContent != null) iconContent(c) else if (icon != null) Glyph(icon, c, size = 21.dp)
         Spacer(Modifier.width(12.dp))
         Txt(label, c, size = 15.sp)
     }

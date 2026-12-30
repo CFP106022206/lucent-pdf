@@ -41,8 +41,11 @@ import java.util.zip.Deflater;
 public final class PdfDark {
     private PdfDark() {}
 
-    /** The bytes to append to [pdf] (an incremental update) that make every page dark. */
-    public static byte[] darkUpdate(byte[] pdf) throws IOException {
+    /**
+     * The bytes to append to [pdf] (an incremental update) that make every page dark, except
+     * those [already] dark of themselves (null: none), which stay as they are.
+     */
+    public static byte[] darkUpdate(byte[] pdf, boolean[] already) throws IOException {
         Parser p = new Parser(pdf);
         p.keepStreams = false; // content streams are read from [pdf] when needed
         p.parseFile();
@@ -59,14 +62,14 @@ public final class PdfDark {
         Ref hue = add(changed, next, gs("/Hue"));
         Ref mul = add(changed, next, gs("/Multiply"));
         int[] done = {0};
-        walk(p, pdf, catalog.map.get("/Pages"), null, null, changed, next, new HashSet<>(), diff, hue, mul, done);
+        walk(p, pdf, catalog.map.get("/Pages"), null, null, changed, next, new HashSet<>(), diff, hue, mul, done, already);
         if (done[0] == 0) throw new IOException("no pages found");
         return PdfRotate.updateOnly(pdf, p, changed);
     }
 
     /** [pdf] with [darkUpdate] appended. */
-    public static byte[] dark(byte[] pdf) throws IOException {
-        byte[] tail = darkUpdate(pdf);
+    public static byte[] dark(byte[] pdf, boolean[] already) throws IOException {
+        byte[] tail = darkUpdate(pdf, already);
         byte[] all = Arrays.copyOf(pdf, pdf.length + tail.length);
         System.arraycopy(tail, 0, all, pdf.length, tail.length);
         return all;
@@ -75,7 +78,7 @@ public final class PdfDark {
     private static void walk(
         Parser p, byte[] pdf, Obj node, Obj resources, float[] media,
         TreeMap<Integer, Indirect> changed, int[] next, HashSet<Integer> seen,
-        Ref diff, Ref hue, Ref mul, int[] done
+        Ref diff, Ref hue, Ref mul, int[] done, boolean[] already
     ) throws IOException {
         if (!(node instanceof Ref)) return;
         if (!seen.add(((Ref) node).n)) return;
@@ -87,9 +90,11 @@ public final class PdfDark {
         if (m == null) m = media;
         Obj kids = PdfRotate.resolve(p, d.map.get("/Kids"));
         if (kids instanceof Arr && !Parser.isType(d, "/Page")) {
-            for (Obj k : ((Arr) kids).items) walk(p, pdf, k, res, m, changed, next, seen, diff, hue, mul, done);
+            for (Obj k : ((Arr) kids).items) walk(p, pdf, k, res, m, changed, next, seen, diff, hue, mul, done, already);
             return;
         }
+        int index = done[0]++;
+        if (already != null && index < already.length && already[index]) return;
         if (m == null) m = new float[] {0, 0, 612, 792};
         float x0 = Math.min(m[0], m[2]), y0 = Math.min(m[1], m[3]);
         float w = Math.abs(m[2] - m[0]), h = Math.abs(m[3] - m[1]);
@@ -165,7 +170,6 @@ public final class PdfDark {
         }
         page.value = nd;
         changed.put(page.num, page);
-        done[0]++;
     }
 
     /**
