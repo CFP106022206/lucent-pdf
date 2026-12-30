@@ -415,19 +415,6 @@ class PdfDoc private constructor(
             val q = photoQuad(o, place, h) ?: return null
             return listOf(InkStroke(index, InkTool.Pen, 0, 0f, q, smooth = false, image = argb(o.bitmap)))
         }
-        if (objs.size == 2 && objs.all { it is PdfPageImageObject }) {
-            // a cropped photo: the part shown, and the whole photo kept far off the page
-            val qs = objs.map { photoQuad(it as PdfPageImageObject, place, h) ?: return null }
-            val k = if ((qs[0][0] + qs[0][4]) / 2 > HideShift / 2) 0 else 1
-            val shown = qs[1 - k]
-            val full = qs[k].copyOf().also { q -> for (i in 0 until 4) q[i * 2] -= HideShift }
-            val (l, t) = photoAt(full, shown[0], shown[1])
-            val (r, b) = photoAt(full, shown[4], shown[5])
-            val c = floatArrayOf(l.coerceIn(0f, 1f), t.coerceIn(0f, 1f), r.coerceIn(0f, 1f), b.coerceIn(0f, 1f))
-            if (c[2] - c[0] < 1e-3f || c[3] - c[1] < 1e-3f) return null
-            val whole = (objs[k] as PdfPageImageObject).bitmap
-            return listOf(InkStroke(index, InkTool.Pen, 0, 0f, shown, smooth = false, image = argb(whole), crop = c))
-        }
         if (objs.any { it !is PdfPagePathObject }) return null
         val strokes = objs.mapNotNull { toStroke(index, it as PdfPagePathObject, place) }
         if (strokes.size != objs.size) return null
@@ -563,15 +550,8 @@ class PdfDoc private constructor(
                         }
                         val obj = PdfPageImageObject(shown).apply { setMatrix(photoMatrix(s.pts, place, h)) }
                         val b = RectF(s.bounds).also { toPdf.mapRect(it) }
-                        page.addPageAnnotation(StampAnnotation(b).apply {
-                            addObject(obj)
-                            // the whole photo goes along, far off the page (outside the stamp, so never
-                            // drawn), so the crop can be changed again after reopening
-                            if (c != null) {
-                                val far = s.fullQuad.copyOf().also { q -> for (k in 0 until 4) q[k * 2] += HideShift }
-                                addObject(PdfPageImageObject(img).apply { setMatrix(photoMatrix(far, place, h)) })
-                            }
-                        })
+                        // a cropped photo is saved as just the part shown: the rest is gone from then on
+                        page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj) })
                         applied += s
                         continue
                     }
@@ -670,8 +650,6 @@ class PdfDoc private constructor(
 
         /** Path coordinates are written this many times larger (see applyInk). */
         private const val PRECISION = 100f
-        /** How far right of the page a cropped photo's whole picture is kept (points). */
-        private const val HideShift = 20000f
 
         private fun seekablePfd(context: Context, uri: Uri): ParcelFileDescriptor {
             val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: error("can't open the file")
