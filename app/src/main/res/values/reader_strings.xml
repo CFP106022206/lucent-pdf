@@ -117,7 +117,7 @@
     <string name="protected_file_suffix">_encrypted</string>
     <string name="rename_failed">Couldn’t rename: %1$s</string>
     <string name="rotate_failed">Couldn’t rotate: %1$s</string>
-    <string name="pages_failed">Couldn't change the pages: %1$s</string>
+    <string name="pages_failed">Couldn’t change the pages: %1$s</string>
 
     <!-- search -->
     <string name="search_placeholder">Search in Document</string>
@@ -153,7 +153,7 @@
     <string name="add_signature">Add Signature</string>
     <string name="add_shape">Add Shape</string>
     <string name="add_photo">Add Photo</string>
-    <string name="cant_read_photo">Couldn\'t read this photo</string>
+    <string name="cant_read_photo">Couldn’t read this photo</string>
     <string name="text_small">Small</string>
     <string name="text_medium">Medium</string>
     <string name="text_large">Large</string>
