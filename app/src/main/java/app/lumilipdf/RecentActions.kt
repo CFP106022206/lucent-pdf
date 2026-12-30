@@ -1,10 +1,13 @@
 package app.lumilipdf
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,21 +61,42 @@ import kotlinx.coroutines.withContext
 object RecentOps {
     data class Caps(val rename: Boolean, val delete: Boolean)
 
-    fun caps(context: Context, uri: Uri): Caps = runCatching {
-        if (!DocumentsContract.isDocumentUri(context, uri)) return@runCatching Caps(false, false)
-        val writable = context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }
+    /** Files picked from the picker's Documents / Recent views: their provider can't rename. */
+    private const val MEDIA_DOCUMENTS = "com.android.providers.media.documents"
+
+    /**
+     * The system must ask the person before this app may change a file it didn't make: launch
+     * [request], and on OK rename again.
+     */
+    class NeedsConsent(val request: IntentSender) : Exception()
+
+    private fun flags(context: Context, uri: Uri): Int {
         var flags = 0
         context.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_FLAGS), null, null, null)?.use { c ->
             if (c.moveToFirst() && !c.isNull(0)) flags = c.getInt(0)
         }
+        return flags
+    }
+
+    fun caps(context: Context, uri: Uri): Caps = runCatching {
+        if (!DocumentsContract.isDocumentUri(context, uri)) return@runCatching Caps(false, false)
+        val writable = context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }
+        val flags = flags(context, uri)
         Caps(
-            rename = writable && flags and DocumentsContract.Document.FLAG_SUPPORTS_RENAME != 0,
+            // the media view can't rename, but the same file can be renamed in the media library
+            rename = writable && (flags and DocumentsContract.Document.FLAG_SUPPORTS_RENAME != 0 || uri.authority == MEDIA_DOCUMENTS),
             delete = writable && flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0,
         )
     }.getOrDefault(Caps(false, false))
 
-    /** New address of the file (the provider may change it), or an exception. */
+    /**
+     * New address of the file (the provider may change it), or an exception; [NeedsConsent] when
+     * the system has to ask first.
+     */
     suspend fun rename(context: Context, uri: Uri, name: String): Uri = withContext(Dispatchers.IO) {
+        if (uri.authority == MEDIA_DOCUMENTS && flags(context, uri) and DocumentsContract.Document.FLAG_SUPPORTS_RENAME == 0) {
+            return@withContext renameMedia(context, uri, name)
+        }
         val next = DocumentsContract.renameDocument(context.contentResolver, uri, name) ?: uri
         if (next != uri) {
             // the provider grants the new address for now; keep it like the original
@@ -85,6 +109,20 @@ object RecentOps {
             }
         }
         next
+    }
+
+    /** Renames the media library's entry, which renames the file; the document address stays. */
+    private fun renameMedia(context: Context, uri: Uri, name: String): Uri {
+        val cr = context.contentResolver
+        val media = MediaStore.getMediaUri(context, uri) ?: error("can't find the file")
+        val values = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, name) }
+        val n = try {
+            cr.update(media, values, null, null)
+        } catch (e: SecurityException) {
+            throw NeedsConsent(MediaStore.createWriteRequest(cr, listOf(media)).intentSender)
+        }
+        if (n == 0) error("can't rename the file")
+        return uri
     }
 
     suspend fun delete(context: Context, uri: Uri): Boolean = withContext(Dispatchers.IO) {

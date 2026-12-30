@@ -325,6 +325,32 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
     var settingsOpen by remember { mutableStateOf(false) }
     var rootSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     var menuSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    // Renaming a file the app didn't make may need the system's OK; then it is tried again.
+    var renameAsk by remember { mutableStateOf<Pair<RecentFile, String>?>(null) }
+    lateinit var renameFile: (RecentFile, String) -> Unit
+    val renameConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        val (f, name) = renameAsk ?: return@rememberLauncherForActivityResult
+        renameAsk = null
+        if (r.resultCode == Activity.RESULT_OK) renameFile(f, name)
+    }
+    renameFile = { f, name ->
+        scope.launch {
+            runCatching { RecentOps.rename(context, f.uri, name) }
+                .onSuccess { next ->
+                    prefs.replaceRecent(f.uri, next, name)
+                    prefs.movePosition(f.name, name, f.size)
+                    recents = prefs.recents()
+                }
+                .onFailure {
+                    if (it is RecentOps.NeedsConsent) {
+                        renameAsk = f to name
+                        renameConsent.launch(androidx.activity.result.IntentSenderRequest.Builder(it.request).build())
+                    } else {
+                        toast(context.getString(R.string.rename_failed, it.message ?: context.getString(R.string.not_supported_here)))
+                    }
+                }
+        }
+    }
     val copier = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { dest ->
         val src = copyFrom ?: return@rememberLauncherForActivityResult
         copyFrom = null
@@ -491,15 +517,7 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                     Modifier.align(Alignment.Center).windowInsetsPadding(WindowInsets.ime),
                     onConfirm = { name ->
                         renameFor = null
-                        scope.launch {
-                            runCatching { RecentOps.rename(context, f.uri, name) }
-                                .onSuccess { next ->
-                                    prefs.replaceRecent(f.uri, next, name)
-                                    prefs.movePosition(f.name, name, f.size)
-                                    recents = prefs.recents()
-                                }
-                                .onFailure { toast(context.getString(R.string.rename_failed, it.message ?: context.getString(R.string.not_supported_here))) }
-                        }
+                        renameFile(f, name)
                     },
                     onCancel = { renameFor = null },
                 )

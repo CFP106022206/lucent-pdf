@@ -296,6 +296,8 @@ private fun Reader(
     var titleMenuOpen by remember { mutableStateOf(false) }
     var renameOpen by remember { mutableStateOf(false) }
     var renameCaps by remember { mutableStateOf(RecentOps.Caps(false, false)) }
+    var renameAsk by remember { mutableStateOf<String?>(null) }
+    var renameNow: (String) -> Unit = {}
     var exportJob by remember { mutableStateOf<Job?>(null) }
     var exportDone by remember { mutableIntStateOf(0) }
     var exportTotal by remember { mutableIntStateOf(0) }
@@ -687,18 +689,7 @@ private fun Reader(
 
     /** Renames the open file (markup is saved first); the reader reopens it under the new name. */
     fun renameDoc(name: String) {
-        commit {
-            scope.launch {
-                runCatching { RecentOps.rename(context, uri, name) }
-                    .onSuccess { next ->
-                        if (state.isReady) prefs.savePosition(basics.name, basics.size, state.anchor())
-                        prefs.movePosition(basics.name, name, basics.size)
-                        prefs.replaceRecent(uri, next, name)
-                        onRenamed(next)
-                    }
-                    .onFailure { toast(context.getString(R.string.rename_failed, it.message ?: context.getString(R.string.not_supported_here))) }
-            }
-        }
+        commit { renameNow(name) }
     }
 
     /** Pages as JPEG pictures into Pictures/<app name> (with saved markup; no permission needed). */
@@ -760,6 +751,31 @@ private fun Reader(
         }
         saveTarget = dest
         commit(afterSave ?: {})
+    }
+    // Renaming a file the app didn't make may need the system's OK; then it is tried again.
+    val renameConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        val name = renameAsk ?: return@rememberLauncherForActivityResult
+        renameAsk = null
+        if (r.resultCode == Activity.RESULT_OK) renameNow(name)
+    }
+    renameNow = { name ->
+        scope.launch {
+            runCatching { RecentOps.rename(context, uri, name) }
+                .onSuccess { next ->
+                    if (state.isReady) prefs.savePosition(basics.name, basics.size, state.anchor())
+                    prefs.movePosition(basics.name, name, basics.size)
+                    prefs.replaceRecent(uri, next, name)
+                    onRenamed(next)
+                }
+                .onFailure {
+                    if (it is RecentOps.NeedsConsent) {
+                        renameAsk = name
+                        renameConsent.launch(IntentSenderRequest.Builder(it.request).build())
+                    } else {
+                        toast(context.getString(R.string.rename_failed, it.message ?: context.getString(R.string.not_supported_here)))
+                    }
+                }
+        }
     }
     val writeRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         if (r.resultCode == Activity.RESULT_OK) commit(afterSave ?: {})
