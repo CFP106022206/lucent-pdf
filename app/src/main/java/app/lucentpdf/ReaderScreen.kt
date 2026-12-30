@@ -1290,7 +1290,7 @@ private fun Reader(
                     if (doc.encrypted) {
                         MenuRow(style, Glyphs.Unlock, stringResource(R.string.save_unlocked_menu)) { menuOpen = false; saveUnlocked() }
                     }
-                    MenuRow(style, Glyphs.SaveCopy, stringResource(R.string.save_copy_menu)) { menuOpen = false; copyDark = false; saveCopy(CopyKind.Plain) }
+                    MenuRow(style, Glyphs.SaveCopy, stringResource(R.string.reader_save_copy)) { menuOpen = false; copyDark = false; saveCopy(CopyKind.Plain) }
                     MenuRow(style, Glyphs.Lock, stringResource(R.string.save_protected_menu)) { menuOpen = false; protectOpen = true }
                     MenuRow(style, Glyphs.Folder, stringResource(R.string.open_other_menu)) { menuOpen = false; onOpenOther() }
                 }
@@ -1592,7 +1592,7 @@ private fun Reader(
             val kind = copyAsked
             SaveCopyDialog(
                 backdrop, style,
-                stringResource(if (kind == CopyKind.Unlocked) R.string.save_unlocked_menu else R.string.save_copy_menu),
+                stringResource(if (kind == CopyKind.Unlocked) R.string.save_unlocked_menu else R.string.reader_save_copy),
                 p,
                 Modifier.align(Alignment.Center),
                 onConfirm = { keep ->

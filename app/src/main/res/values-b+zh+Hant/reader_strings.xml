@@ -103,7 +103,7 @@
     <string name="pages_no_space">儲存空間不足，無法變更頁面。頁面未做任何變動。</string>
     <string name="pages_no_undo_space">儲存空間快滿了：已完成，但這次變動無法還原</string>
     <string name="pages_no_memory">檔案太大，這台裝置的記憶體不足以變更頁面。頁面未做任何變動。</string>
-    <string name="save_copy_menu">另存一份</string>
+    <string name="reader_save_copy">另存一份</string>
     <string name="saved_copy">已另存</string>
     <string name="keep_dark">保留深色背景</string>
     <string name="keep_dark_on">別人開啟也是黑底白字</string>
