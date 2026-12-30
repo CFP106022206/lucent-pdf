@@ -106,7 +106,7 @@ val DarkPageFilter: ColorFilter = ColorFilter.colorMatrix(ColorMatrix(DarkMatrix
  * grouped grey) rather than black, so the pages, black now, still stand out from it.
  */
 val ReaderGapLight = Color(0xFFDCDCE0)
-val ReaderGapDark = Color(0xFF1C1C1E)
+val ReaderGapDark = Color(0xFF262628)
 
 @Composable
 fun PdfViewer(

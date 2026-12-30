@@ -41,7 +41,7 @@ class ContentSampler {
 
     /** Displayed luminance at a doc point (after 深色背景's filter where it applies). */
     private fun sample(dx: Float, dy: Float, s: ViewerState): Float {
-        val gap = if (dark) 0.11f else 0.86f // gap colour: ReaderGapDark, ReaderGapLight
+        val gap = if (dark) 0.15f else 0.86f // gap colour: ReaderGapDark, ReaderGapLight
         if (dy < 0f || dy > s.docH || dx < s.margin || dx > s.margin + s.pageW) return gap
         val p = s.pageAtDocY(dy)
         val top = s.tops[p]
