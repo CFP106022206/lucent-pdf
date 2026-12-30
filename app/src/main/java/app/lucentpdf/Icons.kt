@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 /** Hand-drawn thin-stroke icons (SF Symbols-like), 24×24 grid. Tinted at draw time. */
 object Glyphs {
@@ -427,7 +428,7 @@ fun ContrastGlyph(dark: Boolean, tint: Color, size: Dp = 21.dp) {
     androidx.compose.runtime.LaunchedEffect(dark) {
         val to = if (dark) 180f else 0f
         kotlinx.coroutines.coroutineScope {
-            kotlinx.coroutines.launch {
+            launch {
                 turn.animateTo(to, androidx.compose.animation.core.spring(dampingRatio = 0.62f, stiffness = 240f))
             }
             band.animateTo(to, androidx.compose.animation.core.spring(dampingRatio = 0.5f, stiffness = 150f))
