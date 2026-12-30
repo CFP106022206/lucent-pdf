@@ -35,7 +35,9 @@ enum class InkTool(
 /**
  * One mark on one page, in page coordinates (PDF points, origin top-left). Usually a stroke through
  * [pts] (smoothed for freehand, straight segments for shapes); or a ready-made [shape] path, filled
- * when [fill] (text turned into glyph outlines), which moves and scales as one piece.
+ * when [fill] (text turned into glyph outlines), which moves and scales as one piece; or a photo,
+ * [image] drawn into the box whose corners are [pts] (top left, top right, bottom right, bottom
+ * left: it may be turned). [sig]: part of a signature (scaled with its proportions by default).
  */
 class InkStroke(
     val page: Int,
@@ -48,11 +50,14 @@ class InkStroke(
     val fill: Boolean = false,
     /** Rounded rectangle this stroke was made from: left, top, right, bottom, corner radius. */
     val round: FloatArray? = null,
+    val image: android.graphics.Bitmap? = null,
+    val sig: Boolean = false,
 ) {
     /** Set once the stroke has been written into the document (render generation that includes it). */
     var savedGen = 0
 
-    val path: Path = shape ?: if (smooth) smoothPath(pts) else polyPath(pts)
+    val path: Path = shape ?: if (image != null) polyPath(pts + floatArrayOf(pts[0], pts[1]))
+        else if (smooth) smoothPath(pts) else polyPath(pts)
     val bounds: RectF = RectF().also { r ->
         if (shape != null) {
             shape.computeBounds(r, true)
@@ -67,13 +72,14 @@ class InkStroke(
 
     /** Points the lasso tests: the polyline, or for a ready-made shape its box corners and centre. */
     val probe: FloatArray
-        get() = if (shape == null) pts else floatArrayOf(
+        get() = if (image != null) pts + floatArrayOf((pts[0] + pts[4]) / 2, (pts[1] + pts[5]) / 2)
+        else if (shape == null) pts else floatArrayOf(
             bounds.left, bounds.top, bounds.right, bounds.top, bounds.left, bounds.bottom,
             bounds.right, bounds.bottom, bounds.centerX(), bounds.centerY(),
         )
 
     private fun copy(pts: FloatArray, width: Float, shape: Path?, round: FloatArray? = null) =
-        InkStroke(page, tool, color, width, pts, smooth, shape, fill, round)
+        InkStroke(page, tool, color, width, pts, smooth, shape, fill, round, image, sig)
 
     fun moved(dx: Float, dy: Float) = copy(
         FloatArray(pts.size) { if (it % 2 == 0) pts[it] + dx else pts[it] + dy },
@@ -83,7 +89,10 @@ class InkStroke(
     )
 
     /** Same mark in another colour. */
-    fun withColor(c: Int) = InkStroke(page, tool, c, width, pts, smooth, shape, fill, round)
+    fun withColor(c: Int) = if (image != null) this else InkStroke(page, tool, c, width, pts, smooth, shape, fill, round, null, sig)
+
+    /** Same mark, as part of a signature. */
+    fun signed() = InkStroke(page, tool, color, width, pts, smooth, shape, fill, round, image, true)
 
     /**
      * An outline that comes back to where it began (a drawn or inserted shape): it can be filled.
@@ -91,21 +100,21 @@ class InkStroke(
      */
     val closed: Boolean
         get() {
-            if (shape != null || smooth || pts.size < 8) return false
+            if (shape != null || image != null || smooth || pts.size < 8) return false
             val n = pts.size
             if (hypot(pts[n - 2] - pts[0], pts[n - 1] - pts[1]) < 0.01f) return true
             return n >= 10 && hypot(pts[n - 2] - pts[2], pts[n - 1] - pts[3]) < 0.05f
         }
 
     /** Same shape filled with its colour, or back to an outline. */
-    fun withFill(f: Boolean) = InkStroke(page, tool, color, width, pts, smooth, shape, f, round)
+    fun withFill(f: Boolean) = InkStroke(page, tool, color, width, pts, smooth, shape, f, round, null, sig)
 
     /** Same rounded rectangle with another corner radius. */
     fun withRadius(r: Float): InkStroke {
         val q = round ?: return this
         val rr = r.coerceIn(0f, minOf(q[2] - q[0], q[3] - q[1]) / 2)
         return InkStroke(page, tool, color, width, roundRectPts(q[0], q[1], q[2], q[3], rr), false, null, fill,
-            floatArrayOf(q[0], q[1], q[2], q[3], rr))
+            floatArrayOf(q[0], q[1], q[2], q[3], rr), sig = sig)
     }
 
     /** This stroke under [m] (move/scale/turn); the line gets thicker or thinner with the scale. */
@@ -123,7 +132,7 @@ class InkStroke(
             val rect = RectF(q[0], q[1], q[2], q[3]).also { m.mapRect(it) }
             // a scaled rounded rectangle is rebuilt, so its corners stay round
             return InkStroke(page, tool, color, width * k, roundRectPts(rect.left, rect.top, rect.right, rect.bottom, q[4]), false, null, fill,
-                floatArrayOf(rect.left, rect.top, rect.right, rect.bottom, q[4].coerceAtMost(minOf(rect.width(), rect.height()) / 2)))
+                floatArrayOf(rect.left, rect.top, rect.right, rect.bottom, q[4].coerceAtMost(minOf(rect.width(), rect.height()) / 2)), sig = sig)
         }
         return copy(out, width * k, shape?.let { Path(it).apply { transform(m) } }, r2)
     }
@@ -134,6 +143,14 @@ class InkStroke(
     fun hit(x: Float, y: Float, r: Float): Boolean {
         if (x < bounds.left - r || x > bounds.right + r || y < bounds.top - r || y > bounds.bottom + r) return false
         if (shape != null) return true
+        if (image != null) {
+            if (inPolygon(pts, x, y)) return true
+            for (k in 0 until 4) {
+                val j = (k + 1) % 4
+                if (segDist(x, y, pts[k * 2], pts[k * 2 + 1], pts[j * 2], pts[j * 2 + 1]) <= r) return true
+            }
+            return false
+        }
         val rr = r + width / 2
         if (pts.size == 2) return hypot(x - pts[0], y - pts[1]) <= rr
         var i = 0
@@ -149,13 +166,13 @@ class InkStroke(
      * resampled finely first so long straight segments are cut exactly where the circle crosses.
      */
     fun cut(x: Float, y: Float, r: Float): List<InkStroke> {
-        if (shape != null) return emptyList() // a text block or loaded shape goes as a whole
+        if (shape != null || image != null) return emptyList() // a text block, shape or photo goes as a whole
         val rr = r + width * 0.3f
         val step = (r / 3f).coerceAtLeast(0.3f)
         val out = ArrayList<InkStroke>()
         val run = FloatList()
         fun flush() {
-            if (run.size >= 4) out += InkStroke(page, tool, color, width, run.toArray(), smooth)
+            if (run.size >= 4) out += InkStroke(page, tool, color, width, run.toArray(), smooth, sig = sig)
             run.clear()
         }
         fun visit(px: Float, py: Float) {
@@ -385,6 +402,19 @@ class InkSession {
         xformVersion++
     }
 
+    /**
+     * A new selection: photos and signatures scale with their proportions unless unlocked; anything
+     * else freely.
+     */
+    private fun pick(list: List<InkStroke>) {
+        selection = list
+        frame = null
+        lockAspect = list.any { it.image != null || it.sig }
+    }
+
+    /** The selection has something with a colour (not only photos). */
+    val selectionColored: Boolean get() = selection.any { it.image == null }
+
     /** Duplicate of the selection, nudged down-right, becomes the selection. */
     fun copySelection() {
         val sel = selection
@@ -403,8 +433,7 @@ class InkSession {
         strokes.addAll(list)
         push(InkChange(emptyList(), list))
         tool = InkTool.Lasso
-        selection = list
-        frame = null
+        pick(list)
     }
 
     /** The selection is one rounded rectangle: its corner radius can be changed. */
@@ -701,8 +730,7 @@ class InkSession {
         } else if (tool == InkTool.Eraser) {
             if (gestureRemoved.isNotEmpty() || gestureAdded.isNotEmpty()) push(InkChange(gestureRemoved, gestureAdded))
         } else if (tool == InkTool.Lasso) {
-            selection = select(livePage, live.copyOf(liveN))
-            frame = null
+            pick(select(livePage, live.copyOf(liveN)))
         } else if (dismissTouch && liveLength() < 3f) {
             // a tap that only dismissed the selection: no dot
         } else {
@@ -710,7 +738,7 @@ class InkSession {
             strokes += s
             push(InkChange(emptyList(), listOf(s)))
             // a closed shape the finger rested on comes out selected, ready to move or resize
-            if (snappedShape) { selection = listOf(s); frame = null }
+            if (snappedShape) pick(listOf(s))
         }
         cancel()
     }
@@ -761,7 +789,8 @@ class InkSession {
     }
 
     private fun erase(x: Float, y: Float, r: Float) {
-        val hit = strokes.filter { it.savedGen == 0 && it.page == livePage && it.hit(x, y, r) }
+        // a photo stays: erasing what was written over it must not take it away (delete it from its menu)
+        val hit = strokes.filter { it.savedGen == 0 && it.page == livePage && it.image == null && it.hit(x, y, r) }
         if (hit.isEmpty()) return
         for (s in hit) {
             val pieces = if (pixelEraser) s.cut(x, y, r) else emptyList()
@@ -879,7 +908,20 @@ class InkPainter {
         canvas.drawCircle(x, y, 6f * unit, handleRing)
     }
 
-    fun draw(canvas: Canvas, s: InkStroke, dark: Boolean) = draw(canvas, s.path, s.tool, s.color, s.width, dark, s.fill)
+    private val photoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val photoMatrix = android.graphics.Matrix()
+
+    fun draw(canvas: Canvas, s: InkStroke, dark: Boolean) {
+        val img = s.image
+        if (img != null) {
+            // as it is in any page colour: a photo is not ink
+            val w = img.width.toFloat(); val h = img.height.toFloat()
+            photoMatrix.setPolyToPoly(floatArrayOf(0f, 0f, w, 0f, 0f, h), 0, floatArrayOf(s.pts[0], s.pts[1], s.pts[2], s.pts[3], s.pts[6], s.pts[7]), 0, 3)
+            canvas.drawBitmap(img, photoMatrix, photoPaint)
+            return
+        }
+        draw(canvas, s.path, s.tool, s.color, s.width, dark, s.fill)
+    }
 
     fun draw(canvas: Canvas, path: Path, tool: InkTool, color: Int, width: Float, dark: Boolean, fill: Boolean = false) {
         // On screen the highlighter blends (multiply/screen) so it can be strong without hiding text.

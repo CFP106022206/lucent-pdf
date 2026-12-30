@@ -142,9 +142,38 @@ fun signatureStrokes(sig: Signature, page: Int, cx: Float, cy: Float, widthPt: F
     val oy = cy - (minY + maxY) / 2 * k
     val w = (widthPt / 90f).coerceIn(0.8f, 3f)
     return sig.map { p ->
-        InkStroke(page, InkTool.Pen, color, w, FloatArray(p.size) { if (it % 2 == 0) ox + p[it] * k else oy + p[it] * k })
+        InkStroke(page, InkTool.Pen, color, w, FloatArray(p.size) { if (it % 2 == 0) ox + p[it] * k else oy + p[it] * k }, sig = true)
     }
 }
+
+/**
+ * A photo as a mark: [img] [widthPt] wide (at most most of the page), centred on [cx], [cy];
+ * its corners are the stroke's points.
+ */
+fun photoStroke(img: android.graphics.Bitmap, page: Int, cx: Float, cy: Float, widthPt: Float, pageW: Float, pageH: Float): InkStroke {
+    val ratio = img.height.toFloat() / img.width.coerceAtLeast(1)
+    var w = minOf(widthPt, pageW * 0.8f)
+    if (w * ratio > pageH * 0.8f) w = pageH * 0.8f / ratio
+    val h = w * ratio
+    val l = cx - w / 2; val t = cy - h / 2
+    return InkStroke(page, InkTool.Pen, 0, 0f, floatArrayOf(l, t, l + w, t, l + w, t + h, l, t + h), smooth = false, image = img)
+}
+
+/**
+ * Reads a picked photo for the page: upright as taken, at most [maxSide] pixels on its long side
+ * (a photo goes into the PDF uncompressed by JPEG, so a full-size one would make it huge).
+ */
+fun decodePhoto(context: android.content.Context, uri: android.net.Uri, maxSide: Int = 1600): android.graphics.Bitmap? = runCatching {
+    val src = android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
+    val bmp = android.graphics.ImageDecoder.decodeBitmap(src) { dec, info, _ ->
+        dec.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+        val w = info.size.width; val h = info.size.height
+        val k = maxSide.toFloat() / maxOf(w, h)
+        if (k < 1f) dec.setTargetSize((w * k).toInt().coerceAtLeast(1), (h * k).toInt().coerceAtLeast(1))
+    }
+    if (bmp.config == android.graphics.Bitmap.Config.ARGB_8888) bmp
+    else bmp.copy(android.graphics.Bitmap.Config.ARGB_8888, false).also { bmp.recycle() }
+}.onFailure { android.util.Log.w("LucentPDF", "photo", it) }.getOrNull()
 
 // ------------------------------------------------------------------ UI
 

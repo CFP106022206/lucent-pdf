@@ -132,6 +132,8 @@
     <string name="add_text">添加文本</string>
     <string name="add_signature">添加签名</string>
     <string name="add_shape">添加形状</string>
+    <string name="add_photo">添加照片</string>
+    <string name="cant_read_photo">无法读取这张照片</string>
     <string name="text_small">小</string>
     <string name="text_medium">中</string>
     <string name="text_large">大</string>

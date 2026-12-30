@@ -157,6 +157,17 @@ object Glyphs {
         }
     }
 
+    /** Photo: a framed picture with a hill and the sun. */
+    val Photo = icon("photo") {
+        stroke(1.7f) {
+            moveTo(5.5f, 5f); lineTo(18.5f, 5f); arcTo(2.2f, 2.2f, 0f, false, true, 20.7f, 7.2f); lineTo(20.7f, 16.8f)
+            arcTo(2.2f, 2.2f, 0f, false, true, 18.5f, 19f); lineTo(5.5f, 19f); arcTo(2.2f, 2.2f, 0f, false, true, 3.3f, 16.8f)
+            lineTo(3.3f, 7.2f); arcTo(2.2f, 2.2f, 0f, false, true, 5.5f, 5f); close()
+            moveTo(3.6f, 16.6f); lineTo(9f, 11.4f); lineTo(13.4f, 15.6f); lineTo(15.6f, 13.5f); lineTo(20.4f, 17.8f)
+        }
+        fill { circle(15.8f, 9.2f, 1.6f) }
+    }
+
     /** iOS "doc.on.doc": two overlapping rounded sheets. */
     val Copy = icon("copy") {
         stroke(1.8f) {

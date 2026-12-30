@@ -788,6 +788,21 @@ private fun Reader(
         ink.insert(signatureStrokes(sig, p, x, y, 180f * ptPerDp(p), ink.color(InkTool.Pen)))
     }
 
+    fun insertPhoto(img: android.graphics.Bitmap) {
+        val (p, x, y) = viewCenter()
+        ink.insert(listOf(photoStroke(img, p, x, y, 200f * ptPerDp(p), state.ptsW(p), state.ptsH(p))))
+    }
+
+    // the system photo picker: no storage permission needed
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { picked ->
+        if (picked == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val img = withContext(Dispatchers.IO) { decodePhoto(context, picked) }
+            if (img == null) Toast.makeText(context, context.getString(R.string.cant_read_photo), Toast.LENGTH_SHORT).show()
+            else insertPhoto(img)
+        }
+    }
+
     fun enterInk() {
         ink.active = true
         chrome = true
@@ -1409,18 +1424,20 @@ private fun Reader(
                 }
             }
             GlassToolbar(backdrop, style) {
-                // colour of the selection: tap to recolour it
-                val selColor = ink.selection.firstOrNull()?.color ?: 0xFF000000.toInt()
-                Box(
-                    Modifier.size(width = 52.dp, height = 50.dp).pressable(style.press, insetX = 4.dp, insetY = 4.dp) {
-                        plusOpen = false; colorOpen = false; widthOpen = false
-                        selColorOpen = !selColorOpen
-                    },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(Modifier.size(26.dp).background(Color(selColor), CapsuleShape).border(0.7.dp, style.separator, CapsuleShape))
+                // colour of the selection: tap to recolour it (photos have none)
+                if (ink.selectionColored) {
+                    val selColor = ink.selection.firstOrNull { it.image == null }?.color ?: 0xFF000000.toInt()
+                    Box(
+                        Modifier.size(width = 52.dp, height = 50.dp).pressable(style.press, insetX = 4.dp, insetY = 4.dp) {
+                            plusOpen = false; colorOpen = false; widthOpen = false
+                            selColorOpen = !selColorOpen
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.size(26.dp).background(Color(selColor), CapsuleShape).border(0.7.dp, style.separator, CapsuleShape))
+                    }
+                    Box(Modifier.size(width = 1.dp, height = 26.dp).background(style.separator))
                 }
-                Box(Modifier.size(width = 1.dp, height = 26.dp).background(style.separator))
                 // filled or outline, for closed shapes: the square shows which it is now
                 if (ink.canFill) {
                     val filled = ink.selectionFilled
@@ -1471,7 +1488,7 @@ private fun Reader(
         }
         Overlay(selColorOpen, { selColorOpen = false }, dim = false) { p ->
             InkColorPanel(
-                backdrop, style, stringResource(R.string.color), ink.selection.firstOrNull()?.color ?: ink.color(), ink.colorMode, { ink.colorMode = it }, p,
+                backdrop, style, stringResource(R.string.color), ink.selection.firstOrNull { it.image == null }?.color ?: ink.color(), ink.colorMode, { ink.colorMode = it }, p,
                 Modifier
                     .onSizeChanged { selPanelSize = it }
                     .offset {
@@ -1502,6 +1519,10 @@ private fun Reader(
                     if (signatures.isEmpty()) { sigPadInserts = true; sigPadOpen = true } else sigPopOpen = true
                 }
                 MenuRow(style, Glyphs.Shapes, stringResource(R.string.add_shape)) { plusOpen = false; shapeOpen = true }
+                MenuRow(style, Glyphs.Photo, stringResource(R.string.add_photo)) {
+                    plusOpen = false
+                    photoPicker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }
             }
         }
 

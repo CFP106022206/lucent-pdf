@@ -9,6 +9,7 @@ import android.graphics.RectF
 import android.graphics.pdf.LoadParams
 import android.graphics.pdf.PdfRenderer
 import android.graphics.pdf.RenderParams
+import android.graphics.pdf.component.PdfPageImageObject
 import android.graphics.pdf.component.PdfPagePathObject
 import android.graphics.pdf.component.StampAnnotation
 import androidx.compose.runtime.getValue
@@ -166,12 +167,7 @@ class PdfDoc private constructor(
         val out = ArrayList<InkStroke>()
         for (pair in page.pageAnnotations) {
             val a = pair.second as? StampAnnotation ?: continue
-            val objs = a.objects
-            if (objs.isEmpty() || objs.any { it !is PdfPagePathObject }) return null
-            val place = placement(index, page)
-            val strokes = objs.mapNotNull { toStroke(index, it as PdfPagePathObject, place) }
-            if (strokes.size != objs.size) return null
-            out += strokes
+            out += stampStrokes(index, page, a) ?: return null
         }
         return out
     }
@@ -326,12 +322,7 @@ class PdfDoc private constructor(
             val remove = ArrayList<Int>()
             for (pair in page.pageAnnotations) {
                 val a = pair.second as? StampAnnotation ?: continue
-                val objs = a.objects
-                if (objs.isEmpty() || objs.any { it !is PdfPagePathObject }) continue
-                val place = placement(index, page)
-                val strokes = objs.mapNotNull { toStroke(index, it as PdfPagePathObject, place) }
-                if (strokes.size != objs.size) continue
-                out += strokes
+                out += stampStrokes(index, page, a) ?: continue
                 remove += pair.first
             }
             remove.sortedDescending().forEach { page.removePageAnnotation(it) }
@@ -350,6 +341,15 @@ class PdfDoc private constructor(
     private class Placement(val l: FloatArray, val tx: Float, val ty: Float, val hd: Float, val cx: Float, val cy: Float) {
         fun lx(x: Float, y: Float) = l[0] * x + l[1] * y
         fun ly(x: Float, y: Float) = l[2] * x + l[3] * y
+
+        /** Display point (page points, y down) → PDF space. */
+        fun toUser(x: Float, y: Float) = floatArrayOf(lx(x, y) + tx + cx, ly(x, y) + ty + cy)
+
+        /** PDF space → display point (L is its own inverse). */
+        fun fromUser(x: Float, y: Float): FloatArray {
+            val ux = x - tx - cx; val uy = y - ty - cy
+            return floatArrayOf(lx(ux, uy), ly(ux, uy))
+        }
 
         /** Shift (display points) to add to path points written 1/[k] times larger with scale [k]. */
         fun writeShift(k: Float): Pair<Float, Float> {
@@ -380,6 +380,61 @@ class PdfDoc private constructor(
             270 -> Placement(floatArrayOf(0f, -1f, -1f, 0f), wu, hu, hd, g[1], g[2])
             else -> Placement(floatArrayOf(1f, 0f, 0f, -1f), 0f, hd, hd, g[1], g[2])
         }
+    }
+
+    /**
+     * A stamp of ours as marks: made only of paths (one stroke each; several in one stamp are a
+     * signature) or of one photo. Null when it holds anything else (another app's stamp).
+     */
+    @SuppressLint("NewApi")
+    private fun stampStrokes(index: Int, page: PdfRenderer.Page, a: StampAnnotation): List<InkStroke>? {
+        val objs = a.objects
+        if (objs.isEmpty()) return null
+        val place = placement(index, page)
+        if (objs.size == 1 && objs[0] is PdfPageImageObject) {
+            return toPhoto(index, objs[0] as PdfPageImageObject, place, page.height.toFloat())?.let { listOf(it) }
+        }
+        if (objs.any { it !is PdfPagePathObject }) return null
+        val strokes = objs.mapNotNull { toStroke(index, it as PdfPagePathObject, place) }
+        if (strokes.size != objs.size) return null
+        return if (strokes.size > 1) strokes.map { it.signed() } else strokes
+    }
+
+    /**
+     * The platform hands an image's placement over as a "device" matrix of the image's unit square
+     * (y down) built from the PDF one Q with the page height H (image_object.cc,
+     * GetPageToDeviceMatrix / SetDeviceToPageMatrix): a = Qa, b = −Qb, c = −Qc, d = Qd,
+     * e = Qe + Qc, f = H − Qf − Qd. Q itself is in PDF space, so the page's turn and box origin
+     * come in through [Placement.toUser].
+     */
+    private fun photoMatrix(pts: FloatArray, place: Placement, h: Float): Matrix {
+        val tl = place.toUser(pts[0], pts[1]); val tr = place.toUser(pts[2], pts[3]); val bl = place.toUser(pts[6], pts[7])
+        val qa = tr[0] - tl[0]; val qb = tr[1] - tl[1]
+        val qc = tl[0] - bl[0]; val qd = tl[1] - bl[1]
+        val qe = bl[0]; val qf = bl[1]
+        return Matrix().apply { setValues(floatArrayOf(qa, -qc, qe + qc, -qb, qd, h - qf - qd, 0f, 0f, 1f)) }
+    }
+
+    @SuppressLint("NewApi")
+    private fun toPhoto(page: Int, o: PdfPageImageObject, place: Placement, h: Float): InkStroke? {
+        val bmp = o.bitmap ?: return null
+        val v = o.matrix ?: return null
+        val m = when (v.size) {
+            9 -> v
+            6 -> floatArrayOf(v[0], v[2], v[4], v[1], v[3], v[5], 0f, 0f, 1f)
+            else -> return null
+        }
+        val qa = m[0]; val qc = -m[1]; val qe = m[2] - qc
+        val qb = -m[3]; val qd = m[4]; val qf = h - m[5] - qd
+        // corners of the unit square (y up): top left (0, 1), top right, bottom right, bottom left
+        val user = floatArrayOf(qc + qe, qd + qf, qa + qc + qe, qb + qd + qf, qa + qe, qb + qf, qe, qf)
+        val pts = FloatArray(8)
+        for (k in 0 until 4) {
+            val d = place.fromUser(user[k * 2], user[k * 2 + 1])
+            pts[k * 2] = d[0]; pts[k * 2 + 1] = d[1]
+        }
+        val img = if (bmp.config == Bitmap.Config.ARGB_8888) bmp else bmp.copy(Bitmap.Config.ARGB_8888, false)
+        return InkStroke(page, InkTool.Pen, 0, 0f, pts, smooth = false, image = img)
     }
 
     @SuppressLint("NewApi")
@@ -454,7 +509,19 @@ class PdfDoc private constructor(
                 val (sx, sy) = placement(index, page).writeShift(1f / PRECISION)
                 up.preTranslate(sx, sy)
                 val down = Matrix().apply { setScale(1f / PRECISION, 1f / PRECISION) }
+                val place = placement(index, page)
+                // a signature's strokes go into one stamp (so it reads back as one)
+                val sigObjs = ArrayList<PdfPagePathObject>()
+                val sigBounds = RectF()
                 for (s in list) {
+                    val img = s.image
+                    if (img != null) {
+                        val obj = PdfPageImageObject(img).apply { setMatrix(photoMatrix(s.pts, place, page.height.toFloat())) }
+                        val b = RectF(s.bounds).also { toPdf.mapRect(it) }
+                        page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj) })
+                        applied += s
+                        continue
+                    }
                     // The platform writes a closed subpath as a plain line back to its start, so the
                     // last corner would get two flat ends: run on along the first edge instead.
                     val pts = s.pts
@@ -487,8 +554,17 @@ class PdfDoc private constructor(
                         setMatrix(down)
                     }
                     val b = RectF(s.bounds).also { toPdf.mapRect(it) }
-                    page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj) })
+                    if (s.sig) {
+                        if (sigObjs.isEmpty()) sigBounds.set(b) else sigBounds.union(b)
+                        sigObjs += obj
+                    } else {
+                        page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj) })
+                    }
                     applied += s
+                }
+                // (a one-stroke signature reads back as an ordinary stroke)
+                if (sigObjs.isNotEmpty()) {
+                    page.addPageAnnotation(StampAnnotation(sigBounds).apply { sigObjs.forEach { addObject(it) } })
                 }
             }
         }
