@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Renders the launcher icon: a see-through glass PDF page on a near-black tile (the tile as in
-Lucent Browser's icon), with a violet liquid-glass capsule that really refracts what is behind it (pixels are
+Lumili Browser's icon), with a violet liquid-glass capsule that really refracts what is behind it (pixels are
 resampled through a lens profile, not faked).
 
 Needs NumPy and Pillow. The "PDF" mark uses macOS's SF Rounded (Heavy); other systems fall back to
@@ -65,7 +65,7 @@ def blur(arr, sigma):
 
 
 # ---------------------------------------------------------------- background
-# The same tile as Lucent Browser's icon (its tools/gen_icon.py): near-black like iOS 26's dark glass
+# The same tile as Lumili Browser's icon (its tools/gen_icon.py): near-black like iOS 26's dark glass
 # icons, #242426 at the upper left to #0D0D0F at the lower right across the visible 72dp (18..90 of
 # 108), with a faint light at the upper left. No lit rim: the launcher draws its own.
 c0 = np.array([0x24, 0x24, 0x26]) / 255
@@ -116,7 +116,7 @@ for i, (y, w) in enumerate([(cy + 0.056, 0.250), (cy + 0.106, 0.250), (cy + 0.15
     bar = sd_round_rect(left + 0.055 + w / 2, y, w / 2, 0.0100, 0.0100)
     img = over(img, (0.80, 0.75, 0.70), aa(bar) * 0.55)
 
-# "PDF" in bright lavender (Bold, a little over half the page wide), lit like Lucent Browser's needle: a thin
+# "PDF" in bright lavender (Bold, a little over half the page wide), lit like Lumili Browser's needle: a thin
 # sharp shadow down and right, and its colour spilling onto the glass round it, mostly on the
 # shadow side, fading out within the page
 mark = Image.new("L", (W, W), 0)

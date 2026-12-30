@@ -1,6 +1,6 @@
 # 开发说明
 
-给想编译、修改流璃PDF（Lucent PDF）代码的人。使用说明见 [README](README.md)。
+给想编译、修改流璃PDF（Lumili PDF）代码的人。使用说明见 [README](README.md)。
 
 ## 编译
 
@@ -11,7 +11,7 @@
 ./gradlew assembleFullRelease      # 内置文字识别模型的发布版
 ```
 
-- 包名 `app.lucentpdf`，`minSdk 35`（Android 15），`targetSdk 37`
+- 包名 `app.lumilipdf`，`minSdk 35`（Android 15），`targetSdk 37`
 - 两个 flavor：
   - `play`：文字识别模型由 Google Play 服务下载（`play-services-mlkit-text-recognition-chinese`）
   - `full`：模型打包进 APK（`com.google.mlkit:text-recognition-chinese`），只含 `arm64-v8a`
@@ -34,33 +34,33 @@
 - **渲染**：`android.graphics.pdf.PdfRenderer`，即系统内置的 pdfium，APK 里没有原生 PDF 库。它自带文字搜索（`Page.searchText`）和页面对象编辑（`android.graphics.pdf.component`），所以需要 Android 15
   - PdfRenderer 不是线程安全的，一次只能打开一页，所以所有调用都在一个专用线程上排队，每次打开、用完就关
   - 每页按屏幕宽度渲染一张底图（LRU 缓存，上限约 160 MB，只保留可见页附近的）。放大后停手约 0.1 秒，只额外渲染屏幕可见的那一块
-- **界面**：Jetpack Compose，只用 foundation 和 ui，没有引入 Material 库。图标都是自己画的细线矢量图（[`Icons.kt`](app/src/main/java/app/lucentpdf/Icons.kt)）
+- **界面**：Jetpack Compose，只用 foundation 和 ui，没有引入 Material 库。图标都是自己画的细线矢量图（[`Icons.kt`](app/src/main/java/app/lumilipdf/Icons.kt)）
 - **液态玻璃**：[Kyant0/AndroidLiquidGlass（backdrop）](https://github.com/Kyant0/AndroidLiquidGlass)
   - 用 RuntimeShader 实时做透镜折射、模糊、色散和鲜艳度，每帧跟着页面内容更新
-  - 按玻璃下方页面的亮度加一层很淡的深色或浅色膜，保证图标看得清（[`Sampler.kt`](app/src/main/java/app/lucentpdf/Sampler.kt)，直接读已有的页面位图，不回读 GPU）
+  - 按玻璃下方页面的亮度加一层很淡的深色或浅色膜，保证图标看得清（[`Sampler.kt`](app/src/main/java/app/lumilipdf/Sampler.kt)，直接读已有的页面位图，不回读 GPU）
   - 分段控件滑块和文字放大镜是不加模糊的透明玻璃，只折射边缘
-  - 菜单从按钮变形展开；放大镜和标注小球拖动时有拖尾拉伸和撞边回弹（[`Jelly.kt`](app/src/main/java/app/lucentpdf/Jelly.kt)）
+  - 菜单从按钮变形展开；放大镜和标注小球拖动时有拖尾拉伸和撞边回弹（[`Jelly.kt`](app/src/main/java/app/lumilipdf/Jelly.kt)）
 - **标注**：每一笔保存为一个图章批注（`StampAnnotation`），里面装着矢量路径对象，由 PdfRenderer 的页面编辑接口写回 PDF。重新打开时从这些批注读回笔迹，可以继续编辑
-  - 规则图形识别（[`ShapeFit.kt`](app/src/main/java/app/lucentpdf/ShapeFit.kt)）是纯几何拟合，手指停住时算一次，没有模型
+  - 规则图形识别（[`ShapeFit.kt`](app/src/main/java/app/lumilipdf/ShapeFit.kt)）是纯几何拟合，手指停住时算一次，没有模型
   - 添加文本用系统字体转成轮廓路径，所以支持中文，也不需要往 PDF 里嵌字体
   - 系统的 PDF 引擎只会把荧光笔半透明地盖在字上。所以页面上有本应用的荧光笔笔迹时，这页的本应用笔迹改由阅读器自己画（正片叠底，落在文字后面）；其他应用的图章照原样由引擎画
-- **管理页面**（[`Pages.kt`](app/src/main/java/app/lucentpdf/Pages.kt)、[`PdfPages.java`](app/src/main/java/app/lucentpdf/PdfPages.java)）：
+- **管理页面**（[`Pages.kt`](app/src/main/java/app/lumilipdf/Pages.kt)、[`PdfPages.java`](app/src/main/java/app/lumilipdf/PdfPages.java)）：
   - 进入前先把所有标注写进打开的文档（只在内存里，`flushInk`），这样标注就是页面对象上的注释，页面移到哪里它就跟到哪里
   - 每次修改都是 `PdfPages.arrange`：给出新顺序里每一页来自原来的第几页、转多少度（或者是空白页），以增量更新写入。根页面树节点保留、直接挂所有页；中间节点不再用，继承来的 Resources、MediaBox、CropBox、Rotate 写进页面本身。删除就是不再列出，复制时连注释一起克隆（表单控件和弹出注释除外；旧式按对象加密的文件里不能克隆）
   - 撤销/恢复（`PdfDoc.arrange` / `undoPages` / `redoPages`）：第一步之前把打开的文档整份写成底稿，之后每一步只存它的增量更新（`PdfPages.arrangeUpdate`，几百字节到上百 KB）。某一步的文件就是底稿接上到这一步为止的增量，直接换过去，不倒推。最多撤销 30 步（`MAX_PAGE_UNDO`），再多就把最早的一步并进底稿。之后再画标注就清掉这份历史
   - 占用：存储大约是文件大小的 2 倍（底稿和正在看的那一份）加上各步增量；内存每次操作临时用掉大约一份文件大小（整份读进来解析，流的内容不留），清单里开了 `largeHeap`。存储不够放历史时（ENOSPC）放掉历史，只用一份副本照常完成这次修改，提示不能撤销；连这一份都放不下，或内存不够（`OutOfMemoryError`），提示一句，页面不变
   - 删页时（`PdfPages.unlink`），留下的页面上指向被删页面的链接注释拿掉（文字还在，只是不再是链接），目录里指向它的书签删掉（下面还有书签的就留作不能点的标题，`/Count` 重算），指向它的打开动作去掉。直接目标和命名目标（旧式 `/Dests` 和 `/Names` 名称树）都认。不改指其他页面：删掉大半本书时所有链接都会挤到同一页
-  - 系统 PDF 引擎整份重写时会保留没人引用的对象，删掉的页面还在文件里。所以这次打开后改过页面的话，保存和另存都再过一遍 [`PdfCompact.java`](app/src/main/java/app/lucentpdf/PdfCompact.java)：从 trailer 出发只留下能走到的对象（不在页面树里的页面对象不跟进，指向它的引用就成了空引用），流原样按字节复制，对象编号不变。加密文件不做
+  - 系统 PDF 引擎整份重写时会保留没人引用的对象，删掉的页面还在文件里。所以这次打开后改过页面的话，保存和另存都再过一遍 [`PdfCompact.java`](app/src/main/java/app/lumilipdf/PdfCompact.java)：从 trailer 出发只留下能走到的对象（不在页面树里的页面对象不跟进，指向它的引用就成了空引用），流原样按字节复制，对象编号不变。加密文件不做
   - 识别出的文字按新顺序对应过去，转过的页丢掉；阅读器按新的页数和尺寸重新排版
-  - 拖动排序的手势取自浏览器标签页总览（[`GridDrag.kt`](app/src/main/java/app/lucentpdf/GridDrag.kt)）
+  - 拖动排序的手势取自浏览器标签页总览（[`GridDrag.kt`](app/src/main/java/app/lumilipdf/GridDrag.kt)）
 - **新建 PDF**：`PdfPages.blank`，手写的一页 A4 最小 PDF
 - **深色背景**：页面位图通过 `DarkMatrix` 颜色矩阵显示（反相再转 180° 色相，乘 0.9）。本身就是深色的页面不处理：每页渲染时取 40×40 个点的平均亮度，低于 0.4 就记进 `PdfDoc.darkPages`，这页不加滤镜，管理页面的缩略图、玻璃下的亮度取样、导出时也照这个判断。菜单里的图标（`ContrastGlyph`）：右半边的粗环从内半圆的边一直到外圈；切换时转半圈，同时内半圆变大、外圈收小，落定时回到原样，内外同步转动
-- **导出 PDF 时保留深色背景**（[`PdfDark.java`](app/src/main/java/app/lucentpdf/PdfDark.java)）：每页原来的内容做成表单 XObject，新内容是：白纸上画一遍原页，盖一层白色 Difference（全部颜色反转，红变青），再把原页包成隔离透明组用 Hue 混合叠上（色相取回原来的，饱和度和反转后的亮度保持，所以只翻转了亮度），最后盖 90% 灰 Multiply（和阅读器的 `DarkMatrix` 一样柔和一点）。第二遍一定要包成透明组：Chrome、Word 生成的 PDF 会在自己的图形状态里写明 `/BM /Normal`，会盖过外面设的 Hue。注释画在页面内容之后，所以标注和照片保持原色。文字还是文字，文件只多几十 KB。本身就是深色的页面跳过。加密文件先解除再处理，有打开密码的话用同一个密码重新加密（AES-256）
-- **加密**：[`PdfEncryptor.java`](app/src/main/java/app/lucentpdf/PdfEncryptor.java) 是一个不依赖第三方库的 PDF 解析和重写器，支持对象流和增量更新，用来写 AES-256（PDF 2.0 / R6）加密。解除限制另存直接用 `PdfRenderer.write(out, removePasswordProtection = true)`
-- **文字识别**：Google ML Kit Text Recognition（中文模型，同时识别拉丁字母）。识别引擎抽象为 `OcrEngine` 接口（[`Ocr.kt`](app/src/main/java/app/lucentpdf/Ocr.kt)），以后可以换成更强的模型
+- **导出 PDF 时保留深色背景**（[`PdfDark.java`](app/src/main/java/app/lumilipdf/PdfDark.java)）：每页原来的内容做成表单 XObject，新内容是：白纸上画一遍原页，盖一层白色 Difference（全部颜色反转，红变青），再把原页包成隔离透明组用 Hue 混合叠上（色相取回原来的，饱和度和反转后的亮度保持，所以只翻转了亮度），最后盖 90% 灰 Multiply（和阅读器的 `DarkMatrix` 一样柔和一点）。第二遍一定要包成透明组：Chrome、Word 生成的 PDF 会在自己的图形状态里写明 `/BM /Normal`，会盖过外面设的 Hue。注释画在页面内容之后，所以标注和照片保持原色。文字还是文字，文件只多几十 KB。本身就是深色的页面跳过。加密文件先解除再处理，有打开密码的话用同一个密码重新加密（AES-256）
+- **加密**：[`PdfEncryptor.java`](app/src/main/java/app/lumilipdf/PdfEncryptor.java) 是一个不依赖第三方库的 PDF 解析和重写器，支持对象流和增量更新，用来写 AES-256（PDF 2.0 / R6）加密。解除限制另存直接用 `PdfRenderer.write(out, removePasswordProtection = true)`
+- **文字识别**：Google ML Kit Text Recognition（中文模型，同时识别拉丁字母）。识别引擎抽象为 `OcrEngine` 接口（[`Ocr.kt`](app/src/main/java/app/lumilipdf/Ocr.kt)），以后可以换成更强的模型
   - 没有文字层的页面整页识别；有文字也有图片的页面只补上图片里的字：识别出的一行如果已经在文字层里（按相邻字符对比较，容忍个别识别错字），就丢掉
   - 结果按文档缓存，搜索和选字直接用
-- **文件信息**：PdfRenderer 不提供 PDF 版本和 `/Info` 字典，[`FileInfo.kt`](app/src/main/java/app/lucentpdf/FileInfo.kt) 自己读文件头和 trailer（字符串按 PDFDocEncoding 或 UTF-16 解码）
+- **文件信息**：PdfRenderer 不提供 PDF 版本和 `/Info` 字典，[`FileInfo.kt`](app/src/main/java/app/lumilipdf/FileInfo.kt) 自己读文件头和 trailer（字符串按 PDFDocEncoding 或 UTF-16 解码）
 - **文件访问**：只通过系统文件选择器（SAF）和「打开方式」拿到的 URI，最近文件保留持久授权；重命名、删除走 DocumentsProvider
 
 ## 已知限制
@@ -74,7 +74,7 @@
 
 ## 代码结构
 
-源码都在 [`app/src/main/java/app/lucentpdf/`](app/src/main/java/app/lucentpdf/)：
+源码都在 [`app/src/main/java/app/lumilipdf/`](app/src/main/java/app/lumilipdf/)：
 
 | 文件 | 内容 |
 | --- | --- |
@@ -113,7 +113,7 @@
 
 1. 把 `values/` 下的这两份文件复制到新目录（如 `values-ja/`）并翻译
 2. 在 [`res/xml/locales_config.xml`](app/src/main/res/xml/locales_config.xml) 里加上语言代码，系统设置的「应用语言」里才会出现
-3. 在 [`Settings.kt`](app/src/main/java/app/lucentpdf/Settings.kt) 的 `Languages` 列表里加上一项，应用内的「设置 → 语言」里才会出现
+3. 在 [`Settings.kt`](app/src/main/java/app/lumilipdf/Settings.kt) 的 `Languages` 列表里加上一项，应用内的「设置 → 语言」里才会出现
 
 几条约定：
 

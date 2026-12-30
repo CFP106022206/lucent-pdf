@@ -14,7 +14,7 @@ val keystoreProps = Properties().apply {
 val hasReleaseKey = keystoreProps.getProperty("keyBase64") != null
 
 android {
-    namespace = "app.lucentpdf"
+    namespace = "app.lumilipdf"
     // Compose 1.13 / backdrop 2.0.2 need the 37.2 platform (Android 17 QPR2).
     compileSdk {
         version = release(37) {
@@ -23,7 +23,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "app.lucentpdf"
+        applicationId = "app.lumilipdf"
         // 35 = Android 15: PdfRenderer gained text search (Page.searchText) there.
         minSdk = 35
         targetSdk = 37

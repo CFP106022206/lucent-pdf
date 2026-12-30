@@ -65,9 +65,9 @@ jobs:
       - name: Collect APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/play/release/*.apk dist/LucentPDF-${GITHUB_RUN_NUMBER}.apk
+          cp app/build/outputs/apk/play/release/*.apk dist/LumiliPDF-${GITHUB_RUN_NUMBER}.apk
           if ls app/build/outputs/apk/full/release/*.apk >/dev/null 2>&1; then
-            cp app/build/outputs/apk/full/release/*.apk dist/LucentPDF-${GITHUB_RUN_NUMBER}-full.apk
+            cp app/build/outputs/apk/full/release/*.apk dist/LumiliPDF-${GITHUB_RUN_NUMBER}-full.apk
           fi
           ls -la dist
           BT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)
@@ -79,7 +79,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
-          name: LucentPDF-${{ github.run_number }}
+          name: LumiliPDF-${{ github.run_number }}
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 30

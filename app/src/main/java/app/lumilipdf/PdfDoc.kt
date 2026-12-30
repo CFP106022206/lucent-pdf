@@ -1,0 +1,1045 @@
+package app.lumilipdf
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.RectF
+import android.graphics.pdf.LoadParams
+import android.graphics.pdf.PdfRenderer
+import android.graphics.pdf.RenderParams
+import android.graphics.pdf.component.PdfPageImageObject
+import android.graphics.pdf.component.PdfPagePathObject
+import android.graphics.pdf.component.StampAnnotation
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.withContext
+import java.io.Closeable
+import kotlin.math.roundToInt
+import java.io.File
+import java.util.concurrent.Executors
+
+class PasswordRequiredException : Exception()
+
+/**
+ * Thin wrapper over the platform [PdfRenderer] (system pdfium: nothing native ships in the APK).
+ * PdfRenderer is not thread-safe and allows one open page at a time, so every call runs on a
+ * single dedicated thread; each call opens and closes its page, so renders and searches interleave.
+ */
+class PdfDoc private constructor(
+    private var pfd: ParcelFileDescriptor,
+    private var renderer: PdfRenderer,
+    private val password: String?,
+    private val appContext: Context,
+    /** Where the open document's bytes are when no working copy is in use. */
+    private var fileUri: Uri,
+    /** The file carries an /Encrypt dictionary: an open password and/or permission restrictions. */
+    val encrypted: Boolean,
+) : Closeable {
+
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "pdf-render").apply { priority = Thread.NORM_PRIORITY + 1 }
+    }
+    private val dispatcher = executor.asCoroutineDispatcher()
+
+    @Volatile
+    private var closed = false
+
+    /** Changes with the page edits ([arrange], undo, redo). */
+    var pageCount by mutableIntStateOf(renderer.pageCount)
+        private set
+
+    /** Bumped whenever the document content changes (annotations written): pages must re-render. */
+    var editGen by mutableIntStateOf(0)
+
+    /** The pages were edited since the last save: the open copy differs from the file (see [arrange]). */
+    var pagesDirty by mutableStateOf(false)
+
+    /**
+     * Per page {rotate, x0, y0} (see [PdfRotate.pageGeometry]) of the file the renderer reads; read
+     * the first time markup is written or taken out, again after the file changes.
+     */
+    private var geometry: FloatArray? = null
+    private var geometryRead = false
+
+    private fun geometryOf(index: Int): FloatArray {
+        if (!geometryRead) {
+            geometryRead = true
+            geometry = runCatching {
+                // the renderer owns its descriptor: read the file again by name
+                val bytes = workFile?.readBytes()
+                    ?: appContext.contentResolver.openInputStream(fileUri)!!.use { it.readBytes() }
+                PdfRotate.pageGeometry(bytes)
+            }.onFailure { android.util.Log.w("LumiliPDF", "page geometry", it) }.getOrNull()
+        }
+        val g = geometry
+        return if (g != null && index * 3 + 2 < g.size) floatArrayOf(g[index * 3], g[index * 3 + 1], g[index * 3 + 2])
+        else floatArrayOf(0f, 0f, 0f)
+    }
+
+    /** Working copy in the cache that the renderer reads after a page edit (until the next save). */
+    private var workFile: File? = null
+    private var workSeq = 0
+
+    /** Strokes already added to the open document (so a retried save never adds them twice). */
+    private val applied = HashSet<InkStroke>()
+
+    suspend fun <T> withPage(index: Int, block: (PdfRenderer.Page) -> T): T =
+        withContext(dispatcher) {
+            if (closed) throw CancellationException("document closed")
+            renderer.openPage(index).use(block)
+        }
+
+    /** Page sizes in PDF points for [from, to). */
+    suspend fun pageSizes(from: Int, to: Int): FloatArray = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        val out = FloatArray((to - from) * 2)
+        for (i in from until to) {
+            renderer.openPage(i).use { p ->
+                out[(i - from) * 2] = p.width.toFloat()
+                out[(i - from) * 2 + 1] = p.height.toFloat()
+            }
+        }
+        out
+    }
+
+    /**
+     * Pages whose own colours are already dark (a copy saved with 深色背景, dark slides): 深色背景
+     * shows them as they are instead of turning them light. Filled in as pages are rendered.
+     */
+    val darkPages = androidx.compose.runtime.mutableStateMapOf<Int, Boolean>()
+
+    /** For every page, whether it is dark of itself (see [darkPages]). */
+    suspend fun darkOfThemselves(): BooleanArray = withContext(dispatcher) { BooleanArray(pageCount) { isDarkPageNow(it) } }
+
+    /** [isDarkPage] from inside the document's own thread. */
+    private fun isDarkPageNow(index: Int): Boolean = darkPages[index] ?: renderer.openPage(index).use { page ->
+        val w = 48
+        val h = (w * page.height.toFloat() / page.width.coerceAtLeast(1)).toInt().coerceIn(8, 200)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(Color.WHITE)
+        page.render(bmp, null, null, paramsFor(index, page))
+        mostlyDark(bmp).also { bmp.recycle(); darkPages[index] = it }
+    }
+
+    /** Whether page [index] is dark of itself (see [darkPages]); renders a small picture if not known yet. */
+    suspend fun isDarkPage(index: Int): Boolean = darkPages[index] ?: withPage(index) { page ->
+        val w = 48
+        val h = (w * page.height.toFloat() / page.width.coerceAtLeast(1)).toInt().coerceIn(8, 200)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(Color.WHITE)
+        page.render(bmp, null, null, paramsFor(index, page))
+        val d = mostlyDark(bmp)
+        bmp.recycle()
+        darkPages[index] = d
+        d
+    }
+
+    /**
+     * Renders the whole page scaled to the bitmap. [withInk]: our own markup too, where the viewer
+     * would draw it itself (see [drawnByUs]): for a picture of the page. [dark]: as 深色背景 shows it.
+     */
+    suspend fun renderFull(index: Int, width: Int, height: Int, withInk: Boolean = false, dark: Boolean = false): Bitmap = withPage(index) { page ->
+        var bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(Color.WHITE)
+        page.render(bmp, null, null, paramsFor(index, page))
+        val darkOfItself = mostlyDark(bmp)
+        darkPages[index] = darkOfItself
+        if (dark && !darkOfItself) {
+            // as the viewer shows it: the page through DarkMatrix, the markup in its own colours
+            val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val paint = android.graphics.Paint().apply {
+                colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix(DarkMatrix))
+            }
+            android.graphics.Canvas(out).drawBitmap(bmp, 0f, 0f, paint)
+            bmp.recycle()
+            bmp = out
+        }
+        val ours = drawnByUs[index]?.second.orEmpty()
+        if (withInk && ours.isNotEmpty()) {
+            val c = android.graphics.Canvas(bmp)
+            c.scale(width.toFloat() / page.width, height.toFloat() / page.height)
+            val painter = InkPainter()
+            for (st in ours) painter.draw(c, st, dark = dark)
+        }
+        bmp
+    }
+
+    /** Renders a region: [matrix] maps page points to bitmap pixels. */
+    suspend fun renderRegion(index: Int, width: Int, height: Int, matrix: Matrix): Bitmap =
+        withPage(index) { page ->
+            val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(Color.WHITE)
+            page.render(bmp, null, matrix, paramsFor(index, page))
+            bmp
+        }
+
+    /**
+     * Our own markup that the viewer draws itself on a page, with the render generation it goes
+     * with ([editGen] when the page was looked at). A highlighter has to blend under the text
+     * (multiply), which the renderer cannot do with our stamps: it paints them over the text; and
+     * in dark mode the page is shown through an inverting filter, which ink must not go through
+     * (it keeps the colour it was given). So a page with our markup is rendered without stamps, and
+     * the markup is drawn by the viewer, as in markup mode. Not when the page also has stamps from
+     * other apps (they would go missing): those pages render as they are.
+     */
+    val drawnByUs = java.util.concurrent.ConcurrentHashMap<Int, Pair<Int, List<InkStroke>>>()
+
+    @SuppressLint("NewApi")
+    private fun paramsFor(index: Int, page: PdfRenderer.Page): RenderParams {
+        val gen = editGen
+        val known = drawnByUs[index]
+        val list = if (known != null && known.first == gen) known.second else {
+            val found = runCatching { ourInk(index, page) }.getOrNull().orEmpty()
+            drawnByUs[index] = gen to found
+            found
+        }
+        return if (list.isEmpty()) RENDER_PARAMS else NO_STAMPS
+    }
+
+    /** All of this app's markup on [page] as strokes, without taking it off; null if other stamps are there too. */
+    @SuppressLint("NewApi")
+    private fun ourInk(index: Int, page: PdfRenderer.Page): List<InkStroke>? {
+        val out = ArrayList<InkStroke>()
+        for (pair in page.pageAnnotations) {
+            val a = pair.second as? StampAnnotation ?: continue
+            out += stampStrokes(index, page, a) ?: return null
+        }
+        return out
+    }
+
+    /** Text recognised on pages without a text layer (see [Ocr]); replaced as a whole when it grows. */
+    @Volatile
+    var ocr: Map<Int, OcrPage> = emptyMap()
+
+    /** Each match is a list of rects (a match may wrap lines), in page points. */
+    suspend fun search(index: Int, query: String): List<List<RectF>> {
+        val native = withPage(index) { page -> page.searchText(query).map { it.bounds } }
+        val o = ocr[index] ?: return native
+        return native + o.search(query)
+    }
+
+    /** Text between two boundaries of the page's text layer (same point twice: the word there). */
+    suspend fun selectText(
+        index: Int,
+        start: android.graphics.pdf.models.selection.SelectionBoundary,
+        stop: android.graphics.pdf.models.selection.SelectionBoundary,
+    ): android.graphics.pdf.models.selection.PageSelection? = withPage(index) { it.selectContent(start, stop) }
+
+    /** The page's own text layer (empty for a scanned page). */
+    suspend fun pageText(index: Int): String = withPage(index) { page ->
+        page.textContents.joinToString("\n") { it.text ?: "" }.trim()
+    }
+
+    /**
+     * What [index] needs from recognition: nothing, the whole page (no text layer), or its
+     * pictures. Pictures are only counted, never decoded (the image list carries alt text only).
+     */
+    suspend fun ocrKind(index: Int): OcrKind = withPage(index) { page ->
+        val text = page.textContents.sumOf { it.text?.count { c -> !c.isWhitespace() } ?: 0 }
+        when {
+            text < 8 -> OcrKind.Scan
+            runCatching { page.imageContents.isNotEmpty() }.getOrDefault(false) -> OcrKind.Mixed
+            else -> OcrKind.None
+        }
+    }
+
+    /** The page's text, from its text layer or else from recognition; null when there is none. */
+    suspend fun anyText(index: Int): String? =
+        pageText(index).ifBlank { null } ?: ocr[index]?.text?.ifBlank { null }
+
+    /**
+     * Writes the whole document to [out] with encryption and permission flags stripped (pdfium
+     * save-as-copy: objects are copied as they are, nothing is re-rendered). Same idea as saving
+     * with PDF_ENCRYPT_NONE in PyMuPDF.
+     */
+    suspend fun writeUnlocked(context: Context, out: ParcelFileDescriptor) = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        if (!pagesEdited) {
+            renderer.write(out, true)
+            return@withContext
+        }
+        val tmp = File(context.cacheDir, "copy-${++workSeq}.pdf")
+        try {
+            writeTo(tmp, unlock = true)
+            java.io.FileOutputStream(out.fileDescriptor).use { o -> tmp.inputStream().use { it.copyTo(o, 1 shl 16) } }
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    /** Pages were edited (管理页面) since the document was opened: what is saved gets [PdfCompact]ed. */
+    private var pagesEdited = false
+
+    /**
+     * The document as it is now into [f]; after page edits without what nothing points at any more
+     * (pages taken out would otherwise still be in the file, see [PdfCompact]). If that fails,
+     * [f] is simply the engine's copy.
+     */
+    private fun writeTo(f: File, unlock: Boolean) {
+        ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE).use { renderer.write(it, unlock) }
+        if (!pagesEdited || (encrypted && !unlock)) return
+        val c = File(f.path + ".compact")
+        try {
+            val did = c.outputStream().buffered().use { PdfCompact.compact(f.readBytes(), it) }
+            if (did && !c.renameTo(f)) error("can't replace the file")
+        } catch (e: Throwable) {
+            if (e is OutOfMemoryError || e is Exception) android.util.Log.w("LumiliPDF", "compact", e) else throw e
+        } finally {
+            c.delete()
+        }
+    }
+
+    /**
+     * Writes a copy of the document to [out]: as it is (still encrypted, if it was), or, with
+     * [unlock], without encryption and permission flags. With [dark], 深色背景 goes into the copy
+     * ([PdfDark]); an encrypted document is then unlocked for it and, if it has an open password,
+     * encrypted again with that password (AES-256, all permissions).
+     */
+    suspend fun writeCopy(context: Context, out: ParcelFileDescriptor, unlock: Boolean, dark: Boolean) = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        if (!dark && (!pagesEdited || (encrypted && !unlock))) {
+            renderer.write(out, unlock)
+            return@withContext
+        }
+        val tmp = File(context.cacheDir, "copy-${++workSeq}.pdf")
+        if (!dark) {
+            try {
+                writeTo(tmp, unlock)
+                java.io.FileOutputStream(out.fileDescriptor).use { o -> tmp.inputStream().use { it.copyTo(o, 1 shl 16) } }
+            } finally {
+                tmp.delete()
+            }
+            return@withContext
+        }
+        try {
+            writeTo(tmp, unlock = true)
+            val plain = tmp.readBytes()
+            tmp.delete()
+            val already = BooleanArray(pageCount) { isDarkPageNow(it) }
+            val tail = PdfDark.darkUpdate(plain, already)
+            java.io.FileOutputStream(out.fileDescriptor).buffered().use { o ->
+                val pw = password
+                if (encrypted && !unlock && !pw.isNullOrEmpty()) {
+                    val all = plain.copyOf(plain.size + tail.size)
+                    System.arraycopy(tail, 0, all, plain.size, tail.size)
+                    PdfEncryptor.encrypt(all, pw, o)
+                } else {
+                    o.write(plain)
+                    o.write(tail)
+                }
+            }
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    /**
+     * Writes [strokes] into the document and saves it to [target]. When [target] is the file the
+     * document was opened from, the new file is built in the cache first, the original is then
+     * overwritten and reopened (pdfium reads lazily, so it must never read a half-written file).
+     * Throws [SecurityException] when [target] is not writable; nothing is lost then.
+     */
+    suspend fun saveInk(context: Context, strokes: List<InkStroke>, source: Uri, target: Uri) = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        applyInk(strokes.filter { it !in applied })
+        val cr = context.contentResolver
+        if (target != source) {
+            if (pagesEdited && !encrypted) {
+                val copy = File(context.cacheDir, "copy-${++workSeq}.pdf")
+                try {
+                    writeTo(copy, unlock = false)
+                    (cr.openOutputStream(target, "wt") ?: error("can't write the file")).use { out ->
+                        copy.inputStream().use { it.copyTo(out, 1 shl 16) }
+                    }
+                } finally {
+                    copy.delete()
+                }
+            } else {
+                (cr.openFileDescriptor(target, "wt") ?: error("can't write the file")).use { renderer.write(it, false) }
+            }
+            withContext(Dispatchers.Main) { pagesDirty = false }
+            return@withContext
+        }
+        // Probe write access before anything irreversible.
+        (cr.openFileDescriptor(target, "rw") ?: error("can't write the file")).close()
+        val tmp = File(context.cacheDir, "save.pdf")
+        writeTo(tmp, unlock = false)
+        runCatching { renderer.close() }
+        runCatching { pfd.close() }
+        try {
+            (cr.openOutputStream(target, "wt") ?: error("can't write the file")).use { out ->
+                tmp.inputStream().use { it.copyTo(out, 1 shl 16) }
+            }
+        } catch (e: Exception) {
+            // Keep working from the saved copy; the original may be incomplete now.
+            pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
+            renderer = openRenderer(pfd, password)
+            fileUri = Uri.fromFile(tmp)
+            dropWork()
+            geometryRead = false
+            throw e
+        }
+        pfd = seekablePfd(context, target)
+        renderer = openRenderer(pfd, password)
+        fileUri = target
+        geometryRead = false
+        applied.clear()
+        tmp.delete()
+        dropWork()
+        withContext(Dispatchers.Main) { pagesDirty = false }
+    }
+
+    // ---- page edits (管理页面) ----
+
+    /**
+     * One state of the pages and what goes with it. The state's file is [historyBase] followed by
+     * the [delta] of every step up to and including this one (the first step has none): each edit is
+     * an incremental update, so a step costs its few kilobytes, not a copy of the document.
+     */
+    private class PageStep(val delta: File?, val ocr: Map<Int, OcrPage>, val ids: List<Long>)
+
+    /**
+     * The states the page edits went through, oldest first; [stepAt] is the one open. Undo and redo
+     * just reopen another one: nothing is worked out backwards. Cleared when the markup changes
+     * (the older states would not have it), see [clearPageHistory]. At most [MAX_PAGE_UNDO] undos:
+     * past that the oldest step is folded into [historyBase].
+     */
+    private val steps = ArrayList<PageStep>()
+    private var stepAt = -1
+    private var historyBase: File? = null
+    var canUndoPages by mutableStateOf(false)
+        private set
+    var canRedoPages by mutableStateOf(false)
+        private set
+
+    /** The page board's ids for the pages as they are now, while there is a history; else null. */
+    val pageIds: List<Long>? get() = steps.getOrNull(stepAt)?.ids
+
+    /**
+     * Puts the pages in a new order (see [PdfPages.arrange] for [src], [turn], [like]); [ids] and
+     * [newOcr] go with the result, [oldIds] with the pages as they were (the first step). The open
+     * document, with whatever markup is in it, is the starting point.
+     *
+     * Returns false when the edit went through but cannot be undone: there was no room on the
+     * device for the history, so it was let go. Fails with [PagesNoSpace] when there is not even
+     * room for the edit, or [PagesNoMemory]; nothing changes then.
+     */
+    suspend fun arrange(
+        context: Context, src: IntArray, turn: IntArray, like: IntArray,
+        oldIds: List<Long>, ids: List<Long>, newOcr: Map<Int, OcrPage>,
+    ): Boolean = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        try {
+            roomy { arrangeKept(context, src, turn, like, oldIds, ids, newOcr) }
+            pagesEdited = true
+            true
+        } catch (e: PagesNoSpace) {
+            // the history needs a copy of the document more: let it go and do the edit alone
+            forgetHistory()
+            roomy { arrangeAlone(context, src, turn, like) }
+            pagesEdited = true
+            ocr = newOcr
+            updateSteps()
+            false
+        }
+    }
+
+    /** [arrange], kept in the history. */
+    private suspend fun arrangeKept(
+        context: Context, src: IntArray, turn: IntArray, like: IntArray,
+        oldIds: List<Long>, ids: List<Long>, newOcr: Map<Int, OcrPage>,
+    ) {
+        var made: File? = null
+        val first = steps.isEmpty()
+        if (first) {
+            made = newWork(context)
+            ParcelFileDescriptor.open(
+                made,
+                ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE,
+            ).use { renderer.write(it, false) }
+        }
+        val delta = newWork(context, "delta")
+        val f = newWork(context)
+        try {
+            val now = if (first) made!!.readBytes() else stateBytes(stepAt)
+            val tail = PdfPages.arrangeUpdate(now, src, turn, like)
+            delta.writeBytes(tail)
+            f.outputStream().use { it.write(now); it.write(tail) }
+            switchTo(f)
+        } catch (e: Throwable) {
+            made?.delete()
+            delta.delete()
+            if (workFile != f) f.delete()
+            throw e
+        }
+        if (first) {
+            historyBase = made
+            steps += PageStep(null, ocr, oldIds)
+            stepAt = 0
+        }
+        while (steps.size > stepAt + 1) steps.removeAt(steps.lastIndex).delta?.delete()
+        steps += PageStep(delta, newOcr, ids)
+        stepAt = steps.lastIndex
+        // keep the last MAX_PAGE_UNDO undos: the oldest edit becomes part of the base
+        if (steps.size > MAX_PAGE_UNDO + 1) {
+            val d = steps[1].delta!!
+            runCatching {
+                java.io.FileOutputStream(historyBase!!, true).use { out -> d.inputStream().use { it.copyTo(out) } }
+            }.onSuccess {
+                d.delete()
+                steps.removeAt(0)
+                steps[0] = PageStep(null, steps[0].ocr, steps[0].ids)
+                stepAt--
+            }
+        }
+        ocr = newOcr
+        updateSteps()
+    }
+
+    /** [arrange] without a history: one copy of the document, the edit appended to it. */
+    private suspend fun arrangeAlone(context: Context, src: IntArray, turn: IntArray, like: IntArray) {
+        val f = newWork(context)
+        try {
+            ParcelFileDescriptor.open(
+                f,
+                ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE,
+            ).use { renderer.write(it, false) }
+            val tail = PdfPages.arrangeUpdate(f.readBytes(), src, turn, like)
+            java.io.FileOutputStream(f, true).use { it.write(tail) }
+            switchTo(f)
+        } catch (e: Throwable) {
+            if (workFile != f) f.delete()
+            throw e
+        }
+    }
+
+    private fun forgetHistory() {
+        steps.forEach { it.delta?.delete() }
+        steps.clear()
+        historyBase?.delete()
+        historyBase = null
+        stepAt = -1
+    }
+
+    /** The document as it is at step [k]: the base and the updates up to it. */
+    private fun stateBytes(k: Int): ByteArray {
+        val parts = listOf(historyBase!!) + (1..k).map { steps[it].delta!! }
+        val out = ByteArray(parts.sumOf { it.length() }.toInt())
+        var at = 0
+        for (p in parts) p.inputStream().use { at += it.readNBytesCompat(out, at, p.length().toInt()) }
+        return out
+    }
+
+    private fun java.io.InputStream.readNBytesCompat(b: ByteArray, off: Int, len: Int): Int {
+        var n = 0
+        while (n < len) {
+            val r = read(b, off + n, len - n)
+            if (r < 0) break
+            n += r
+        }
+        return n
+    }
+
+    /** Runs [block], turning running out of memory or storage into [PagesNoMemory] / [PagesNoSpace]. */
+    private inline fun <T> roomy(block: () -> T): T = try {
+        block()
+    } catch (e: OutOfMemoryError) {
+        throw PagesNoMemory()
+    } catch (e: java.io.IOException) {
+        val m = e.message.orEmpty() + (e.cause?.message ?: "")
+        if ("ENOSPC" in m || "No space left" in m) throw PagesNoSpace() else throw e
+    }
+
+    /** Back to the pages as they were before the last edit. */
+    suspend fun undoPages() = goToStep(-1)
+
+    suspend fun redoPages() = goToStep(1)
+
+    private suspend fun goToStep(d: Int) = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        val to = stepAt + d
+        if (to !in steps.indices) return@withContext
+        roomy {
+            val f = File(historyBase!!.parentFile, "work-${++workSeq}.pdf")
+            try {
+                f.outputStream().use { out ->
+                    historyBase!!.inputStream().use { it.copyTo(out) }
+                    for (k in 1..to) steps[k].delta!!.inputStream().use { it.copyTo(out) }
+                }
+                switchTo(f)
+            } catch (e: Throwable) {
+                if (workFile != f) f.delete()
+                throw e
+            }
+            stepAt = to
+            ocr = steps[to].ocr
+            updateSteps()
+        }
+    }
+
+    /** Forgets the page history (keeps the copy that is open). */
+    suspend fun clearPageHistory() = withContext(dispatcher) {
+        forgetHistory()
+        updateSteps()
+    }
+
+    private suspend fun updateSteps() {
+        val u = stepAt > 0
+        val r = stepAt in 0 until steps.lastIndex
+        withContext(Dispatchers.Main) {
+            canUndoPages = u
+            canRedoPages = r
+        }
+    }
+
+    private fun newWork(context: Context, kind: String = "work") = File(context.cacheDir, "$kind-${++workSeq}.pdf")
+
+    /** The working copy, if there is one. */
+    private fun dropWork() {
+        workFile?.delete()
+        workFile = null
+    }
+
+    /** The renderer reads [f] from now on (until the next save); the file itself changes at the next save. */
+    private suspend fun switchTo(f: File) {
+        val nextPfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+        val next = try {
+            openRenderer(nextPfd, password)
+        } catch (e: Exception) {
+            runCatching { nextPfd.close() }
+            throw e
+        }
+        runCatching { renderer.close() }
+        runCatching { pfd.close() }
+        pfd = nextPfd
+        renderer = next
+        geometryRead = false
+        if (workFile != f) dropWork()
+        workFile = f
+        drawnByUs.clear()
+        darkPages.clear()
+        val n = next.pageCount
+        withContext(Dispatchers.Main) {
+            pageCount = n
+            pagesDirty = true
+        }
+    }
+
+    /** Puts strokes taken out by [takeInk] back into the open document, without writing the file. */
+    suspend fun putBackInk(strokes: List<InkStroke>) = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        applyInk(strokes.filter { it !in applied })
+    }
+
+    /**
+     * Takes this app's markup (stamps made only of stroked paths) off [index] in the open document
+     * and returns it as strokes, so it can be edited; the file itself is untouched until a save.
+     */
+    @SuppressLint("NewApi")
+    suspend fun takeInk(index: Int): List<InkStroke> = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        renderer.openPage(index).use { page ->
+            val out = ArrayList<InkStroke>()
+            val remove = ArrayList<Int>()
+            for (pair in page.pageAnnotations) {
+                val a = pair.second as? StampAnnotation ?: continue
+                out += stampStrokes(index, page, a) ?: continue
+                remove += pair.first
+            }
+            remove.sortedDescending().forEach { page.removePageAnnotation(it) }
+            out
+        }
+    }
+
+    /**
+     * How the platform places path objects, measured on API 37: the annotation's rectangle is
+     * mapped from page (display) coordinates to PDF space correctly, but the path points are mapped
+     * without the visible box's offset (CropBox origin), and the object matrix is rebuilt as if
+     * the page were upright. Display d → PDF u is u = L·d + t + c (L is its own inverse for the
+     * four turns, t from the turn and display size, c the box origin); the path gets L·d + t, and
+     * a matrix of scale k comes out with translation (1 − k)·h, h = (0, display height).
+     */
+    private class Placement(val l: FloatArray, val tx: Float, val ty: Float, val hd: Float, val cx: Float, val cy: Float) {
+        fun lx(x: Float, y: Float) = l[0] * x + l[1] * y
+        fun ly(x: Float, y: Float) = l[2] * x + l[3] * y
+
+        /** Display point (page points, y down) → PDF space. */
+        fun toUser(x: Float, y: Float) = floatArrayOf(lx(x, y) + tx + cx, ly(x, y) + ty + cy)
+
+        /** PDF space → display point (L is its own inverse). */
+        fun fromUser(x: Float, y: Float): FloatArray {
+            val ux = x - tx - cx; val uy = y - ty - cy
+            return floatArrayOf(lx(ux, uy), ly(ux, uy))
+        }
+
+        /** Shift (display points) to add to path points written 1/[k] times larger with scale [k]. */
+        fun writeShift(k: Float): Pair<Float, Float> {
+            val ax = (1 - k) * tx + cx
+            val ay = (1 - k) * (ty - hd) + cy
+            return lx(ax, ay) to ly(ax, ay)
+        }
+
+        /** Offset to add after scaling a read path by [k] when its matrix translation is ([mx], [my]). */
+        fun readOffset(k: Float, mx: Float, my: Float): Pair<Float, Float> {
+            // F·m + (1 − k)(h − t) − c, then L
+            val ax = mx - (1 - k) * tx - cx
+            val ay = -my + (1 - k) * (hd - ty) - cy
+            return lx(ax, ay) to ly(ax, ay)
+        }
+    }
+
+    private fun placement(index: Int, page: PdfRenderer.Page): Placement {
+        val g = geometryOf(index)
+        val rot = g[0].toInt()
+        val wd = page.width.toFloat()
+        val hd = page.height.toFloat()
+        val wu = if (rot == 90 || rot == 270) hd else wd
+        val hu = if (rot == 90 || rot == 270) wd else hd
+        return when (rot) {
+            90 -> Placement(floatArrayOf(0f, 1f, 1f, 0f), 0f, 0f, hd, g[1], g[2])
+            180 -> Placement(floatArrayOf(-1f, 0f, 0f, 1f), wu, 0f, hd, g[1], g[2])
+            270 -> Placement(floatArrayOf(0f, -1f, -1f, 0f), wu, hu, hd, g[1], g[2])
+            else -> Placement(floatArrayOf(1f, 0f, 0f, -1f), 0f, hd, hd, g[1], g[2])
+        }
+    }
+
+    /**
+     * A stamp of ours as marks: made only of paths (one stroke each; several in one stamp are a
+     * signature) or of one photo. Null when it holds anything else (another app's stamp).
+     */
+    @SuppressLint("NewApi")
+    private fun stampStrokes(index: Int, page: PdfRenderer.Page, a: StampAnnotation): List<InkStroke>? {
+        val objs = a.objects
+        if (objs.isEmpty()) return null
+        val place = placement(index, page)
+        val h = page.height.toFloat()
+        if (objs.size == 1 && objs[0] is PdfPageImageObject) {
+            val o = objs[0] as PdfPageImageObject
+            val q = photoQuad(o, place, h) ?: return null
+            return listOf(InkStroke(index, InkTool.Pen, 0, 0f, q, smooth = false, image = argb(o.bitmap)))
+        }
+        if (objs.any { it !is PdfPagePathObject }) return null
+        val strokes = objs.mapNotNull { toStroke(index, it as PdfPagePathObject, place) }
+        if (strokes.size != objs.size) return null
+        return if (strokes.size > 1) strokes.map { it.signed() } else strokes
+    }
+
+    /**
+     * The platform hands an image's placement over as a "device" matrix of the image's unit square
+     * (y down) built from the PDF one Q with the page height H (image_object.cc,
+     * GetPageToDeviceMatrix / SetDeviceToPageMatrix): a = Qa, b = −Qb, c = −Qc, d = Qd,
+     * e = Qe + Qc, f = H − Qf − Qd. Q itself is in PDF space, so the page's turn and box origin
+     * come in through [Placement.toUser].
+     */
+    private fun photoMatrix(pts: FloatArray, place: Placement, h: Float): Matrix {
+        val tl = place.toUser(pts[0], pts[1]); val tr = place.toUser(pts[2], pts[3]); val bl = place.toUser(pts[6], pts[7])
+        val qa = tr[0] - tl[0]; val qb = tr[1] - tl[1]
+        val qc = tl[0] - bl[0]; val qd = tl[1] - bl[1]
+        val qe = bl[0]; val qf = bl[1]
+        return Matrix().apply { setValues(floatArrayOf(qa, -qc, qe + qc, -qb, qd, h - qf - qd, 0f, 0f, 1f)) }
+    }
+
+    /** Where an image object sits on the page: its corners (top left, top right, bottom right, bottom left). */
+    @SuppressLint("NewApi")
+    private fun photoQuad(o: PdfPageImageObject, place: Placement, h: Float): FloatArray? {
+        val v = o.matrix ?: return null
+        val m = when (v.size) {
+            9 -> v
+            6 -> floatArrayOf(v[0], v[2], v[4], v[1], v[3], v[5], 0f, 0f, 1f)
+            else -> return null
+        }
+        val qa = m[0]; val qc = -m[1]; val qe = m[2] - qc
+        val qb = -m[3]; val qd = m[4]; val qf = h - m[5] - qd
+        // corners of the unit square (y up): top left (0, 1), top right, bottom right, bottom left
+        val user = floatArrayOf(qc + qe, qd + qf, qa + qc + qe, qb + qd + qf, qa + qe, qb + qf, qe, qf)
+        val pts = FloatArray(8)
+        for (k in 0 until 4) {
+            val d = place.fromUser(user[k * 2], user[k * 2 + 1])
+            pts[k * 2] = d[0]; pts[k * 2 + 1] = d[1]
+        }
+        return pts
+    }
+
+    private fun argb(bmp: Bitmap): Bitmap =
+        if (bmp.config == Bitmap.Config.ARGB_8888) bmp else bmp.copy(Bitmap.Config.ARGB_8888, false)
+
+    @SuppressLint("NewApi")
+    private fun toStroke(page: Int, o: PdfPagePathObject, place: Placement): InkStroke? {
+        val path = o.toPath()
+        // Our paths are stored 100× with a 1/100 object matrix; apply the matrix when the raw path
+        // is clearly in that enlarged space (older saves and other tools' stamps have none).
+        var k = 1f
+        val raw = RectF().also { path.computeBounds(it, true) }
+        val m = o.matrix?.let { v ->
+            when (v.size) {
+                9 -> Matrix().apply { setValues(v) }
+                6 -> Matrix().apply { setValues(floatArrayOf(v[0], v[2], v[4], v[1], v[3], v[5], 0f, 0f, 1f)) }
+                else -> null
+            }
+        }
+        val extent = maxOf(maxOf(kotlin.math.abs(raw.left), kotlin.math.abs(raw.right)), maxOf(kotlin.math.abs(raw.top), kotlin.math.abs(raw.bottom)))
+        if (m != null && !m.isIdentity && extent > 3000f) {
+            val vals = FloatArray(9).also { m.getValues(it) }
+            k = kotlin.math.sqrt(kotlin.math.abs(vals[Matrix.MSCALE_X] * vals[Matrix.MSCALE_Y]))
+            if (vals[Matrix.MSKEW_X] == 0f && vals[Matrix.MSKEW_Y] == 0f) {
+                // undo the platform's placement (see Placement): scale, then the measured offset
+                val (ox, oy) = place.readOffset(k, vals[Matrix.MTRANS_X], vals[Matrix.MTRANS_Y])
+                path.transform(Matrix().apply { setScale(k, k); postTranslate(ox, oy) })
+            } else {
+                path.transform(m)
+            }
+        } else if (extent > 3000f) {
+            path.transform(Matrix().apply { setScale(1f / PRECISION, 1f / PRECISION) })
+            k = 1f / PRECISION
+        }
+        if (o.renderMode == PdfPagePathObject.RENDER_MODE_FILL) {
+            // text outlines: kept as one piece
+            return InkStroke(page, InkTool.Pen, o.fillColor or (0xFF shl 24), 0f, FloatArray(0), shape = path, fill = true)
+        }
+        val filled = o.renderMode == PdfPagePathObject.RENDER_MODE_FILL_STROKE
+        if (o.renderMode != PdfPagePathObject.RENDER_MODE_STROKE && !filled) return null
+        val approx = path.approximate(0.25f) // [fraction, x, y] triples
+        if (approx.size < 3) return null
+        val pts = FloatArray(approx.size / 3 * 2)
+        for (k in 0 until approx.size / 3) {
+            pts[k * 2] = approx[k * 3 + 1]
+            pts[k * 2 + 1] = approx[k * 3 + 2]
+        }
+        val color = o.strokeColor
+        val w = o.strokeWidth * k
+        val alpha = color ushr 24
+        val tool = when {
+            alpha < 200 -> InkTool.Highlighter
+            w <= 1.7f -> InkTool.Fineliner
+            else -> InkTool.Pen
+        }
+        // already finely flattened: draw as straight segments (keeps shape corners sharp)
+        return InkStroke(page, tool, color or (0xFF shl 24), w, pts, smooth = false, fill = filled)
+    }
+
+    @SuppressLint("NewApi")
+    private fun applyInk(strokes: List<InkStroke>) {
+        for ((index, list) in strokes.groupBy { it.page }) {
+            renderer.openPage(index).use { page ->
+                val toPdf = Matrix()
+                if (INK_FLIP_Y) {
+                    toPdf.setScale(1f, -1f)
+                    toPdf.postTranslate(0f, page.height.toFloat())
+                }
+                // Path coordinates get rounded to whole units on the way into the page, which turns
+                // curves into staircases: write them 100× larger and scale back with the object matrix.
+                val up = Matrix(toPdf).apply { postScale(PRECISION, PRECISION) }
+                // On a turned page the platform maps the path points with the page's rotation but
+                // rebuilds the object matrix as if the page were upright, which shifts our 1/100
+                // matrix by a constant. Shift the points the other way (display space, points).
+                val (sx, sy) = placement(index, page).writeShift(1f / PRECISION)
+                up.preTranslate(sx, sy)
+                val down = Matrix().apply { setScale(1f / PRECISION, 1f / PRECISION) }
+                val place = placement(index, page)
+                // a signature's strokes go into one stamp (so it reads back as one)
+                val sigObjs = ArrayList<PdfPagePathObject>()
+                val sigBounds = RectF()
+                for (s in list) {
+                    val img = s.image
+                    if (img != null) {
+                        val h = page.height.toFloat()
+                        val c = s.crop
+                        val shown = if (c == null) img else {
+                            val x0 = (c[0] * img.width).roundToInt().coerceIn(0, img.width - 1)
+                            val y0 = (c[1] * img.height).roundToInt().coerceIn(0, img.height - 1)
+                            val x1 = (c[2] * img.width).roundToInt().coerceIn(x0 + 1, img.width)
+                            val y1 = (c[3] * img.height).roundToInt().coerceIn(y0 + 1, img.height)
+                            Bitmap.createBitmap(img, x0, y0, x1 - x0, y1 - y0)
+                        }
+                        val obj = PdfPageImageObject(shown).apply { setMatrix(photoMatrix(s.pts, place, h)) }
+                        val b = RectF(s.bounds).also { toPdf.mapRect(it) }
+                        // a cropped photo is saved as just the part shown: the rest is gone from then on
+                        page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj) })
+                        applied += s
+                        continue
+                    }
+                    // The platform writes a closed subpath as a plain line back to its start, so the
+                    // last corner would get two flat ends: run on along the first edge instead.
+                    val pts = s.pts
+                    val closed = s.shape == null && !s.smooth && pts.size >= 8 &&
+                        kotlin.math.hypot(pts[pts.size - 2] - pts[0], pts[pts.size - 1] - pts[1]) < 0.01f
+                    val src = if (closed) {
+                        android.graphics.Path().apply {
+                            moveTo(pts[0], pts[1])
+                            var i = 2
+                            while (i + 1 < pts.size) { lineTo(pts[i], pts[i + 1]); i += 2 }
+                            lineTo(pts[2], pts[3])
+                        }
+                    } else s.path
+                    val path = android.graphics.Path(src).apply { transform(up) }
+                    val obj = PdfPagePathObject(path).apply {
+                        if (s.fill && s.shape == null) {
+                            // a filled shape: filled and outlined (so it reads back as a shape)
+                            setFillColor(s.argb)
+                            setStrokeColor(s.argb)
+                            setStrokeWidth(s.width * PRECISION)
+                            setRenderMode(PdfPagePathObject.RENDER_MODE_FILL_STROKE)
+                        } else if (s.fill) {
+                            setFillColor(s.argb)
+                            setRenderMode(PdfPagePathObject.RENDER_MODE_FILL)
+                        } else {
+                            setStrokeColor(s.argb)
+                            setStrokeWidth(s.width * PRECISION)
+                            setRenderMode(PdfPagePathObject.RENDER_MODE_STROKE)
+                        }
+                        setMatrix(down)
+                    }
+                    val b = RectF(s.bounds).also { toPdf.mapRect(it) }
+                    if (s.sig) {
+                        if (sigObjs.isEmpty()) sigBounds.set(b) else sigBounds.union(b)
+                        sigObjs += obj
+                    } else {
+                        page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj) })
+                    }
+                    applied += s
+                }
+                // (a one-stroke signature reads back as an ordinary stroke)
+                if (sigObjs.isNotEmpty()) {
+                    page.addPageAnnotation(StampAnnotation(sigBounds).apply { sigObjs.forEach { addObject(it) } })
+                }
+            }
+        }
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        executor.execute {
+            runCatching { renderer.close() }
+            runCatching { pfd.close() }
+            workFile?.delete()
+            steps.forEach { it.delta?.delete() }
+            historyBase?.delete()
+        }
+        executor.shutdown()
+    }
+
+    companion object {
+        /** As [RENDER_PARAMS] without stamps: our markup on the page is drawn by the viewer (see [drawnByUs]). */
+        private val NO_STAMPS: RenderParams = RenderParams.Builder(RenderParams.RENDER_MODE_FOR_DISPLAY)
+            .setRenderFlags(
+                RenderParams.FLAG_RENDER_TEXT_ANNOTATIONS or RenderParams.FLAG_RENDER_HIGHLIGHT_ANNOTATIONS or
+                    RenderParams.FLAG_RENDER_FREETEXT_ANNOTATIONS,
+            )
+            .build()
+
+        /** Display rendering with annotations drawn (ours and other apps' highlights, notes, stamps). */
+        internal val RENDER_PARAMS: RenderParams = RenderParams.Builder(RenderParams.RENDER_MODE_FOR_DISPLAY)
+            .setRenderFlags(
+                RenderParams.FLAG_RENDER_TEXT_ANNOTATIONS or RenderParams.FLAG_RENDER_HIGHLIGHT_ANNOTATIONS or
+                    RenderParams.FLAG_RENDER_STAMP_ANNOTATIONS or RenderParams.FLAG_RENDER_FREETEXT_ANNOTATIONS,
+            )
+            .build()
+
+        suspend fun open(context: Context, uri: Uri, password: String?): PdfDoc =
+            withContext(Dispatchers.IO) {
+                val pfd = seekablePfd(context, uri)
+                // before the renderer takes the descriptor over
+                val hasEncrypt = hasEncryptDict(pfd)
+                val renderer = try {
+                    openRenderer(pfd, password)
+                } catch (e: Exception) {
+                    runCatching { pfd.close() }
+                    throw e
+                }
+                PdfDoc(pfd, renderer, password, context.applicationContext, uri, password != null || hasEncrypt)
+            }
+
+        /** Page annotations take top-left page coordinates (verified on API 37); kept for clarity. */
+        private const val INK_FLIP_Y = false
+
+        /** How many page edits 管理页面 can undo. */
+        const val MAX_PAGE_UNDO = 30
+
+        /** Path coordinates are written this many times larger (see applyInk). */
+        private const val PRECISION = 100f
+
+        private fun seekablePfd(context: Context, uri: Uri): ParcelFileDescriptor {
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: error("can't open the file")
+            if (isSeekable(pfd)) return pfd
+            // Some providers hand out pipes; PdfRenderer needs a seekable file.
+            runCatching { pfd.close() }
+            val tmp = File(context.cacheDir, "stream.pdf")
+            context.contentResolver.openInputStream(uri)!!.use { input ->
+                tmp.outputStream().use { input.copyTo(it, 1 shl 16) }
+            }
+            return ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
+        }
+
+        private fun openRenderer(pfd: ParcelFileDescriptor, password: String?): PdfRenderer = try {
+            if (password == null) PdfRenderer(pfd)
+            else PdfRenderer(pfd, LoadParams.Builder().setPassword(password).build())
+        } catch (e: SecurityException) {
+            throw PasswordRequiredException()
+        }
+
+        /**
+         * Looks for /Encrypt in the trailer without reading the file: the last trailer (or xref
+         * stream dictionary) sits in the tail, a linearized file's first one in the head.
+         */
+        private fun hasEncryptDict(pfd: ParcelFileDescriptor): Boolean = runCatching {
+            val fd = pfd.fileDescriptor
+            val size = Os.fstat(fd).st_size
+            fun chunk(offset: Long, n: Int): String {
+                val buf = ByteArray(n)
+                val got = Os.pread(fd, buf, 0, n, offset)
+                return String(buf, 0, maxOf(got, 0), Charsets.ISO_8859_1)
+            }
+            val head = 4096
+            val tail = 32768
+            chunk(0, minOf(size, head.toLong()).toInt()).contains("/Encrypt") ||
+                (size > head && chunk(maxOf(size - tail, 0), minOf(size, tail.toLong()).toInt()).contains("/Encrypt"))
+        }.getOrDefault(false)
+
+        private fun isSeekable(pfd: ParcelFileDescriptor): Boolean = try {
+            Os.lseek(pfd.fileDescriptor, 0, OsConstants.SEEK_SET)
+            true
+        } catch (e: ErrnoException) {
+            false
+        }
+    }
+}
+
+/** A page edit stopped because the device's storage is full; nothing was changed. */
+class PagesNoSpace : java.io.IOException("no space")
+
+/** A page edit stopped because the document did not fit in memory; nothing was changed. */
+class PagesNoMemory : java.io.IOException("no memory")
+
+/**
+ * A page that is dark of itself: its average brightness, over a grid of samples, is below 0.4
+ * (paper is about 1, a page saved with 深色背景 about 0.1).
+ */
+internal fun mostlyDark(bmp: Bitmap): Boolean {
+    val n = 40
+    val row = IntArray(bmp.width)
+    var sum = 0f
+    var count = 0
+    for (gy in 0 until n) {
+        val y = ((gy + 0.5f) / n * bmp.height).toInt().coerceIn(0, bmp.height - 1)
+        bmp.getPixels(row, 0, bmp.width, 0, y, bmp.width, 1)
+        for (gx in 0 until n) {
+            val c = row[((gx + 0.5f) / n * bmp.width).toInt().coerceIn(0, bmp.width - 1)]
+            sum += (0.2126f * (c shr 16 and 0xFF) + 0.7152f * (c shr 8 and 0xFF) + 0.0722f * (c and 0xFF)) / 255f
+            count++
+        }
+    }
+    return sum / count < 0.4f
+}

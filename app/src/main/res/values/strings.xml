@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 流璃PDF's own strings (home, settings); the reader's are in reader_strings.xml. -->
 <resources>
-    <string name="app_name">Lucent PDF</string>
+    <string name="app_name">Lumili PDF</string>
 
     <!-- home -->
     <string name="open_pdf">Open PDF</string>
@@ -21,18 +21,18 @@
     <string name="password_protected">“%1$s” is password protected.</string>
 
     <!-- default PDF app -->
-    <string name="probe_file_name">Lucent PDF default app test.pdf</string>
-    <string name="probe_title">Lucent PDF default app test</string>
+    <string name="probe_file_name">Lumili PDF default app test.pdf</string>
+    <string name="probe_title">Lumili PDF default app test</string>
     <string name="probe_body">This file is only used to set the default app. You can close it.</string>
-    <string name="default_set">Lucent PDF is now the default PDF reader</string>
+    <string name="default_set">Lumili PDF is now the default PDF reader</string>
     <string name="default_need_always">To make it the default, choose “Always” in the Open with sheet</string>
     <string name="cant_open_chooser">Couldn’t open the system’s “Open with” sheet</string>
     <string name="clear_defaults_hint">Clear its defaults under “Open by default”, then come back</string>
     <string name="cant_open_app_info">Couldn’t open its app info</string>
     <string name="bar_other_title">PDFs open in %1$s</string>
-    <string name="bar_other_sub">Tap to clear its default and use Lucent PDF</string>
+    <string name="bar_other_sub">Tap to clear its default and use Lumili PDF</string>
     <string name="bar_none_title">Set as Default PDF Reader</string>
-    <string name="bar_none_sub">In Open with, choose “Lucent PDF” → “Always”</string>
+    <string name="bar_none_sub">In Open with, choose “Lumili PDF” → “Always”</string>
 
     <!-- settings -->
     <string name="settings">Settings</string>
@@ -46,7 +46,7 @@
     <string name="default_reader">Default PDF Reader</string>
     <string name="not_set">Not Set</string>
     <string name="default_footer_other">PDFs now open in “%1$s”. Tap, clear its defaults under “Open by default”, then come back.</string>
-    <string name="default_footer_none">Tap, then in Open with choose “Lucent PDF” → “Always”.</string>
+    <string name="default_footer_none">Tap, then in Open with choose “Lumili PDF” → “Always”.</string>
     <string name="language">Language</string>
     <string name="language_system">System Default</string>
     <string name="language_footer">You can also change it in the system settings, under the app’s language.</string>

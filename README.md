@@ -1,4 +1,4 @@
-# 流璃PDF · Lucent PDF
+# 流璃PDF · Lumili PDF
 
 为移动设备屏幕做的 Android PDF 阅读器
 
@@ -24,8 +24,8 @@
 
 | 文件 | 适合 | OCR文字识别 |
 | --- | --- | --- |
-| `LucentPDF-N.apk` | 有 Google Play 服务的手机（大多数手机） | 安装后由 Google Play 服务自动下载识别模型（只下载一次），安装包约 4 MB |
-| `LucentPDF-N-full.apk` | 没有 Google 服务的手机 | 识别模型装在安装包里，约 17 MB |
+| `LumiliPDF-N.apk` | 有 Google Play 服务的手机（大多数手机） | 安装后由 Google Play 服务自动下载识别模型（只下载一次），安装包约 4 MB |
+| `LumiliPDF-N-full.apk` | 没有 Google 服务的手机 | 识别模型装在安装包里，约 17 MB |
 
 两个版本可以互相覆盖安装，数据会保留。
 
