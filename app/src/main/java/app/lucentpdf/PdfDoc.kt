@@ -941,7 +941,7 @@ class PdfDoc private constructor(
             .build()
 
         /** Display rendering with annotations drawn (ours and other apps' highlights, notes, stamps). */
-        private val RENDER_PARAMS: RenderParams = RenderParams.Builder(RenderParams.RENDER_MODE_FOR_DISPLAY)
+        internal val RENDER_PARAMS: RenderParams = RenderParams.Builder(RenderParams.RENDER_MODE_FOR_DISPLAY)
             .setRenderFlags(
                 RenderParams.FLAG_RENDER_TEXT_ANNOTATIONS or RenderParams.FLAG_RENDER_HIGHLIGHT_ANNOTATIONS or
                     RenderParams.FLAG_RENDER_STAMP_ANNOTATIONS or RenderParams.FLAG_RENDER_FREETEXT_ANNOTATIONS,

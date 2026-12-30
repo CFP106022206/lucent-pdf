@@ -83,6 +83,13 @@ private val PaletteH = 76.dp
 private val BallSize = PaletteH
 
 /**
+ * The open palette as wide as what is in it (the pens, a gap, the colour ring and "+"), on a
+ * narrow screen as wide as the screen; never wider, so a tablet or a phone on its side has no
+ * empty stretch in the middle.
+ */
+private val PaletteW = 16.dp + 40.dp * 5 + 28.dp + 38.dp + 8.dp + 38.dp + 12.dp
+
+/**
  * Bottom markup palette (iOS 26 style): pens standing up out of a glass capsule, a colour ring
  * and "+". [collapsed] morphs it into a small glass ball that shows the current tool.
  */
@@ -97,6 +104,8 @@ fun InkPalette(
     onColor: () -> Unit,
     onPlus: () -> Unit,
     modifier: Modifier = Modifier,
+    /** How far in from each side of [modifier]'s room the open palette's edges are (its menus line up with them). */
+    onSideInset: (androidx.compose.ui.unit.Dp) -> Unit = {},
 ) {
     // 0 open palette, 1 ball. A bouncy spring like the tab switch's glass thumb: it overshoots a
     // little either way (the capsule swells past its size, the ball squeezes), then settles.
@@ -114,7 +123,9 @@ fun InkPalette(
     val scope = rememberCoroutineScope()
     // Fills the screen (without catching touches) so the ball can be dragged anywhere and still be hit.
     BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        val full = min(maxWidth.value, 440f).dp
+        val full = min(maxWidth.value, PaletteW.value).dp
+        val side = (maxWidth - full) / 2
+        LaunchedEffect(side) { onSideInset(side) }
         val w = lerpDp(full, BallSize, c)
         val h = lerpDp(PaletteH, BallSize, c)
         val maxX = with(LocalDensity.current) { ((maxWidth - BallSize) / 2).toPx() }

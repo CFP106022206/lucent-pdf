@@ -63,11 +63,12 @@ object Thumbs {
         loadFresh(context, uri)?.also { shown.put(uri.toString(), it) }
     }
 
+    @android.annotation.SuppressLint("NewApi") // RenderParams: Android 15, as the app (see PdfDoc)
     private fun loadFresh(context: Context, uri: Uri): Bitmap? =
         runCatching {
             val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return@runCatching null
             val key = MessageDigest.getInstance("SHA-1")
-                .digest("$uri|${pfd.statSize}".toByteArray())
+                .digest("$uri|${pfd.statSize}|ink".toByteArray())
                 .joinToString("") { "%02x".format(it) }
             mem.get(key)?.let { pfd.close(); return@runCatching it }
             val dir = File(context.cacheDir, "thumbs").apply { mkdirs() }
@@ -81,7 +82,8 @@ object Thumbs {
                     val h = (WIDTH.toFloat() * pg.height / pg.width.coerceAtLeast(1)).toInt().coerceIn(60, WIDTH * 3)
                     val bm = Bitmap.createBitmap(WIDTH, h, Bitmap.Config.ARGB_8888)
                     bm.eraseColor(android.graphics.Color.WHITE)
-                    pg.render(bm, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    // with markup (stamps), as the reader shows it
+                    pg.render(bm, null, null, PdfDoc.RENDER_PARAMS)
                     f.outputStream().use { bm.compress(Bitmap.CompressFormat.WEBP_LOSSY, 82, it) }
                     prune(dir)
                     mem.put(key, bm)

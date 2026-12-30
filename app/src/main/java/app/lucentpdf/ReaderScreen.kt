@@ -332,6 +332,8 @@ private fun Reader(
     var selBarRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     LaunchedEffect(ink.selection.isEmpty()) { if (ink.selection.isEmpty()) selColorOpen = false }
     var plusOpen by remember { mutableStateOf(false) }
+    /** How far in the open markup palette's edges are (see InkPalette): its menus line up with them. */
+    var paletteSide by remember { mutableStateOf(0.dp) }
     var saveTarget by remember(doc) { mutableStateOf(uri) }
     var afterSave by remember { mutableStateOf<(() -> Unit)?>(null) }
     var textOpen by remember { mutableStateOf(false) }
@@ -1211,6 +1213,7 @@ private fun Reader(
                 onWidth = { plusOpen = false; colorOpen = false; widthOpen = !widthOpen },
                 onColor = { plusOpen = false; widthOpen = false; colorOpen = !colorOpen },
                 onPlus = { colorOpen = false; widthOpen = false; plusOpen = !plusOpen },
+                onSideInset = { paletteSide = it },
                 modifier = Modifier
                     .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                     .padding(horizontal = 12.dp, vertical = BarGap),
@@ -1510,7 +1513,7 @@ private fun Reader(
                 Modifier
                     .align(Alignment.BottomStart)
                     .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                    .padding(start = 16.dp, bottom = BarGap * 2 + 76.dp),
+                    .padding(start = 16.dp + paletteSide, bottom = BarGap * 2 + 76.dp),
             )
         }
         Overlay(colorOpen, { colorOpen = false }, dim = false) { p ->
@@ -1519,7 +1522,7 @@ private fun Reader(
                 Modifier
                     .align(Alignment.BottomEnd)
                     .windowInsetsPadding(WindowInsets.ime.union(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)))
-                    .padding(end = 16.dp, bottom = BarGap * 2 + 76.dp),
+                    .padding(end = 16.dp + paletteSide, bottom = BarGap * 2 + 76.dp),
             ) { ink.colors[ink.tool] = it }
         }
         // selection colour: opens next to the selection bar (below it when there is room)
@@ -1548,7 +1551,7 @@ private fun Reader(
                 Modifier
                     .align(Alignment.BottomEnd)
                     .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                    .padding(end = 16.dp, bottom = BarGap * 2 + 72.dp)
+                    .padding(end = 16.dp + paletteSide, bottom = BarGap * 2 + 72.dp)
                     .width(220.dp)
                     .morphPanel(backdrop, style, p, TransformOrigin(1f, 1f))
                     .swallowTaps()
@@ -1574,7 +1577,7 @@ private fun Reader(
                 Modifier
                     .align(Alignment.BottomEnd)
                     .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                    .padding(end = 16.dp, bottom = BarGap * 2 + 76.dp),
+                    .padding(end = 16.dp + paletteSide, bottom = BarGap * 2 + 76.dp),
             ) { shapeOpen = false; insertShape(it) }
         }
         Overlay(protectOpen, { protectOpen = false }) { p ->
@@ -1624,7 +1627,7 @@ private fun Reader(
                 Modifier
                     .align(Alignment.BottomEnd)
                     .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                    .padding(end = 16.dp, bottom = BarGap * 2 + 76.dp),
+                    .padding(end = 16.dp + paletteSide, bottom = BarGap * 2 + 76.dp),
                 onUse = { sigPopOpen = false; insertSignature(it) },
                 onManage = { sigPopOpen = false; sigManageOpen = true },
             )

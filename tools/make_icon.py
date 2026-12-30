@@ -201,8 +201,8 @@ for c, k in enumerate([1.025, 1.0, 0.975]):  # tiny dispersion: channels bend di
     out[..., c] = (ch[y0, x0] * (1 - fx) * (1 - fy) + ch[y0, x1] * fx * (1 - fy)
                    + ch[y1, x0] * (1 - fx) * fy + ch[y1, x1] * fx * fy)
 # violet glass: what is behind takes the glass's colour (filtered, not covered), plus a faint lift
-tint = np.array([0.60, 0.47, 1.00])                                # a little deeper than the lavender text
-out = out * (0.72 + 0.28 * tint) + tint * 0.16
+tint = np.array([0.50, 0.36, 0.98])                                # a deeper violet than the lavender text
+out = out * (0.52 + 0.48 * tint) + tint * 0.10
 img = img * (1 - disc[..., None]) + out * disc[..., None]
 
 # rim highlights on the top and bottom edges (light from above), sides stay dim
