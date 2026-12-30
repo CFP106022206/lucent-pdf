@@ -144,7 +144,6 @@ fun RecentGrid(
     onLongPress: (RecentFile, androidx.compose.ui.geometry.Rect) -> Unit,
 ) {
     val context = LocalContext.current
-    val view = androidx.compose.ui.platform.LocalView.current
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         recents.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -158,8 +157,8 @@ fun RecentGrid(
                         Modifier
                             .weight(1f)
                             .onGloballyPositioned { rect = it.boundsInRoot() }
+                            // the long press vibrates by itself (combinedClickable)
                             .pressable(style.press, RoundedRectangle(14.dp), onLongClick = {
-                                view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                                 onLongPress(r, rect)
                             }) { onOpen(r) }
                             .padding(6.dp),
