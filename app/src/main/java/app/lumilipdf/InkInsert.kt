@@ -445,7 +445,7 @@ fun SignaturePad(style: GlassStyle, p: () -> Float, onCancel: () -> Unit, onDone
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .background(if (style.dark) Color.Black else Color.White)
+                .background(if (style.dark) DarkPaper else Color.White)
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown()

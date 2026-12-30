@@ -31,7 +31,9 @@ import java.util.zip.Deflater;
  *       turns luminosity L into 1 − L, so the result is the page with only its lightness turned
  *       over. Hue blending leaves luminosity and saturation alone, so overlapping objects do not
  *       add up: the last one painted at a spot gives the hue, as it gives the colour on paper;</li>
- *   <li>a 90% grey with Multiply: the softening.</li>
+ *   <li>a 90% grey with Multiply: the softening;</li>
+ *   <li>a dark grey with Screen: black paper turns that grey (out = grey + (1 − grey)·in), as
+ *       the viewer's paper ([PAPER]).</li>
  * </ol>
  * Annotations are drawn after the page content, outside all this, so markup and photos keep their
  * colours, as in the viewer.
@@ -40,6 +42,9 @@ import java.util.zip.Deflater;
  */
 public final class PdfDark {
     private PdfDark() {}
+
+    /** The paper's dark grey, #161618: the viewer's DarkPaper (PdfViewer.kt). */
+    private static final String PAPER = f(0x16 / 255f) + " " + f(0x16 / 255f) + " " + f(0x18 / 255f) + " rg\n";
 
     /**
      * The bytes to append to [pdf] (an incremental update) that make every page dark, except
@@ -61,8 +66,9 @@ public final class PdfDark {
         Ref diff = add(changed, next, gs("/Difference"));
         Ref hue = add(changed, next, gs("/Hue"));
         Ref mul = add(changed, next, gs("/Multiply"));
+        Ref scr = add(changed, next, gs("/Screen"));
         int[] done = {0};
-        walk(p, pdf, catalog.map.get("/Pages"), null, null, changed, next, new HashSet<>(), diff, hue, mul, done, already);
+        walk(p, pdf, catalog.map.get("/Pages"), null, null, changed, next, new HashSet<>(), diff, hue, mul, scr, done, already);
         if (done[0] == 0) throw new IOException("no pages found");
         return PdfRotate.updateOnly(pdf, p, changed);
     }
@@ -78,7 +84,7 @@ public final class PdfDark {
     private static void walk(
         Parser p, byte[] pdf, Obj node, Obj resources, float[] media,
         TreeMap<Integer, Indirect> changed, int[] next, HashSet<Integer> seen,
-        Ref diff, Ref hue, Ref mul, int[] done, boolean[] already
+        Ref diff, Ref hue, Ref mul, Ref scr, int[] done, boolean[] already
     ) throws IOException {
         if (!(node instanceof Ref)) return;
         if (!seen.add(((Ref) node).n)) return;
@@ -90,7 +96,7 @@ public final class PdfDark {
         if (m == null) m = media;
         Obj kids = PdfRotate.resolve(p, d.map.get("/Kids"));
         if (kids instanceof Arr && !Parser.isType(d, "/Page")) {
-            for (Obj k : ((Arr) kids).items) walk(p, pdf, k, res, m, changed, next, seen, diff, hue, mul, done, already);
+            for (Obj k : ((Arr) kids).items) walk(p, pdf, k, res, m, changed, next, seen, diff, hue, mul, scr, done, already);
             return;
         }
         int index = done[0]++;
@@ -137,7 +143,7 @@ public final class PdfDark {
 
         // what the page draws now
         String r = f(x0) + " " + f(y0) + " " + f(w) + " " + f(h) + " re f\n";
-        String ops = "q\n1 g\n" + r + "/LpPage Do\n/LpDiff gs\n1 g\n" + r + "/LpHue gs\n/LpTop Do\n/LpMul gs\n0.9 g\n" + r + "Q\n";
+        String ops = "q\n1 g\n" + r + "/LpPage Do\n/LpDiff gs\n1 g\n" + r + "/LpHue gs\n/LpTop Do\n/LpMul gs\n0.9 g\n" + r + "/LpScr gs\n" + PAPER + r + "Q\n";
         Dict cd = new Dict();
         Indirect content = new Indirect(next[0]++, 0);
         content.value = cd;
@@ -151,6 +157,7 @@ public final class PdfDark {
         ext.map.put("/LpDiff", diff);
         ext.map.put("/LpHue", hue);
         ext.map.put("/LpMul", mul);
+        ext.map.put("/LpScr", scr);
         Dict pageRes = new Dict();
         pageRes.map.put("/XObject", xo);
         pageRes.map.put("/ExtGState", ext);

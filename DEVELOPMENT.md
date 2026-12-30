@@ -54,8 +54,8 @@
   - 识别出的文字按新顺序对应过去，转过的页丢掉；阅读器按新的页数和尺寸重新排版
   - 拖动排序的手势取自浏览器标签页总览（[`GridDrag.kt`](app/src/main/java/app/lumilipdf/GridDrag.kt)）
 - **新建 PDF**：`PdfPages.blank`，手写的一页 A4 最小 PDF
-- **深色背景**：页面位图通过 `DarkMatrix` 颜色矩阵显示（反相再转 180° 色相，乘 0.9）。本身就是深色的页面不处理：每页渲染时取 40×40 个点的平均亮度，低于 0.4 就记进 `PdfDoc.darkPages`，这页不加滤镜，管理页面的缩略图、玻璃下的亮度取样、导出时也照这个判断。菜单里的图标（`ContrastGlyph`）：右半边的粗环从内半圆的边一直到外圈；切换时转半圈，同时内半圆变大、外圈收小，落定时回到原样，内外同步转动
-- **导出 PDF 时保留深色背景**（[`PdfDark.java`](app/src/main/java/app/lumilipdf/PdfDark.java)）：每页原来的内容做成表单 XObject，新内容是：白纸上画一遍原页，盖一层白色 Difference（全部颜色反转，红变青），再把原页包成隔离透明组用 Hue 混合叠上（色相取回原来的，饱和度和反转后的亮度保持，所以只翻转了亮度），最后盖 90% 灰 Multiply（和阅读器的 `DarkMatrix` 一样柔和一点）。第二遍一定要包成透明组：Chrome、Word 生成的 PDF 会在自己的图形状态里写明 `/BM /Normal`，会盖过外面设的 Hue。注释画在页面内容之后，所以标注和照片保持原色。文字还是文字，文件只多几十 KB。本身就是深色的页面跳过。加密文件先解除再处理，有打开密码的话用同一个密码重新加密（AES-256）
+- **深色背景**：页面位图通过 `DarkMatrix` 颜色矩阵显示（反相再转 180° 色相，乘 0.9，再铺到深灰纸 `DarkPaper` #161618 上：输出 = 纸色 + (1 − 纸色) × 0.9 × 反转后的颜色）。本身就是深色的页面不处理：每页渲染时取 40×40 个点的平均亮度，低于 0.4 就记进 `PdfDoc.darkPages`，这页不加滤镜，管理页面的缩略图、玻璃下的亮度取样、导出时也照这个判断。菜单里的图标（`ContrastGlyph`）：右半边的粗环从内半圆的边一直到外圈；切换时转半圈，同时内半圆变大、外圈收小，落定时回到原样，内外同步转动
+- **导出 PDF 时保留深色背景**（[`PdfDark.java`](app/src/main/java/app/lumilipdf/PdfDark.java)）：每页原来的内容做成表单 XObject，新内容是：白纸上画一遍原页，盖一层白色 Difference（全部颜色反转，红变青），再把原页包成隔离透明组用 Hue 混合叠上（色相取回原来的，饱和度和反转后的亮度保持，所以只翻转了亮度），再盖 90% 灰 Multiply（和阅读器的 `DarkMatrix` 一样柔和一点），最后盖一层 #161618 的 Screen，把黑纸变成同样的深灰。第二遍一定要包成透明组：Chrome、Word 生成的 PDF 会在自己的图形状态里写明 `/BM /Normal`，会盖过外面设的 Hue。注释画在页面内容之后，所以标注和照片保持原色。文字还是文字，文件只多几十 KB。本身就是深色的页面跳过。加密文件先解除再处理，有打开密码的话用同一个密码重新加密（AES-256）
 - **加密**：[`PdfEncryptor.java`](app/src/main/java/app/lumilipdf/PdfEncryptor.java) 是一个不依赖第三方库的 PDF 解析和重写器，支持对象流和增量更新，用来写 AES-256（PDF 2.0 / R6）加密。解除限制另存直接用 `PdfRenderer.write(out, removePasswordProtection = true)`
 - **文字识别**：Google ML Kit Text Recognition（中文模型，同时识别拉丁字母）。识别引擎抽象为 `OcrEngine` 接口（[`Ocr.kt`](app/src/main/java/app/lumilipdf/Ocr.kt)），以后可以换成更强的模型
   - 没有文字层的页面整页识别；有文字也有图片的页面只补上图片里的字：识别出的一行如果已经在文字层里（按相邻字符对比较，容忍个别识别错字），就丢掉

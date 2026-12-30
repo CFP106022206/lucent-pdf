@@ -533,7 +533,7 @@ private fun PageCard(
                     .aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 0.74f)
                     .shadow(5.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
                     .clip(shape)
-                    .background(if (darkPages) Color.Black else Color.White)
+                    .background(if (darkPages) DarkPaper else Color.White)
                     .then(if (checked == true) Modifier.border(2.5.dp, accent, shape) else Modifier.border(0.6.dp, if (darkPages) Color(0x33FFFFFF) else Color(0x22000000), shape)),
             ) {
                 if (b != null) Image(b, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)

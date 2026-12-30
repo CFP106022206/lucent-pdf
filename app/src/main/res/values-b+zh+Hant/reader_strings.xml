@@ -108,7 +108,7 @@
     <string name="reader_save_copy">匯出 PDF</string>
     <string name="saved_copy">已匯出</string>
     <string name="keep_dark">保留深色背景</string>
-    <string name="keep_dark_on">別人開啟也是黑底白字</string>
+    <string name="keep_dark_on">別人開啟也是深色背景</string>
     <string name="keep_dark_off">按檔案原本的顏色儲存</string>
     <string name="dark_file_suffix">_深色</string>
 

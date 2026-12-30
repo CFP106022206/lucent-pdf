@@ -5,6 +5,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 
+/** DarkPaper's luminance, weighted as [ContentSampler] weighs pixels. */
+private const val paperL = (0.2126f * 0x16 + 0.7152f * 0x16 + 0.0722f * 0x18) / 255f
+
 /**
  * Reads how bright the document is under a screen rect, straight from the page bitmaps we
  * already hold (a few pixels, no GPU readback). Glass uses it like iOS: over near-white it adds a
@@ -41,13 +44,13 @@ class ContentSampler {
 
     /** Displayed luminance at a doc point (after 深色背景's filter where it applies). */
     private fun sample(dx: Float, dy: Float, s: ViewerState): Float {
-        val gap = if (dark) 0.15f else 0.86f // gap colour: ReaderGapDark, ReaderGapLight
+        val gap = if (dark) 0.17f else 0.86f // gap colour: ReaderGapDark, ReaderGapLight
         if (dy < 0f || dy > s.docH || dx < s.margin || dx > s.margin + s.pageW) return gap
         val p = s.pageAtDocY(dy)
         val top = s.tops[p]
         if (dy < top || dy > top + s.heights[p]) return gap
         val inverted = dark && darkPages[p] != true
-        val img = cache[p] ?: return if (dark) 0f else 1f // blank page placeholder
+        val img = cache[p] ?: return if (dark) paperL else 1f // blank page placeholder
         val bmp = img.asAndroidBitmap()
         val bx = ((dx - s.margin) / s.pageW * bmp.width).toInt().coerceIn(0, bmp.width - 1)
         val by = ((dy - top) / s.heights[p] * bmp.height).toInt().coerceIn(0, bmp.height - 1)
@@ -57,7 +60,7 @@ class ContentSampler {
         val b = (c and 0xFF) / 255f
         val l = 0.2126f * r + 0.7152f * g + 0.0722f * b
         // 深色背景 shows pages through an inverting filter (see DarkPageFilter)
-        return if (inverted) (1f - l) * 0.9f else l
+        return if (inverted) paperL + (1f - paperL) * (1f - l) * 0.9f else l
     }
 }
 

@@ -122,7 +122,7 @@
     <string name="reader_save_copy">Export PDF</string>
     <string name="saved_copy">Exported</string>
     <string name="keep_dark">Keep Dark Background</string>
-    <string name="keep_dark_on">Whoever opens it sees light text on black too.</string>
+    <string name="keep_dark_on">Whoever opens it sees the dark background too.</string>
     <string name="keep_dark_off">Saved in the document’s own colors.</string>
     <string name="dark_file_suffix">_dark</string>
 

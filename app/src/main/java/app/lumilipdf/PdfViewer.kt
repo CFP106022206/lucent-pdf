@@ -72,7 +72,14 @@ private class DetailTile(
 private const val CACHE_BUDGET_BYTES = 160L * 1024 * 1024
 private const val DETAIL_MIN_ZOOM = 1.15f
 
-/** Inverts lightness but keeps hues (invert, then rotate hue 180°), slightly softened. */
+/** 深色背景's paper: dark grey, not black, which glares less with light text on it. */
+val DarkPaper = Color(0xFF161618)
+private val DarkPaperRgb = intArrayOf(0x16, 0x16, 0x18)
+
+/**
+ * Inverts lightness but keeps hues (invert, then rotate hue 180°), slightly softened, and laid on
+ * dark grey paper ([DarkPaper]): out = paper + soften·(1 − paper)·inverted, as PdfDark writes it.
+ */
 val DarkMatrix: FloatArray = run {
     val invert = floatArrayOf(
         -1f, 0f, 0f, 0f, 255f,
@@ -93,7 +100,10 @@ val DarkMatrix: FloatArray = run {
             var v = 0f
             for (k in 0 until 4) v += hue180[r * 5 + k] * invert[k * 5 + c]
             if (c == 4) v += hue180[r * 5 + 4]
-            m[r * 5 + c] = if (r < 3) v * soften else v
+            m[r * 5 + c] = if (r < 3) {
+                val paper = DarkPaperRgb[r]
+                v * soften * (1f - paper / 255f) + (if (c == 4) paper.toFloat() else 0f)
+            } else v
         }
     }
     m
@@ -103,10 +113,10 @@ val DarkPageFilter: ColorFilter = ColorFilter.colorMatrix(ColorMatrix(DarkMatrix
 
 /**
  * Round the pages: a light grey under white pages, and with 深色背景 a dark grey (iOS's dark
- * grouped grey) rather than black, so the pages, black now, still stand out from it.
+ * grouped grey), lighter than the dark grey pages, so they still stand out from it.
  */
 val ReaderGapLight = Color(0xFFDCDCE0)
-val ReaderGapDark = Color(0xFF262628)
+val ReaderGapDark = Color(0xFF2C2C2E)
 
 @Composable
 fun PdfViewer(
@@ -226,7 +236,7 @@ fun PdfViewer(
     }
 
     val bg = if (dark) ReaderGapDark else ReaderGapLight
-    val blankPage = if (dark) Color.Black else Color.White
+    val blankPage = if (dark) DarkPaper else Color.White
     val hl = if (dark) Color(0x66FFD60A) else Color(0x66FFCC00)
     val hlCurrent = if (dark) Color(0xAAFF9F0A) else Color(0x99FF9500)
     // pages dark of themselves stay as they are (see PdfDoc.darkPages)

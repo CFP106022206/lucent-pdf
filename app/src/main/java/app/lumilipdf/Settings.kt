@@ -451,7 +451,7 @@ private fun GlassSample(dark: Boolean, readable: Boolean) {
     val ink = if (dark) Color(0xFFE5E5EA) else Color(0xFF3A3A3C)
     Box(Modifier.size(width = 112.dp, height = 92.dp).clip(RoundedCornerShape(14.dp))) {
         Column(
-            Modifier.matchParentSize().layerBackdrop(page).background(if (dark) Color.Black else Color.White).padding(8.dp),
+            Modifier.matchParentSize().layerBackdrop(page).background(if (dark) DarkPaper else Color.White).padding(8.dp),
         ) {
             Box(
                 Modifier.fillMaxWidth().height(24.dp).clip(RoundedCornerShape(6.dp)).background(
