@@ -68,6 +68,7 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import com.kyant.shapes.RoundedRectangle
 
 /**
  * What the page board (管理页面) keeps while the document is open: an id for each page, as the
