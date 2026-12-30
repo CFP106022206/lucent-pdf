@@ -208,4 +208,8 @@
     <string name="page_rotate_right">Rotate Right</string>
     <string name="keep_one_page">At least one page has to stay</string>
     <string name="cant_copy_encrypted">Pages with markup can’t be duplicated in this encrypted file</string>
+    <string name="stylus_header">Stylus</string>
+    <string name="stylus_only">Only Draw with Stylus</string>
+    <string name="stylus_only_footer">When on, only a stylus draws in markup: fingers scroll and zoom the pages as usual, and a palm resting on the screen leaves no marks. The stylus’s eraser end, or its side button held down, erases. Turns on by itself the first time a stylus is used.</string>
+    <string name="stylus_only_auto">Stylus detected: “Only Draw with Stylus” is on. You can turn it off in Settings.</string>
 </resources>

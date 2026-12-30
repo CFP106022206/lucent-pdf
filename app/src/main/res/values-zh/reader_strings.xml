@@ -188,4 +188,8 @@
     <string name="page_rotate_right">向右旋转</string>
     <string name="keep_one_page">至少要留下一页</string>
     <string name="cant_copy_encrypted">这份加密文件里带标注的页面无法复制</string>
+    <string name="stylus_header">触控笔</string>
+    <string name="stylus_only">仅用触控笔绘图</string>
+    <string name="stylus_only_footer">打开后，标注时只有触控笔能画，手指照常滚动和缩放页面，手掌放在屏幕上也不会留下笔迹。用笔的橡皮擦端或按住侧键可以直接擦除。第一次检测到触控笔时会自动打开。</string>
+    <string name="stylus_only_auto">检测到触控笔，已打开「仅用触控笔绘图」，可在设置里关闭</string>
 </resources>

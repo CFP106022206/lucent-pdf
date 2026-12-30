@@ -217,6 +217,12 @@ private fun MainPage(c: Palette, prefs: Prefs, push: (String) -> Unit, ask: (Set
             ),
         ),
     )
+    // 仅用触控笔绘图: turns on by itself the first time a stylus is used (see Stylus)
+    Group(
+        c, header = stringResource(R.string.stylus_header),
+        footer = stringResource(R.string.stylus_only_footer),
+        items = listOf(Item(stringResource(R.string.stylus_only), switch = Stylus.only, onSwitch = { Stylus.set(it) })),
+    )
     WallpaperGroup(c, prefs, push, ask)
     StorageGroup(c, prefs, ask, onRecentsCleared)
     LanguageGroup(c)

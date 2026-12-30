@@ -250,6 +250,15 @@ fun PdfViewer(
                     },
                 )
             }
+            .pointerInput(Unit) {
+                // a stylus touching or hovering over the pages: the first time ever, 仅用触控笔绘图 turns on
+                awaitPointerEventScope {
+                    while (true) {
+                        val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        if (e.changes.any { it.isPen() }) Stylus.noticed(view.context)
+                    }
+                }
+            }
             .pointerInput(state, inkOn) {
                 // a straight line catching level / upright, and letting go: a light tick
                 ink?.axisTick = { view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) }
@@ -657,6 +666,18 @@ private fun unband(s: Float, h: Float): Float {
  * A second finger soon after the first turns the gesture into navigation and drops the stroke.
  * Holding still mid-stroke snaps it into a straight line whose end then follows the finger.
  */
+/** The stylus's tip or its eraser end (not a finger, not a mouse). */
+private fun androidx.compose.ui.input.pointer.PointerInputChange.isPen() =
+    type == androidx.compose.ui.input.pointer.PointerType.Stylus || type == androidx.compose.ui.input.pointer.PointerType.Eraser
+
+/** The stylus erases this stroke: its eraser end, or its side button held. */
+private fun androidx.compose.ui.input.pointer.PointerInputChange.rubber(event: androidx.compose.ui.input.pointer.PointerEvent): Boolean {
+    if (type == androidx.compose.ui.input.pointer.PointerType.Eraser) return true
+    if (type != androidx.compose.ui.input.pointer.PointerType.Stylus) return false
+    val b = event.motionEvent?.buttonState ?: 0
+    return b and (android.view.MotionEvent.BUTTON_STYLUS_PRIMARY or android.view.MotionEvent.BUTTON_STYLUS_SECONDARY) != 0
+}
+
 private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestures(
     state: ViewerState,
     fling: FlingController,
@@ -674,6 +695,9 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
         tracker.resetTracking()
         var virtual = Offset.Zero
         tracker.addPosition(down.uptimeMillis, virtual)
+        // 仅用触控笔绘图: fingers move the pages as outside markup, and only the stylus draws (a
+        // palm on the screen is a finger too)
+        val penOnly = Stylus.only
         var navigating = false
         var drawing = false
         var steps = 0
@@ -682,7 +706,11 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
         var anchor = down.position
         var anchorTime = down.uptimeMillis
         var lastPos = down.position
-        val erasing = ink.tool == InkTool.Eraser
+        var penId = down.id
+        var strokeTime = down.uptimeMillis
+        var erasing = ink.tool == InkTool.Eraser
+        /** The tool to go back to once the stylus's eraser end or side button has erased. */
+        var putBack: InkTool? = null
 
         fun scaleOf(p: Int) = state.pageW * state.zoom / state.ptsW(p)
         fun eraseR(p: Int) = ink.width(InkTool.Eraser) * density / 2f / scaleOf(p)
@@ -695,22 +723,46 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
             return Offset(x.coerceIn(0f, state.ptsW(p)), y.coerceIn(0f, state.ptsH(p)))
         }
 
-        run {
+        /** A stroke from where [c] came down, if that is on a page; [rubber]: as the eraser, for this stroke. */
+        fun start(c: androidx.compose.ui.input.pointer.PointerInputChange, rubber: Boolean): Boolean {
             val z = state.zoom
-            val p = state.pageAtDocY((down.position.y + state.shownOffY) / z)
+            val p = state.pageAtDocY((c.position.y + state.shownOffY) / z)
             val left = state.margin * z - state.shownOffX
             val top = state.tops[p] * z - state.shownOffY
-            val inside = down.position.x in left..(left + state.pageW * z) &&
-                down.position.y in top..(top + state.heights[p] * z)
-            if (inside) {
-                page = p
-                val pt = toPage(down.position, p)
-                if (erasing) ink.eraserAt = down.position
-                ink.begin(p, pt.x, pt.y, eraseR(p), touchR = 22f * density / scaleOf(p), pageW = state.ptsW(p))
-                drawing = true
-                down.consume()
+            val inside = c.position.x in left..(left + state.pageW * z) &&
+                c.position.y in top..(top + state.heights[p] * z)
+            if (!inside) return false
+            if (rubber && ink.tool != InkTool.Eraser) {
+                putBack = ink.tool
+                ink.clearSelection()
+                ink.tool = InkTool.Eraser
             }
+            erasing = ink.tool == InkTool.Eraser
+            page = p
+            penId = c.id
+            steps = 0
+            strokeTime = c.uptimeMillis
+            lastPos = c.position
+            anchor = c.position
+            anchorTime = c.uptimeMillis
+            val pt = toPage(c.position, p)
+            if (erasing) ink.eraserAt = c.position
+            ink.begin(p, pt.x, pt.y, eraseR(p), touchR = 22f * density / scaleOf(p), pageW = state.ptsW(p))
+            drawing = true
+            c.consume()
+            return true
         }
+
+        fun finish() {
+            ink.end()
+            drawing = false
+            ink.eraserAt = null
+            putBack?.let { ink.tool = it }
+            putBack = null
+            erasing = ink.tool == InkTool.Eraser
+        }
+
+        if (penOnly && !down.isPen()) navigating = true else start(down, down.rubber(currentEvent))
 
         while (true) {
             // While drawing, wake up when the finger has rested long enough to snap the line.
@@ -726,8 +778,17 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
                 }
                 continue
             }
-            val pressed = event.changes.count { it.pressed }
-            if (!navigating && pressed >= 2 && (!drawing || steps < 10 || event.changes[0].uptimeMillis - down.uptimeMillis < 250)) {
+            // stylus only: the stylus coming down draws, whatever fingers or a palm are doing
+            if (penOnly && !drawing) {
+                val pen = event.changes.firstOrNull { it.isPen() && it.pressed && !it.previousPressed }
+                if (pen != null && start(pen, pen.rubber(event))) {
+                    navigating = false
+                    continue
+                }
+            }
+            // (stylus only: fingers and palms never count, so they cannot cut a stroke short)
+            val pressed = event.changes.count { it.pressed && (!penOnly || it.isPen()) }
+            if (!navigating && pressed >= 2 && (!drawing || steps < 10 || event.changes[0].uptimeMillis - strokeTime < 250)) {
                 if (drawing) ink.cancel()
                 drawing = false
                 navigating = true
@@ -743,7 +804,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
                 virtual += pan
                 tracker.addPosition(event.changes.firstOrNull()?.uptimeMillis ?: 0L, virtual)
             } else if (drawing) {
-                val ch = event.changes.firstOrNull { it.id == down.id }
+                val ch = event.changes.firstOrNull { it.id == penId }
                 if (ch != null && ch.pressed) {
                     val minStep = 1.2f * density / scaleOf(page)
                     val r = eraseR(page)
@@ -764,14 +825,14 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
                     steps++
                     ch.consume()
                 } else {
-                    ink.end()
-                    drawing = false
+                    finish()
                 }
             }
             if (event.changes.none { it.pressed }) break
         }
-        if (drawing) ink.end()
+        if (drawing) finish()
         ink.eraserAt = null
+        if (putBack != null) { ink.tool = putBack!!; putBack = null }
         if (navigating) {
             if (state.zoom < state.minZoom) fling.settleZoom(state, lastCentroid)
             else {

@@ -41,6 +41,7 @@ class Prefs(context: Context) {
         glassFollowsSystem = sp.getBoolean("glass_follow_system", true)
         themeAccent = sp.getInt("accent", 0)
         wallBlur = sp.getBoolean("wall_blur", false)
+        Stylus.load(context)
     }
 
     var accent: Int

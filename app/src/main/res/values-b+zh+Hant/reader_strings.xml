@@ -188,4 +188,8 @@
     <string name="page_rotate_right">向右旋轉</string>
     <string name="keep_one_page">至少要保留一頁</string>
     <string name="cant_copy_encrypted">這份加密檔案中含標示的頁面無法複製</string>
+    <string name="stylus_header">觸控筆</string>
+    <string name="stylus_only">僅用觸控筆繪圖</string>
+    <string name="stylus_only_footer">開啟後，標示時只有觸控筆能畫，手指照常捲動和縮放頁面，手掌放在螢幕上也不會留下筆跡。用筆的橡皮擦端或按住側鍵可以直接擦除。第一次偵測到觸控筆時會自動開啟。</string>
+    <string name="stylus_only_auto">偵測到觸控筆，已開啟「僅用觸控筆繪圖」，可在設定中關閉</string>
 </resources>
