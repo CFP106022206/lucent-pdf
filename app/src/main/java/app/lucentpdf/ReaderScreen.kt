@@ -1468,25 +1468,33 @@ private fun Reader(
                     }
                     Box(Modifier.size(width = 1.dp, height = 26.dp).background(style.separator))
                 }
-                // filled or outline, for closed shapes: the square shows which it is now
-                if (ink.canFill) {
-                    val filled = ink.selectionFilled
-                    ToolbarItem(style, ink::toggleFill) { alpha ->
-                        val c = style.content.copy(alpha = alpha)
-                        val sq = androidx.compose.foundation.shape.RoundedCornerShape(5.dp)
-                        Box(
-                            Modifier.size(20.dp).then(
-                                if (filled) Modifier.background(c, sq) else Modifier.border(2.dp, c, sq),
-                            ),
-                        )
+                // right of the line a little closer together
+                val itemW = 46.dp
+                if (ink.cropping) {
+                    // cropping a photo: only the way out of it
+                    ToolbarItem(style, Glyphs.Crop, ink::toggleCrop, active = true, width = itemW)
+                } else {
+                    // filled or outline, for closed shapes: the square shows which it is now
+                    if (ink.canFill) {
+                        val filled = ink.selectionFilled
+                        ToolbarItem(style, ink::toggleFill, width = itemW) { alpha ->
+                            val c = style.content.copy(alpha = alpha)
+                            val sq = androidx.compose.foundation.shape.RoundedCornerShape(5.dp)
+                            Box(
+                                Modifier.size(20.dp).then(
+                                    if (filled) Modifier.background(c, sq) else Modifier.border(2.dp, c, sq),
+                                ),
+                            )
+                        }
                     }
+                    ToolbarItem(
+                        style, if (ink.lockAspect) Glyphs.Lock else Glyphs.Unlock,
+                        { ink.lockAspect = !ink.lockAspect }, active = ink.lockAspect, width = itemW,
+                    )
+                    if (ink.canCrop) ToolbarItem(style, Glyphs.Crop, ink::toggleCrop, width = itemW)
+                    ToolbarItem(style, Glyphs.Copy, ink::copySelection, width = itemW)
+                    ToolbarItem(style, Glyphs.Trash, ink::deleteSelection, tint = Color(0xFFFF453A), width = itemW)
                 }
-                ToolbarItem(
-                    style, if (ink.lockAspect) Glyphs.Lock else Glyphs.Unlock,
-                    { ink.lockAspect = !ink.lockAspect }, active = ink.lockAspect,
-                )
-                ToolbarItem(style, Glyphs.Copy, ink::copySelection)
-                ToolbarItem(style, Glyphs.Trash, ink::deleteSelection, tint = Color(0xFFFF453A))
             }
             }
             }

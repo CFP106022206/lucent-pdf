@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.Closeable
+import kotlin.math.roundToInt
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -408,8 +409,24 @@ class PdfDoc private constructor(
         val objs = a.objects
         if (objs.isEmpty()) return null
         val place = placement(index, page)
+        val h = page.height.toFloat()
         if (objs.size == 1 && objs[0] is PdfPageImageObject) {
-            return toPhoto(index, objs[0] as PdfPageImageObject, place, page.height.toFloat())?.let { listOf(it) }
+            val o = objs[0] as PdfPageImageObject
+            val q = photoQuad(o, place, h) ?: return null
+            return listOf(InkStroke(index, InkTool.Pen, 0, 0f, q, smooth = false, image = argb(o.bitmap)))
+        }
+        if (objs.size == 2 && objs.all { it is PdfPageImageObject }) {
+            // a cropped photo: the part shown, and the whole photo kept far off the page
+            val qs = objs.map { photoQuad(it as PdfPageImageObject, place, h) ?: return null }
+            val k = if ((qs[0][0] + qs[0][4]) / 2 > HideShift / 2) 0 else 1
+            val shown = qs[1 - k]
+            val full = qs[k].copyOf().also { q -> for (i in 0 until 4) q[i * 2] -= HideShift }
+            val (l, t) = photoAt(full, shown[0], shown[1])
+            val (r, b) = photoAt(full, shown[4], shown[5])
+            val c = floatArrayOf(l.coerceIn(0f, 1f), t.coerceIn(0f, 1f), r.coerceIn(0f, 1f), b.coerceIn(0f, 1f))
+            if (c[2] - c[0] < 1e-3f || c[3] - c[1] < 1e-3f) return null
+            val whole = (objs[k] as PdfPageImageObject).bitmap
+            return listOf(InkStroke(index, InkTool.Pen, 0, 0f, shown, smooth = false, image = argb(whole), crop = c))
         }
         if (objs.any { it !is PdfPagePathObject }) return null
         val strokes = objs.mapNotNull { toStroke(index, it as PdfPagePathObject, place) }
@@ -432,9 +449,9 @@ class PdfDoc private constructor(
         return Matrix().apply { setValues(floatArrayOf(qa, -qc, qe + qc, -qb, qd, h - qf - qd, 0f, 0f, 1f)) }
     }
 
+    /** Where an image object sits on the page: its corners (top left, top right, bottom right, bottom left). */
     @SuppressLint("NewApi")
-    private fun toPhoto(page: Int, o: PdfPageImageObject, place: Placement, h: Float): InkStroke? {
-        val bmp = o.bitmap ?: return null
+    private fun photoQuad(o: PdfPageImageObject, place: Placement, h: Float): FloatArray? {
         val v = o.matrix ?: return null
         val m = when (v.size) {
             9 -> v
@@ -450,9 +467,11 @@ class PdfDoc private constructor(
             val d = place.fromUser(user[k * 2], user[k * 2 + 1])
             pts[k * 2] = d[0]; pts[k * 2 + 1] = d[1]
         }
-        val img = if (bmp.config == Bitmap.Config.ARGB_8888) bmp else bmp.copy(Bitmap.Config.ARGB_8888, false)
-        return InkStroke(page, InkTool.Pen, 0, 0f, pts, smooth = false, image = img)
+        return pts
     }
+
+    private fun argb(bmp: Bitmap): Bitmap =
+        if (bmp.config == Bitmap.Config.ARGB_8888) bmp else bmp.copy(Bitmap.Config.ARGB_8888, false)
 
     @SuppressLint("NewApi")
     private fun toStroke(page: Int, o: PdfPagePathObject, place: Placement): InkStroke? {
@@ -533,9 +552,26 @@ class PdfDoc private constructor(
                 for (s in list) {
                     val img = s.image
                     if (img != null) {
-                        val obj = PdfPageImageObject(img).apply { setMatrix(photoMatrix(s.pts, place, page.height.toFloat())) }
+                        val h = page.height.toFloat()
+                        val c = s.crop
+                        val shown = if (c == null) img else {
+                            val x0 = (c[0] * img.width).roundToInt().coerceIn(0, img.width - 1)
+                            val y0 = (c[1] * img.height).roundToInt().coerceIn(0, img.height - 1)
+                            val x1 = (c[2] * img.width).roundToInt().coerceIn(x0 + 1, img.width)
+                            val y1 = (c[3] * img.height).roundToInt().coerceIn(y0 + 1, img.height)
+                            Bitmap.createBitmap(img, x0, y0, x1 - x0, y1 - y0)
+                        }
+                        val obj = PdfPageImageObject(shown).apply { setMatrix(photoMatrix(s.pts, place, h)) }
                         val b = RectF(s.bounds).also { toPdf.mapRect(it) }
-                        page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj) })
+                        page.addPageAnnotation(StampAnnotation(b).apply {
+                            addObject(obj)
+                            // the whole photo goes along, far off the page (outside the stamp, so never
+                            // drawn), so the crop can be changed again after reopening
+                            if (c != null) {
+                                val far = s.fullQuad.copyOf().also { q -> for (k in 0 until 4) q[k * 2] += HideShift }
+                                addObject(PdfPageImageObject(img).apply { setMatrix(photoMatrix(far, place, h)) })
+                            }
+                        })
                         applied += s
                         continue
                     }
@@ -634,6 +670,8 @@ class PdfDoc private constructor(
 
         /** Path coordinates are written this many times larger (see applyInk). */
         private const val PRECISION = 100f
+        /** How far right of the page a cropped photo's whole picture is kept (points). */
+        private const val HideShift = 20000f
 
         private fun seekablePfd(context: Context, uri: Uri): ParcelFileDescriptor {
             val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: error("can't open the file")

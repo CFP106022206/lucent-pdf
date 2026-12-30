@@ -37,7 +37,9 @@ enum class InkTool(
  * [pts] (smoothed for freehand, straight segments for shapes); or a ready-made [shape] path, filled
  * when [fill] (text turned into glyph outlines), which moves and scales as one piece; or a photo,
  * [image] drawn into the box whose corners are [pts] (top left, top right, bottom right, bottom
- * left: it may be turned). [sig]: part of a signature (scaled with its proportions by default).
+ * left: it may be turned), showing the part [crop] (left, top, right, bottom as fractions of the
+ * photo; null: all of it) while the whole photo is kept. [sig]: part of a signature (scaled with
+ * its proportions by default).
  */
 class InkStroke(
     val page: Int,
@@ -52,6 +54,7 @@ class InkStroke(
     val round: FloatArray? = null,
     val image: android.graphics.Bitmap? = null,
     val sig: Boolean = false,
+    val crop: FloatArray? = null,
 ) {
     /** Set once the stroke has been written into the document (render generation that includes it). */
     var savedGen = 0
@@ -79,7 +82,27 @@ class InkStroke(
         )
 
     private fun copy(pts: FloatArray, width: Float, shape: Path?, round: FloatArray? = null) =
-        InkStroke(page, tool, color, width, pts, smooth, shape, fill, round, image, sig)
+        InkStroke(page, tool, color, width, pts, smooth, shape, fill, round, image, sig, crop)
+
+    /** A photo's corners before cropping (top left, top right, bottom right, bottom left). */
+    val fullQuad: FloatArray
+        get() {
+            val c = crop ?: return pts
+            val ux = (pts[2] - pts[0]) / (c[2] - c[0]); val uy = (pts[3] - pts[1]) / (c[2] - c[0])
+            val vx = (pts[6] - pts[0]) / (c[3] - c[1]); val vy = (pts[7] - pts[1]) / (c[3] - c[1])
+            val ox = pts[0] - c[0] * ux - c[1] * vx; val oy = pts[1] - c[0] * uy - c[1] * vy
+            return floatArrayOf(ox, oy, ox + ux, oy + uy, ox + ux + vx, oy + uy + vy, ox + vx, oy + vy)
+        }
+
+    /** The same photo showing [c] of it (null or all: the whole photo). */
+    fun withCrop(c: FloatArray?): InkStroke {
+        val all = c == null || (c[0] < 1e-4f && c[1] < 1e-4f && c[2] > 1 - 1e-4f && c[3] > 1 - 1e-4f)
+        val cur = crop
+        if (all && cur == null) return this
+        if (!all && cur != null && (0 until 4).all { kotlin.math.abs(cur[it] - c!![it]) < 1e-4f }) return this
+        val q = if (all) fullQuad else cropQuad(fullQuad, c!!)
+        return InkStroke(page, tool, color, width, q, smooth, shape, fill, round, image, sig, if (all) null else c!!.copyOf())
+    }
 
     fun moved(dx: Float, dy: Float) = copy(
         FloatArray(pts.size) { if (it % 2 == 0) pts[it] + dx else pts[it] + dy },
@@ -92,7 +115,7 @@ class InkStroke(
     fun withColor(c: Int) = if (image != null) this else InkStroke(page, tool, c, width, pts, smooth, shape, fill, round, null, sig)
 
     /** Same mark, as part of a signature. */
-    fun signed() = InkStroke(page, tool, color, width, pts, smooth, shape, fill, round, image, true)
+    fun signed() = InkStroke(page, tool, color, width, pts, smooth, shape, fill, round, image, true, crop)
 
     /**
      * An outline that comes back to where it began (a drawn or inserted shape): it can be filled.
@@ -192,6 +215,28 @@ class InkStroke(
         flush()
         return out
     }
+}
+
+/** The part [c] (left, top, right, bottom fractions) of the photo whose corners are [full]. */
+fun cropQuad(full: FloatArray, c: FloatArray): FloatArray {
+    val ux = full[2] - full[0]; val uy = full[3] - full[1]
+    val vx = full[6] - full[0]; val vy = full[7] - full[1]
+    fun px(s: Float, t: Float) = full[0] + s * ux + t * vx
+    fun py(s: Float, t: Float) = full[1] + s * uy + t * vy
+    return floatArrayOf(
+        px(c[0], c[1]), py(c[0], c[1]), px(c[2], c[1]), py(c[2], c[1]),
+        px(c[2], c[3]), py(c[2], c[3]), px(c[0], c[3]), py(c[0], c[3]),
+    )
+}
+
+/** Where page point [x], [y] is on the photo with corners [full], as fractions (s across, t down). */
+fun photoAt(full: FloatArray, x: Float, y: Float): Pair<Float, Float> {
+    val ux = full[2] - full[0]; val uy = full[3] - full[1]
+    val vx = full[6] - full[0]; val vy = full[7] - full[1]
+    val det = ux * vy - uy * vx
+    if (kotlin.math.abs(det) < 1e-6f) return 0f to 0f
+    val dx = x - full[0]; val dy = y - full[1]
+    return (dx * vy - dy * vx) / det to (ux * dy - uy * dx) / det
 }
 
 /** Tiny growable float list (x, y pairs). */
@@ -377,23 +422,72 @@ class InkSession {
     private var gestureRemoved = ArrayList<InkStroke>()
     private var gestureAdded = ArrayList<InkStroke>()
 
+    /** Cropping the selected photo: its whole picture shows, the part kept is [liveCrop]. */
+    var cropping by mutableStateOf(false); private set
+    private var cropLive = floatArrayOf(0f, 0f, 1f, 1f)
+    var cropVersion by mutableIntStateOf(0); private set
+    /** What the finger moves: 0–3 a corner (top left on, clockwise), 4–7 a side (top on), 8 the whole part; −1 none. */
+    private var cropDrag = -1
+    private var cropStart = FloatArray(4)
+    private var cropDownS = 0f
+    private var cropDownT = 0f
+
+    /** The one photo selected, which can be cropped. */
+    val canCrop: Boolean get() = selection.singleOrNull()?.image != null
+    val cropTarget: InkStroke? get() = if (cropping) selection.singleOrNull()?.takeIf { it.image != null } else null
+    fun liveCrop(): FloatArray = cropLive
+
+    /** Into cropping the selected photo, or out of it (keeping what was set). */
+    fun toggleCrop() {
+        if (cropping) { commitCrop(); return }
+        val s = selection.singleOrNull()?.takeIf { it.image != null } ?: return
+        cropLive = s.crop?.copyOf() ?: floatArrayOf(0f, 0f, 1f, 1f)
+        cropping = true
+        frame = null
+        cropVersion++
+    }
+
+    private fun commitCrop() {
+        val s = cropTarget
+        cropping = false
+        cropDrag = -1
+        cropVersion++
+        if (s == null) return
+        val next = s.withCrop(cropLive)
+        if (next === s) return
+        val i = strokes.indexOf(s)
+        if (i >= 0) strokes[i] = next
+        push(InkChange(listOf(s), listOf(next)))
+        selection = listOf(next)
+        frame = null
+    }
+
     fun color(t: InkTool = tool) = colors[t] ?: t.defaultColor
     fun width(t: InkTool = tool) = widthOf[t] ?: t.widths[1]
 
     fun selectionBounds(): RectF? {
         val sel = selection
         if (sel.isEmpty()) return null
+        cropTarget?.let { s ->
+            val q = s.fullQuad
+            return RectF(q[0], q[1], q[0], q[1]).also { r -> for (k in 1 until 4) r.union(q[k * 2], q[k * 2 + 1]) }
+        }
         return RectF(sel[0].bounds).also { r -> sel.forEach { r.union(it.bounds) } }
     }
 
     /** The selection's box: turned as far as it has been turned, else upright round the strokes. */
     fun selectionFrame(): SelFrame? {
+        if (cropping) return null
         frame?.let { if (selection.isNotEmpty()) return it }
+        // a photo: its own (maybe turned) box
+        selection.singleOrNull()?.takeIf { it.image != null }?.let { s -> photoFrame(s.pts)?.let { return it } }
         val b = selectionBounds() ?: return null
         return SelFrame(b.centerX(), b.centerY(), b.width() / 2, b.height() / 2, 0f)
     }
 
     fun clearSelection() {
+        cropping = false
+        cropDrag = -1
         selection = emptyList()
         frame = null
         moving = false
@@ -516,6 +610,32 @@ class InkSession {
         snappedShape = false
         liveSmooth = true
         dismissTouch = false
+        if (cropping) {
+            val s = cropTarget
+            if (s != null && s.page == page) {
+                val full = s.fullQuad
+                val q = cropQuad(full, cropLive)
+                var which = (0 until 4).indexOfFirst { k -> hypot(x - q[k * 2], y - q[k * 2 + 1]) <= touchR }
+                if (which < 0) {
+                    for (k in 0 until 4) {
+                        val j = (k + 1) % 4
+                        if (segDist(x, y, q[k * 2], q[k * 2 + 1], q[j * 2], q[j * 2 + 1]) <= touchR * 0.6f) { which = 4 + k; break }
+                    }
+                }
+                if (which < 0 && inPolygon(q, x, y)) which = 8
+                // on the faint rest of the photo: nothing (cropping stays)
+                if (which < 0 && inPolygon(full, x, y)) which = 9
+                if (which >= 0) {
+                    cropDrag = which
+                    cropStart = cropLive.copyOf()
+                    val (s0, t0) = photoAt(full, x, y)
+                    cropDownS = s0; cropDownT = t0
+                    return
+                }
+            }
+            // a touch away from the photo: done cropping (and on as any touch beside the selection)
+            commitCrop()
+        }
         // A selection (lasso, inserted, or a shape just drawn) can be moved or scaled with any tool.
         if (selection.isNotEmpty()) {
             val f = selectionFrame()
@@ -572,6 +692,7 @@ class InkSession {
 
     fun extend(x: Float, y: Float, minStep: Float, eraseR: Float) {
         if (livePage < 0) return
+        if (cropDrag >= 0) { dragCrop(x, y); return }
         if (moving) {
             if (rotating) {
                 val a = Math.toDegrees(kotlin.math.atan2(y - anchorY, x - anchorX).toDouble()).toFloat()
@@ -625,6 +746,42 @@ class InkSession {
         liveVersion++
     }
 
+    /** The kept part follows the finger: a corner, a side, or all of it; never off the photo or tiny. */
+    private fun dragCrop(x: Float, y: Float) {
+        val s = cropTarget ?: return
+        val full = s.fullQuad
+        val (fs, ft) = photoAt(full, x, y)
+        val ds = fs - cropDownS
+        val dt = ft - cropDownT
+        // at least 12 points each way
+        val ms = (12f / hypot(full[2] - full[0], full[3] - full[1]).coerceAtLeast(1f)).coerceAtMost(0.5f)
+        val mt = (12f / hypot(full[6] - full[0], full[7] - full[1]).coerceAtLeast(1f)).coerceAtMost(0.5f)
+        val a = cropStart
+        val c = a.copyOf()
+        fun left() { c[0] = (a[0] + ds).coerceIn(0f, a[2] - ms) }
+        fun right() { c[2] = (a[2] + ds).coerceIn(a[0] + ms, 1f) }
+        fun top() { c[1] = (a[1] + dt).coerceIn(0f, a[3] - mt) }
+        fun bottom() { c[3] = (a[3] + dt).coerceIn(a[1] + mt, 1f) }
+        when (cropDrag) {
+            0 -> { left(); top() }
+            1 -> { right(); top() }
+            2 -> { right(); bottom() }
+            3 -> { left(); bottom() }
+            4 -> top()
+            5 -> right()
+            6 -> bottom()
+            7 -> left()
+            9 -> return
+            else -> {
+                val sx = ds.coerceIn(-a[0], 1f - a[2])
+                val sy = dt.coerceIn(-a[1], 1f - a[3])
+                c[0] = a[0] + sx; c[2] = a[2] + sx; c[1] = a[1] + sy; c[3] = a[3] + sy
+            }
+        }
+        cropLive = c
+        cropVersion++
+    }
+
     /** Length of the live stroke so far, in points. */
     fun liveLength(): Float {
         var d = 0f
@@ -645,7 +802,7 @@ class InkSession {
      * False when a closed stroke matches no shape (left as drawn).
      */
     fun snap(x: Float, y: Float): Boolean {
-        if (livePage < 0 || moving || tool == InkTool.Eraser || tool == InkTool.Lasso || straight) return false
+        if (livePage < 0 || moving || cropDrag >= 0 || tool == InkTool.Eraser || tool == InkTool.Lasso || straight) return false
         val raw = live.copyOf(liveN)
         if (ShapeFit.isClosed(raw)) {
             val shape = ShapeFit.fit(raw) ?: return false
@@ -706,7 +863,9 @@ class InkSession {
 
     fun end() {
         if (livePage < 0) return
-        if (moving) {
+        if (cropDrag >= 0) {
+            cropDrag = -1
+        } else if (moving) {
             val sel = selection
             if (!xform.isIdentity) {
                 val f = selectionFrame()
@@ -915,12 +1074,48 @@ class InkPainter {
         val img = s.image
         if (img != null) {
             // as it is in any page colour: a photo is not ink
-            val w = img.width.toFloat(); val h = img.height.toFloat()
-            photoMatrix.setPolyToPoly(floatArrayOf(0f, 0f, w, 0f, 0f, h), 0, floatArrayOf(s.pts[0], s.pts[1], s.pts[2], s.pts[3], s.pts[6], s.pts[7]), 0, 3)
-            canvas.drawBitmap(img, photoMatrix, photoPaint)
+            drawPhoto(canvas, s, s.crop, 255)
             return
         }
         draw(canvas, s.path, s.tool, s.color, s.width, dark, s.fill)
+    }
+
+    /** [s]'s photo placed by its whole-picture corners, only the part [c] of it, at [alpha]. */
+    private fun drawPhoto(canvas: Canvas, s: InkStroke, c: FloatArray?, alpha: Int) {
+        val img = s.image ?: return
+        val w = img.width.toFloat(); val h = img.height.toFloat()
+        val q = s.fullQuad
+        photoMatrix.setPolyToPoly(floatArrayOf(0f, 0f, w, 0f, 0f, h), 0, floatArrayOf(q[0], q[1], q[2], q[3], q[6], q[7]), 0, 3)
+        photoPaint.alpha = alpha
+        canvas.save()
+        canvas.concat(photoMatrix)
+        if (c != null) canvas.clipRect(c[0] * w, c[1] * h, c[2] * w, c[3] * h)
+        canvas.drawBitmap(img, 0f, 0f, photoPaint)
+        canvas.restore()
+        photoPaint.alpha = 255
+    }
+
+    /** Cropping [s]: the whole photo faint, the part [c] kept clear, framed, with handles ([unit]: a dp). */
+    fun drawCropping(canvas: Canvas, s: InkStroke, c: FloatArray, unit: Float) {
+        drawPhoto(canvas, s, null, 80)
+        drawPhoto(canvas, s, c, 255)
+        val q = cropQuad(s.fullQuad, c)
+        val box = Path().apply { moveTo(q[0], q[1]); lineTo(q[2], q[3]); lineTo(q[4], q[5]); lineTo(q[6], q[7]); close() }
+        stalk.strokeWidth = 1.6f * unit
+        canvas.drawPath(box, stalk)
+        for (k in 0 until 4) drawHandle(canvas, q[k * 2], q[k * 2 + 1], unit)
+        // the sides' middles: a short bar along each side
+        stalk.strokeWidth = 4f * unit
+        stalk.strokeCap = Paint.Cap.ROUND
+        for (k in 0 until 4) {
+            val j = (k + 1) % 4
+            val mx = (q[k * 2] + q[j * 2]) / 2; val my = (q[k * 2 + 1] + q[j * 2 + 1]) / 2
+            val dx = q[j * 2] - q[k * 2]; val dy = q[j * 2 + 1] - q[k * 2 + 1]
+            val l = hypot(dx, dy).coerceAtLeast(0.01f)
+            val e = 7f * unit
+            canvas.drawLine(mx - dx / l * e, my - dy / l * e, mx + dx / l * e, my + dy / l * e, stalk)
+        }
+        stalk.strokeCap = Paint.Cap.BUTT
     }
 
     fun draw(canvas: Canvas, path: Path, tool: InkTool, color: Int, width: Float, dark: Boolean, fill: Boolean = false) {
@@ -965,6 +1160,16 @@ class SelFrame(val cx: Float, val cy: Float, val hw: Float, val hh: Float, val a
         val side = if (knob[0] <= pageW - 4f * dp) 1f else -1f
         return toWorld(side * edge, 0f) + toWorld(side * (edge + RotateGap * dp), 0f)
     }
+}
+
+/** The box of a photo with corners [q] (null if it was skewed out of a rectangle), 1 point outside it. */
+fun photoFrame(q: FloatArray): SelFrame? {
+    val ux = q[2] - q[0]; val uy = q[3] - q[1]
+    val vx = q[6] - q[0]; val vy = q[7] - q[1]
+    val lu = hypot(ux, uy); val lv = hypot(vx, vy)
+    if (lu < 0.01f || lv < 0.01f || kotlin.math.abs(ux * vx + uy * vy) > 0.02f * lu * lv) return null
+    val angle = Math.toDegrees(kotlin.math.atan2(uy, ux).toDouble()).toFloat()
+    return SelFrame((q[0] + q[4]) / 2, (q[1] + q[5]) / 2, lu / 2 + 1f, lv / 2 + 1f, angle)
 }
 
 /** The turning handle's distance from the selection box, in dp. */

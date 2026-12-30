@@ -308,6 +308,7 @@ fun PdfViewer(
                     if (ink != null) {
                         ink.liveVersion
                         ink.xformVersion
+                        ink.cropVersion
                         val strokes = ink.strokes
                         val sel = ink.selection
                         val live = ink.livePage == i
@@ -321,7 +322,9 @@ fun PdfViewer(
                             val g = cacheGen[i] ?: 0
                             for (st in strokes) {
                                 if (st.page != i || (st.savedGen != 0 && g >= st.savedGen)) continue
-                                if (ink.moving && st in sel) {
+                                if (ink.cropping && st === ink.cropTarget) {
+                                    painter.drawCropping(nc, st, ink.liveCrop(), unit)
+                                } else if (ink.moving && st in sel) {
                                     nc.save(); nc.concat(ink.xform)
                                     painter.draw(nc, st, dark)
                                     nc.restore()

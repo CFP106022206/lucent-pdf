@@ -408,8 +408,9 @@ fun ToolbarItem(
     active: Boolean = false,
     enabled: Boolean = true,
     tint: Color? = null,
+    width: androidx.compose.ui.unit.Dp = 52.dp,
 ) {
-    ToolbarItem(style, onClick, enabled) { alpha ->
+    ToolbarItem(style, onClick, enabled, width) { alpha ->
         Glyph(
             icon,
             (tint ?: if (active) accentColor(style.dark) else style.content).copy(alpha = alpha),
@@ -423,6 +424,7 @@ fun ToolbarItem(
     style: GlassStyle,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    width: androidx.compose.ui.unit.Dp = 52.dp,
     content: @Composable (alpha: Float) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -446,7 +448,7 @@ fun ToolbarItem(
     Box(
         Modifier
             .onGloballyPositioned { at = it.boundsInRoot() }
-            .size(width = 52.dp, height = 50.dp)
+            .size(width = width, height = 50.dp)
             .pointerInput(glow) {
                 if (glow == null) return@pointerInput
                 awaitEachGesture {

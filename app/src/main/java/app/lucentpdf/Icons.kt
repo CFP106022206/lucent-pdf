@@ -168,6 +168,14 @@ object Glyphs {
         fill { circle(15.8f, 9.2f, 1.6f) }
     }
 
+    /** Crop: two corner brackets crossing. */
+    val Crop = icon("crop") {
+        stroke(1.8f) {
+            moveTo(6.8f, 2.8f); lineTo(6.8f, 17.2f); lineTo(21.2f, 17.2f)
+            moveTo(2.8f, 6.8f); lineTo(17.2f, 6.8f); lineTo(17.2f, 21.2f)
+        }
+    }
+
     /** iOS "doc.on.doc": two overlapping rounded sheets. */
     val Copy = icon("copy") {
         stroke(1.8f) {
