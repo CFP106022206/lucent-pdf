@@ -16,11 +16,14 @@ import kotlin.math.min
  * viewport width). Screen = doc * zoom - offset.
  */
 @Stable
-class ViewerState(val pageCount: Int, firstPageW: Float, firstPageH: Float) {
+class ViewerState(initialPageCount: Int, firstPageW: Float, firstPageH: Float) {
+
+    /** Pages are only ever added or taken away at the end (see [addPage] / [removeLastPage]). */
+    var pageCount by mutableIntStateOf(initialPageCount); private set
 
     // Page sizes in PDF points (w,h pairs). Unknown pages borrow the first page's size until loaded.
-    private val sizes = FloatArray(pageCount * 2).also {
-        for (i in 0 until pageCount) {
+    private var sizes = FloatArray(initialPageCount * 2).also {
+        for (i in 0 until initialPageCount) {
             it[i * 2] = firstPageW; it[i * 2 + 1] = firstPageH
         }
     }
@@ -52,8 +55,8 @@ class ViewerState(val pageCount: Int, firstPageW: Float, firstPageH: Float) {
     /** Bumped whenever the arrays below change, so draw code re-reads them. */
     var layoutVersion by mutableIntStateOf(0); private set
     var pageW = 0f; private set
-    var tops = FloatArray(pageCount); private set
-    var heights = FloatArray(pageCount); private set
+    var tops = FloatArray(initialPageCount); private set
+    var heights = FloatArray(initialPageCount); private set
     var docH = 0f; private set
 
     val minZoom = 1f
@@ -86,6 +89,26 @@ class ViewerState(val pageCount: Int, firstPageW: Float, firstPageH: Float) {
             relayout()
             anchor?.let { restoreAnchor(it) }
         }
+    }
+
+    /** A page of [w] × [h] points added after the last one. Keeps the visible page where it is. */
+    fun addPage(w: Float, h: Float) = resize(pageCount + 1) { it[pageCount * 2] = w; it[pageCount * 2 + 1] = h }
+
+    /** The last page taken away again. */
+    fun removeLastPage() { if (pageCount > 1) resize(pageCount - 1) { } }
+
+    private fun resize(n: Int, fill: (FloatArray) -> Unit) {
+        val anchor = if (isReady) anchor() else null
+        val s = sizes.copyOf(n * 2)
+        fill(s)
+        sizes = s
+        tops = FloatArray(n)
+        heights = FloatArray(n)
+        pageCount = n
+        if (isReady) {
+            relayout()
+            anchor?.let { restoreAnchor(it) }
+        } else layoutVersion++
     }
 
     private fun relayout() {

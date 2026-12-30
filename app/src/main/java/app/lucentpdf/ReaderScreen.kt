@@ -150,6 +150,12 @@ fun Txt(
     overflow = TextOverflow.Ellipsis,
 )
 
+/** A change to the pages, undoable from the "…" menu: a page turned, or a blank page added at the end. */
+private sealed interface PageOp {
+    data class Turn(val page: Int, val delta: Int) : PageOp
+    data object Add : PageOp
+}
+
 private sealed interface Load {
     data object Loading : Load
     data class NeedPassword(val wrong: Boolean) : Load
@@ -610,8 +616,8 @@ private fun Reader(
     /** Writes pending strokes into the PDF. False when it could not (write access is then requested if [interactive]). */
     suspend fun saveInk(interactive: Boolean): Boolean {
         val list = ink.pending()
-        if (list.isEmpty() && !doc.rotationDirty) return true
-        if (!ink.dirty && !doc.rotationDirty) {
+        if (list.isEmpty() && !doc.pagesDirty) return true
+        if (!ink.dirty && !doc.pagesDirty) {
             // Only loaded for editing, nothing changed: put it back in memory, leave the file alone.
             doc.putBackInk(list)
             val g = doc.editGen + 1
@@ -862,37 +868,63 @@ private fun Reader(
         barPhase = 0
     }
 
-    // ---- page rotation: written into the PDF (at the next save), with its own undo/redo ----
-    val rotUndo = remember(doc) { mutableStateListOf<Pair<Int, Int>>() }
-    val rotRedo = remember(doc) { mutableStateListOf<Pair<Int, Int>>() }
+    // ---- page edits (turning, a blank page at the end): written into the PDF at the next save, with their own undo/redo ----
+    val pageUndo = remember(doc) { mutableStateListOf<PageOp>() }
+    val pageRedo = remember(doc) { mutableStateListOf<PageOp>() }
     var rotating by remember { mutableStateOf(false) }
 
-    fun applyRotation(page: Int, delta: Int, onDone: () -> Unit) {
+    /** Does [op] ([back]: its undo), then [onDone]. */
+    fun applyPageOp(op: PageOp, back: Boolean, onDone: () -> Unit) {
         if (rotating) return
+        suspend fun turn(page: Int, delta: Int) {
+            doc.rotate(context, mapOf(page to delta))
+            // saved markup still drawn by us would show the old orientation
+            ink.strokes.removeAll { it.page == page && it.savedGen != 0 }
+            doc.ocr = doc.ocr - page
+            selector.clear()
+            state.updateSizes(page, doc.pageSizes(page, page + 1))
+        }
+        suspend fun add() {
+            doc.appendPage(context)
+            val last = doc.pageCount - 1
+            val sz = doc.pageSizes(last, last + 1)
+            state.addPage(sz[0], sz[1])
+            scrollToPage(last)
+        }
+        suspend fun remove() {
+            val last = doc.pageCount - 1
+            doc.removeLastPage(context)
+            ink.strokes.removeAll { it.page == last }
+            ink.loadedPages.remove(last)
+            doc.ocr = doc.ocr - last
+            selector.clear()
+            state.removeLastPage()
+        }
         fun run() {
             rotating = true
             scope.launch {
                 try {
-                    doc.rotate(context, mapOf(page to delta))
-                    // saved markup still drawn by us would show the old orientation
-                    ink.strokes.removeAll { it.page == page && it.savedGen != 0 }
-                    doc.ocr = doc.ocr - page
-                    selector.clear()
-                    state.updateSizes(page, doc.pageSizes(page, page + 1))
+                    when (op) {
+                        is PageOp.Turn -> turn(op.page, if (back) -op.delta else op.delta)
+                        PageOp.Add -> if (back) remove() else add()
+                    }
                     doc.editGen += 1
                     if (search.query.isNotBlank()) search.run(search.query, state.currentPage) { }
                     onDone()
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    toast(context.getString(R.string.rotate_failed, e.message ?: e.javaClass.simpleName))
+                    val msg = e.message ?: e.javaClass.simpleName
+                    toast(context.getString(if (op is PageOp.Turn) R.string.rotate_failed else R.string.pages_failed, msg))
                 } finally {
                     rotating = false
                 }
             }
         }
-        // markup is written in first, so it turns with the page
-        if (ink.active || ink.dirty) {
+        // A new page at the end leaves the others as they are: markup mode stays on. Otherwise the
+        // markup is written in first, so it turns with the page (or goes with it).
+        if (op == PageOp.Add && !back) run()
+        else if (ink.active || ink.dirty) {
             commit {
                 if (ink.active) {
                     colorOpen = false; widthOpen = false; selColorOpen = false; plusOpen = false
@@ -903,26 +935,23 @@ private fun Reader(
         } else run()
     }
 
-    fun rotatePage(delta: Int) {
-        val p = state.currentPage
-        applyRotation(p, delta) { rotUndo += p to delta; rotRedo.clear() }
+    fun doPageOp(op: PageOp) = applyPageOp(op, back = false) { pageUndo += op; pageRedo.clear() }
+
+    fun undoPageOp() {
+        val op = pageUndo.lastOrNull() ?: return
+        applyPageOp(op, back = true) { pageUndo.removeAt(pageUndo.lastIndex); pageRedo += op }
     }
 
-    fun undoRotation() {
-        val op = rotUndo.lastOrNull() ?: return
-        applyRotation(op.first, -op.second) { rotUndo.removeAt(rotUndo.lastIndex); rotRedo += op }
-    }
-
-    fun redoRotation() {
-        val op = rotRedo.lastOrNull() ?: return
-        applyRotation(op.first, op.second) { rotRedo.removeAt(rotRedo.lastIndex); rotUndo += op }
+    fun redoPageOp() {
+        val op = pageRedo.lastOrNull() ?: return
+        applyPageOp(op, back = false) { pageRedo.removeAt(pageRedo.lastIndex); pageUndo += op }
     }
 
     // Leaving the app (home, recents): save quietly so nothing is lost if the process dies.
     DisposableEffect(ink) {
         val lifecycle = (context as? androidx.activity.ComponentActivity)?.lifecycle
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
-            if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP && (ink.dirty || doc.rotationDirty)) scope.launch { saveInk(interactive = false) }
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP && (ink.dirty || doc.pagesDirty)) scope.launch { saveInk(interactive = false) }
         }
         lifecycle?.addObserver(obs)
         onDispose { lifecycle?.removeObserver(obs) }
@@ -963,7 +992,7 @@ private fun Reader(
         }
     }
     // Back out of the reader: unsaved markup is written first.
-    BackHandler(enabled = (ink.dirty || doc.rotationDirty) && !ink.active && !(selector.sel != null || protectOpen || menuOpen || infoOpen || gotoOpen || searchOpen)) { leave() }
+    BackHandler(enabled = (ink.dirty || doc.pagesDirty) && !ink.active && !(selector.sel != null || protectOpen || menuOpen || infoOpen || gotoOpen || searchOpen)) { leave() }
 
     CompositionLocalProvider(LocalContentSampler provides sampler) {
     Box(Modifier.fillMaxSize()) {
@@ -1240,17 +1269,18 @@ private fun Reader(
                         .graphicsLayer { alpha = ((menuAnim.value - 0.45f) / 0.4f).coerceIn(0f, 1f) }
                         .padding(vertical = 6.dp),
                 ) {
-                    if (!ink.active && (rotUndo.isNotEmpty() || rotRedo.isNotEmpty())) {
+                    if (!ink.active && (pageUndo.isNotEmpty() || pageRedo.isNotEmpty())) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
-                            MenuHalf(style, Glyphs.Undo, stringResource(R.string.undo), rotUndo.isNotEmpty() && !rotating, Modifier.weight(1f), ::undoRotation)
-                            MenuHalf(style, Glyphs.Redo, stringResource(R.string.redo), rotRedo.isNotEmpty() && !rotating, Modifier.weight(1f), ::redoRotation)
+                            MenuHalf(style, Glyphs.Undo, stringResource(R.string.undo), pageUndo.isNotEmpty() && !rotating, Modifier.weight(1f), ::undoPageOp)
+                            MenuHalf(style, Glyphs.Redo, stringResource(R.string.redo), pageRedo.isNotEmpty() && !rotating, Modifier.weight(1f), ::redoPageOp)
                         }
                         MenuDivider(style)
                     }
                     MenuRow(style, Glyphs.Contrast, stringResource(R.string.dark_background), checked = dark) { toggleDark() }
                     MenuDivider(style)
-                    MenuRow(style, Glyphs.RotateLeft, stringResource(R.string.rotate_left)) { rotatePage(-90) }
-                    MenuRow(style, Glyphs.RotateRight, stringResource(R.string.rotate_right)) { rotatePage(90) }
+                    MenuRow(style, Glyphs.RotateLeft, stringResource(R.string.rotate_left)) { doPageOp(PageOp.Turn(state.currentPage, -90)) }
+                    MenuRow(style, Glyphs.RotateRight, stringResource(R.string.rotate_right)) { doPageOp(PageOp.Turn(state.currentPage, 90)) }
+                    MenuRow(style, Glyphs.AddPage, stringResource(R.string.add_page), enabled = !rotating) { menuOpen = false; doPageOp(PageOp.Add) }
                     MenuDivider(style)
                     MenuRow(style, Glyphs.GoTo, stringResource(R.string.go_to_page_menu)) { menuOpen = false; gotoOpen = true }
                     MenuRow(style, Glyphs.Search, stringResource(R.string.search)) { menuOpen = false; searchOpen = true }

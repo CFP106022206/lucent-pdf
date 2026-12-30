@@ -45,6 +45,7 @@
   - 添加文本用系统字体转成轮廓路径，所以支持中文，也不需要往 PDF 里嵌字体
   - 系统的 PDF 引擎只会把荧光笔半透明地盖在字上。所以页面上有本应用的荧光笔笔迹时，这页的本应用笔迹改由阅读器自己画（正片叠底，落在文字后面）；其他应用的图章照原样由引擎画
 - **旋转页面**：[`PdfRotate.java`](app/src/main/java/app/lucentpdf/PdfRotate.java) 以增量更新写入（只在文件末尾追加修改过的对象）
+- **新建 PDF、添加空白页**：[`PdfPages.java`](app/src/main/java/app/lucentpdf/PdfPages.java)。新建是手写的一页 A4 最小 PDF；添加空白页沿页面树找到最后一页，新页抄它的 MediaBox、CropBox、Rotate（含继承来的），挂到它的父节点 /Kids 末尾，沿路径把 /Count 加一，和旋转一样以增量更新写入（撤销就是把这页从 /Kids 拿掉）。页面只在末尾增减，所以已有页的序号不变，标注、识别结果、搜索都不用重排；`PdfDoc.pageCount` 和 `ViewerState.pageCount` 因此改成可变状态
 - **加密**：[`PdfEncryptor.java`](app/src/main/java/app/lucentpdf/PdfEncryptor.java) 是一个不依赖第三方库的 PDF 解析和重写器，支持对象流和增量更新，用来写 AES-256（PDF 2.0 / R6）加密。解除限制另存直接用 `PdfRenderer.write(out, removePasswordProtection = true)`
 - **文字识别**：Google ML Kit Text Recognition（中文模型，同时识别拉丁字母）。识别引擎抽象为 `OcrEngine` 接口（[`Ocr.kt`](app/src/main/java/app/lucentpdf/Ocr.kt)），以后可以换成更强的模型
   - 没有文字层的页面整页识别；有文字也有图片的页面只补上图片里的字：识别出的一行如果已经在文字层里（按相邻字符对比较，容忍个别识别错字），就丢掉
@@ -73,7 +74,7 @@
 | `Glass.kt`、`GlassSwitch.kt`、`Jelly.kt`、`Sampler.kt` | 液态玻璃样式、开关、果冻动画、玻璃下的亮度采样 |
 | `Icons.kt` | 所有图标 |
 | `FileInfo.kt` | 文件信息 |
-| `Protect.kt`、`PdfEncryptor.java`、`PdfRotate.java` | 密码对话框、PDF 解析和重写器（加密）、页面旋转 |
+| `Protect.kt`、`PdfEncryptor.java`、`PdfRotate.java`、`PdfPages.java` | 密码对话框、PDF 解析和重写器（加密）、页面旋转、新建 PDF 和添加空白页 |
 | `Prefs.kt` | 设置和最近文件的存储 |
 
 ## 翻译

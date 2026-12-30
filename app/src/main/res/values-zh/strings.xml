@@ -3,6 +3,9 @@
     <string name="app_name">流璃PDF</string>
 
     <string name="open_pdf">打开 PDF 文件</string>
+    <string name="new_pdf">新建 PDF</string>
+    <string name="new_pdf_name">笔记 %1$s</string>
+    <string name="new_pdf_failed">无法新建文件：%1$s</string>
     <string name="recent">最近打开</string>
     <string name="file_gone">文件已不可访问</string>
     <string name="file_copied">已复制</string>

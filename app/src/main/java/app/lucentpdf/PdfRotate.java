@@ -59,10 +59,19 @@ public final class PdfRotate {
             changed.put(num, o);
         }
         if (changed.isEmpty()) return pdf;
+        return writeUpdate(pdf, p, changed);
+    }
 
+    /**
+     * Appends [changed] (objects replaced or added, by object number) to [pdf] as an incremental
+     * update: the original bytes stay as they are, followed by the objects and a new cross-reference
+     * section (a table, or a stream when the file uses cross-reference streams).
+     */
+    static byte[] writeUpdate(byte[] pdf, Parser p, TreeMap<Integer, Indirect> changed) throws IOException {
         long prev = lastStartXref(pdf);
         boolean classic = prev >= 0 && startsWith(pdf, (int) prev, "xref");
         int size = Math.max(trailerSize(pdf, prev, classic), (p.objects.isEmpty() ? 0 : p.objects.lastKey()) + 1);
+        if (!changed.isEmpty()) size = Math.max(size, changed.lastKey() + 1);
 
         ByteArrayOutputStream bo = new ByteArrayOutputStream(pdf.length + 4096);
         Writer w = new Writer(bo);
@@ -142,6 +151,13 @@ public final class PdfRotate {
         return bo.toByteArray();
     }
 
+    /** The first object number not used yet: for an object added by [writeUpdate]. */
+    static int nextFree(byte[] pdf, Parser p) {
+        long prev = lastStartXref(pdf);
+        boolean classic = prev >= 0 && startsWith(pdf, (int) prev, "xref");
+        return Math.max(trailerSize(pdf, prev, classic), (p.objects.isEmpty() ? 0 : p.objects.lastKey()) + 1);
+    }
+
     /**
      * Per page: /Rotate and the lower-left corner of the visible box (CropBox, else MediaBox, both
      * inherited from the page tree), as {rotate, x0, y0} triples; null when the tree cannot be read.
@@ -165,7 +181,7 @@ public final class PdfRotate {
         }
     }
 
-    private static float[] box(Parser p, Obj o) {
+    static float[] box(Parser p, Obj o) {
         Obj r = resolve(p, o);
         if (!(r instanceof Arr) || ((Arr) r).items.size() < 4) return null;
         float[] v = new float[4];
@@ -206,7 +222,7 @@ public final class PdfRotate {
         }
     }
 
-    private static Obj resolve(Parser p, Obj o) {
+    static Obj resolve(Parser p, Obj o) {
         for (int k = 0; k < 8 && o instanceof Ref; k++) {
             Indirect io = p.objects.get(((Ref) o).n);
             o = io == null ? null : io.value;
@@ -214,12 +230,12 @@ public final class PdfRotate {
         return o;
     }
 
-    private static Dict dict(Parser p, Obj o) {
+    static Dict dict(Parser p, Obj o) {
         Obj r = resolve(p, o);
         return r instanceof Dict ? (Dict) r : null;
     }
 
-    private static int rotation(Parser p, Dict d, int inherited) {
+    static int rotation(Parser p, Dict d, int inherited) {
         Obj r = resolve(p, d.map.get("/Rotate"));
         if (!(r instanceof Num)) return inherited;
         try {

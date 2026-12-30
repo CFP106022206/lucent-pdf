@@ -337,6 +337,15 @@ object Glyphs {
         }
     }
 
+    /** A page with a plus at its lower right: a new page, a new document. */
+    val AddPage = icon("addpage") {
+        stroke(1.8f) {
+            moveTo(12.5f, 20.5f); lineTo(5.5f, 20.5f); lineTo(5.5f, 3.5f); lineTo(12.5f, 3.5f); lineTo(17.5f, 8.5f); lineTo(17.5f, 12.5f)
+            moveTo(12.5f, 3.5f); lineTo(12.5f, 8.5f); lineTo(17.5f, 8.5f)
+        }
+        stroke(2f) { moveTo(18f, 15f); lineTo(18f, 22f); moveTo(14.5f, 18.5f); lineTo(21.5f, 18.5f) }
+    }
+
     val Check = icon("check") { stroke(2.2f) { moveTo(5f, 12.5f); lineTo(10f, 17.5f); lineTo(19f, 7f) } }
 
     val Document = icon("doc") {

@@ -56,6 +56,7 @@
     <string name="dark_background">深色背景</string>
     <string name="rotate_left">本页向左旋转</string>
     <string name="rotate_right">本页向右旋转</string>
+    <string name="add_page">添加空白页</string>
     <string name="go_to_page_menu">前往页面…</string>
     <string name="recognize_text">识别文字</string>
     <string name="stop_recognizing">停止识别</string>
@@ -102,6 +103,7 @@
     <string name="protected_file_suffix">_加密</string>
     <string name="rename_failed">无法重命名：%1$s</string>
     <string name="rotate_failed">无法旋转：%1$s</string>
+    <string name="pages_failed">无法更改页面：%1$s</string>
 
     <string name="search_placeholder">在文档中搜索</string>
     <string name="searching">搜索中…</string>

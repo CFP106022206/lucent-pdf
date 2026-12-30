@@ -55,13 +55,15 @@ class PdfDoc private constructor(
     @Volatile
     private var closed = false
 
-    val pageCount: Int = renderer.pageCount
+    /** Grows (and shrinks back) with [appendPage] / [removeLastPage]: pages are only ever added or taken at the end. */
+    var pageCount by mutableIntStateOf(renderer.pageCount)
+        private set
 
     /** Bumped whenever the document content changes (annotations written): pages must re-render. */
     var editGen by mutableIntStateOf(0)
 
-    /** Pages were turned since the last save: the open copy differs from the file (see [rotate]). */
-    var rotationDirty by mutableStateOf(false)
+    /** Pages were turned, added or taken away since the last save: the open copy differs from the file (see [rotate]). */
+    var pagesDirty by mutableStateOf(false)
 
     /**
      * Per page {rotate, x0, y0} (see [PdfRotate.pageGeometry]) of the file the renderer reads; read
@@ -234,7 +236,7 @@ class PdfDoc private constructor(
         val cr = context.contentResolver
         if (target != source) {
             (cr.openFileDescriptor(target, "wt") ?: error("can't write the file")).use { renderer.write(it, false) }
-            withContext(Dispatchers.Main) { rotationDirty = false }
+            withContext(Dispatchers.Main) { pagesDirty = false }
             return@withContext
         }
         // Probe write access before anything irreversible.
@@ -268,7 +270,7 @@ class PdfDoc private constructor(
         tmp.delete()
         workFile?.delete()
         workFile = null
-        withContext(Dispatchers.Main) { rotationDirty = false }
+        withContext(Dispatchers.Main) { pagesDirty = false }
     }
 
     /**
@@ -276,14 +278,23 @@ class PdfDoc private constructor(
      * already in it) is written out, /Rotate is set on the pages as an incremental update, and the
      * renderer reopens on that copy; the original file changes at the next save.
      */
-    suspend fun rotate(context: Context, deltas: Map<Int, Int>) = withContext(dispatcher) {
+    suspend fun rotate(context: Context, deltas: Map<Int, Int>) = rewrite(context) { PdfRotate.rotate(it, deltas) }
+
+    /** Adds a blank page after the last one, like the last one in size (see [PdfPages.appendBlank]); saved as [rotate] is. */
+    suspend fun appendPage(context: Context) = rewrite(context) { PdfPages.appendBlank(it) }
+
+    /** Takes the last page away again (undoing [appendPage]); its markup goes with it. */
+    suspend fun removeLastPage(context: Context) = rewrite(context) { PdfPages.removeLast(it) }
+
+    /** Writes the open document out, changes its bytes with [edit] and reopens on the result (a working copy until the next save). */
+    private suspend fun rewrite(context: Context, edit: (ByteArray) -> ByteArray) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
-        val src = File(context.cacheDir, "rotate-src.pdf")
+        val src = File(context.cacheDir, "rewrite-src.pdf")
         ParcelFileDescriptor.open(
             src,
             ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE,
         ).use { renderer.write(it, false) }
-        val bytes = try { PdfRotate.rotate(src.readBytes(), deltas) } finally { src.delete() }
+        val bytes = try { edit(src.readBytes()) } finally { src.delete() }
         val f = File(context.cacheDir, "work-${++workSeq}.pdf")
         f.writeBytes(bytes)
         val nextPfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -301,7 +312,13 @@ class PdfDoc private constructor(
         geometryRead = false
         workFile?.delete()
         workFile = f
-        withContext(Dispatchers.Main) { rotationDirty = true }
+        val n = next.pageCount
+        // a page taken away must not keep its cached markup
+        drawnByUs.keys.removeAll { it >= n }
+        withContext(Dispatchers.Main) {
+            pageCount = n
+            pagesDirty = true
+        }
     }
 
     /** Puts strokes taken out by [takeInk] back into the open document, without writing the file. */
