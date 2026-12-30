@@ -144,6 +144,8 @@ fun PdfViewer(
                 val w = state.pageW.roundToInt().coerceIn(1, 2400)
                 // Drop renders whose aspect no longer matches (real page size arrived, rotation).
                 cache.keys.toList().forEach { i ->
+                    // pages taken out in 管理页面: their renders go
+                    if (i >= state.pageCount) { cache.remove(i); cacheGen.remove(i); return@forEach }
                     val b = cache[i] ?: return@forEach
                     val h = (state.heights[i] * w / state.pageW).roundToInt()
                     if (b.width != w || abs(b.height - h) > 2) { cache.remove(i); cacheGen.remove(i) }
@@ -156,6 +158,7 @@ fun PdfViewer(
                     }
                 }
                 for (i in order) {
+                    if (i >= state.pageCount) continue // the page count changed meanwhile
                     if (cache[i] != null && (cacheGen[i] ?: 0) >= gen) continue
                     val h = (state.heights[i] * w / state.pageW).roundToInt().coerceIn(1, 8000)
                     val bmp = withContext(NonCancellable) { doc.renderFull(i, w, h) }
@@ -188,6 +191,7 @@ fun PdfViewer(
             val oy = state.offY
             val out = ArrayList<DetailTile>(2)
             for (i in state.visibleRange()) {
+                if (i >= state.pageCount) continue
                 val left = state.margin * z - ox
                 val top = state.tops[i] * z - oy
                 val w = state.pageW * z

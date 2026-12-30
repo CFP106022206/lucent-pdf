@@ -360,7 +360,7 @@ internal fun PageBoard(
 
         StatusBarGlass(backdrop, bg, visible = true, modifier = Modifier.align(Alignment.TopCenter))
 
-        // ---- top: back (or done), undo / redo, [+] a blank page (or select all) ----
+        // ---- top: back (or done), undo / redo (or select all) ----
         Row(
             Modifier
                 .align(Alignment.TopCenter)
@@ -394,13 +394,11 @@ internal fun PageBoard(
                         ToolbarItem(style, Glyphs.Undo, { history(undo = true) }, enabled = doc.canUndoPages && !busy)
                         ToolbarItem(style, Glyphs.Redo, { history(undo = false) }, enabled = doc.canRedoPages && !busy)
                     }
-                    Spacer(Modifier.width(10.dp))
                 }
-                GlassIconButton(backdrop, style, Glyphs.Plus, { addPage() })
             }
         }
 
-        // ---- bottom, while choosing (a held page's 选择): what to do with the chosen ones ----
+        // ---- bottom: [+] a blank page; choosing (a held page's 选择): what to do with the chosen ones ----
         Box(
             Modifier
                 .align(Alignment.BottomCenter)
@@ -415,6 +413,8 @@ internal fun PageBoard(
                     ToolbarItem(style, Glyphs.Copy, { copyPages(chosen.toSet()) }, enabled = some, width = 60.dp)
                     ToolbarItem(style, Glyphs.Trash, { deletePages(chosen.toSet()) }, enabled = some, tint = DeleteRed, width = 60.dp)
                 }
+            } else {
+                GlassIconButton(backdrop, style, Glyphs.Plus, { addPage() }, Modifier.align(Alignment.CenterEnd))
             }
         }
 
@@ -428,7 +428,11 @@ internal fun PageBoard(
             val gap = with(density) { 8.dp.toPx() }
             val a = menuAnchor
             val below = a.bottom + gap + menuH < rootSize.height - with(density) { navBottom.toPx() }
-            val x = (a.center.x - menuW / 2f).coerceIn(gap * 2, rootSize.width - menuW - gap * 2)
+            // a little to one side (towards the middle of the screen): centred, its edges would
+            // line up with the thumbnails' and the glass would show little of them
+            val side = if (a.center.x > rootSize.width * 0.6f) -1f else 1f
+            val shift = with(density) { 22.dp.toPx() } * side
+            val x = (a.center.x - menuW / 2f + shift).coerceIn(gap * 2, rootSize.width - menuW - gap * 2)
             val y = if (below) a.bottom + gap else (a.top - gap - menuH).coerceAtLeast(with(density) { statusTop.toPx() })
             fun act(run: () -> Unit) { menuFor = null; run() }
             Column(
