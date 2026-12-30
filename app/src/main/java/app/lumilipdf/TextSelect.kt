@@ -72,7 +72,7 @@ class TextSel(
     val ocrB: Int = -1,
 )
 
-/** Recognised text of a page flattened to characters, each with its share of its word's box. */
+/** Recognised text of a page flattened to characters, each with its own box ([OcrWord.charBox]). */
 private class OcrChars(page: OcrPage) {
     val chars = StringBuilder()
     val rects = ArrayList<RectF>()
@@ -85,12 +85,10 @@ private class OcrChars(page: OcrPage) {
         page.lines.forEachIndexed { li, l ->
             lineStart.add(chars.length)
             for (w in l.words) {
-                val n = w.text.length.coerceAtLeast(1)
                 w.text.forEachIndexed { ci, ch ->
                     if (!ch.isWhitespace()) {
-                        val b = w.box
                         chars.append(ch)
-                        rects.add(RectF(b.left + b.width() * ci / n, b.top, b.left + b.width() * (ci + 1) / n, b.bottom))
+                        rects.add(w.charBox(ci))
                         line.add(li)
                         word.add(wordNo)
                     }
