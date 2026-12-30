@@ -16,7 +16,6 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 
 /** Hand-drawn thin-stroke icons (SF Symbols-like), 24×24 grid. Tinted at draw time. */
 object Glyphs {
@@ -418,21 +417,15 @@ fun Glyph(icon: ImageVector, tint: Color, modifier: Modifier = Modifier, size: D
 /**
  * 深色背景's icon, after iOS's dark mode control: a ring, half a disc filled inside it on one side,
  * and on the other side the band from that disc's edge out to the ring filled (so the empty half
- * disc meets the filled one). [dark] turns it over: half a turn, during which the disc swells out
- * and the ring draws in, both settling back as it lands.
+ * disc meets the filled one). [dark] turns it over: half a turn of the whole, during which the
+ * disc swells out and the ring draws in, both settling back as it lands.
  */
 @Composable
 fun ContrastGlyph(dark: Boolean, tint: Color, size: Dp = 21.dp) {
     val turn = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(if (dark) 180f else 0f) }
-    val band = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(if (dark) 180f else 0f) }
     androidx.compose.runtime.LaunchedEffect(dark) {
         val to = if (dark) 180f else 0f
-        kotlinx.coroutines.coroutineScope {
-            launch {
-                turn.animateTo(to, androidx.compose.animation.core.spring(dampingRatio = 0.62f, stiffness = 240f))
-            }
-            band.animateTo(to, androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 190f))
-        }
+        turn.animateTo(to, androidx.compose.animation.core.spring(dampingRatio = 0.62f, stiffness = 240f))
     }
     androidx.compose.foundation.Canvas(Modifier.size(size)) {
         val u = this.size.minDimension / 24f
@@ -453,7 +446,7 @@ fun ContrastGlyph(dark: Boolean, tint: Color, size: Dp = 21.dp) {
         // the band: from the disc's edge out to the ring
         val bw = (ringOut - r).coerceAtLeast(ringW)
         val br = r + bw / 2
-        rotate(band.value, c) {
+        rotate(turn.value, c) {
             drawArc(
                 tint, -90f, 180f, useCenter = false,
                 topLeft = androidx.compose.ui.geometry.Offset(c.x - br, c.y - br),

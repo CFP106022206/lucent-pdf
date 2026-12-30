@@ -52,6 +52,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -358,7 +360,7 @@ internal fun PageBoard(
 
         StatusBarGlass(backdrop, bg, visible = true, modifier = Modifier.align(Alignment.TopCenter))
 
-        // ---- top: back (or done), undo / redo, select (or select all) ----
+        // ---- top: back (or done), undo / redo, [+] a blank page (or select all) ----
         Row(
             Modifier
                 .align(Alignment.TopCenter)
@@ -394,13 +396,11 @@ internal fun PageBoard(
                     }
                     Spacer(Modifier.width(10.dp))
                 }
-                GlassBox(backdrop, style, Modifier.height(50.dp), onClick = { selecting = true; chosen.clear() }) {
-                    Txt(stringResource(R.string.select), style.content, Modifier.padding(horizontal = 18.dp), size = 16.sp, weight = FontWeight.Medium)
-                }
+                GlassIconButton(backdrop, style, Glyphs.Plus, { addPage() })
             }
         }
 
-        // ---- bottom: [+] a blank page; choosing: what to do with the chosen ones ----
+        // ---- bottom, while choosing (a held page's 选择): what to do with the chosen ones ----
         Box(
             Modifier
                 .align(Alignment.BottomCenter)
@@ -415,16 +415,15 @@ internal fun PageBoard(
                     ToolbarItem(style, Glyphs.Copy, { copyPages(chosen.toSet()) }, enabled = some, width = 60.dp)
                     ToolbarItem(style, Glyphs.Trash, { deletePages(chosen.toSet()) }, enabled = some, tint = DeleteRed, width = 60.dp)
                 }
-            } else {
-                GlassIconButton(backdrop, style, Glyphs.Plus, { addPage() }, Modifier.align(Alignment.CenterEnd))
             }
         }
 
         // ---- a held page's menu: under it, or above it near the bottom ----
         val id = menuFor
         if (id != null) {
+            var heldMenuW by remember { mutableIntStateOf(0) }
             Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { menuFor = null } })
-            val menuW = with(density) { 230.dp.toPx() }
+            val menuW = heldMenuW.toFloat().takeIf { it > 0f } ?: with(density) { 180.dp.toPx() }
             val menuH = with(density) { (46.dp * 5 + 21.dp).toPx() }
             val gap = with(density) { 8.dp.toPx() }
             val a = menuAnchor
@@ -435,7 +434,10 @@ internal fun PageBoard(
             Column(
                 Modifier
                     .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
-                    .width(230.dp)
+                    // as wide as its longest line
+                    .width(androidx.compose.foundation.layout.IntrinsicSize.Max)
+                    .widthIn(min = 150.dp)
+                    .onSizeChanged { heldMenuW = it.width }
                     .graphicsLayer {
                         val v = menuAnim.value
                         alpha = (v * 3f).coerceIn(0f, 1f)
