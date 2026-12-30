@@ -1363,7 +1363,7 @@ private fun Reader(
         // ---- lasso selection actions: float just above (or below) the selected strokes ----
         var selBarSize by remember { mutableStateOf(IntSize.Zero) }
         AnimatedVisibility(
-            visible = ink.active && ink.selection.isNotEmpty() && !ink.moving && !paletteCollapsed,
+            visible = ink.active && ink.selection.isNotEmpty() && !ink.moving,
             modifier = Modifier.fillMaxSize(),
             enter = fadeIn(tween(160)),
             exit = fadeOut(tween(120)),
