@@ -13,7 +13,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -417,9 +416,10 @@ fun Glyph(icon: ImageVector, tint: Color, modifier: Modifier = Modifier, size: D
 }
 
 /**
- * 深色背景's icon, after iOS's dark mode control: a ring with half a disc filled inside it on one
- * side and the band round the other half filled. [dark] turns it over: half a turn, the band
- * lagging behind, swung out a little, and settling back.
+ * 深色背景's icon, after iOS's dark mode control: a ring, half a disc filled inside it on one side,
+ * and on the other side the band from that disc's edge out to the ring filled (so the empty half
+ * disc meets the filled one). [dark] turns it over: half a turn, during which the disc swells out
+ * and the ring draws in, both settling back as it lands.
  */
 @Composable
 fun ContrastGlyph(dark: Boolean, tint: Color, size: Dp = 21.dp) {
@@ -431,14 +431,18 @@ fun ContrastGlyph(dark: Boolean, tint: Color, size: Dp = 21.dp) {
             launch {
                 turn.animateTo(to, androidx.compose.animation.core.spring(dampingRatio = 0.62f, stiffness = 240f))
             }
-            band.animateTo(to, androidx.compose.animation.core.spring(dampingRatio = 0.5f, stiffness = 150f))
+            band.animateTo(to, androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 190f))
         }
     }
     androidx.compose.foundation.Canvas(Modifier.size(size)) {
         val u = this.size.minDimension / 24f
         val c = center
-        drawCircle(tint, radius = 8.6f * u, center = c, style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f * u))
-        val r = 5.4f * u
+        // how far through the turn: 0 at either end, 1 halfway
+        val mid = kotlin.math.sin(Math.PI * (turn.value / 180f).coerceIn(0f, 1f)).toFloat()
+        val r = 5.4f * u * (1f + 0.22f * mid)          // the disc swells
+        val ringOut = 9.4f * u * (1f - 0.1f * mid)      // the ring draws in
+        val ringW = 1.6f * u
+        drawCircle(tint, radius = ringOut - ringW / 2, center = c, style = androidx.compose.ui.graphics.drawscope.Stroke(ringW))
         rotate(turn.value, c) {
             drawArc(
                 tint, 90f, 180f, useCenter = true,
@@ -446,17 +450,16 @@ fun ContrastGlyph(dark: Boolean, tint: Color, size: Dp = 21.dp) {
                 size = androidx.compose.ui.geometry.Size(2 * r, 2 * r),
             )
         }
-        val lag = (kotlin.math.abs(turn.value - band.value) / 180f).coerceIn(0f, 1f)
-        val br = 8.0f * u
+        // the band: from the disc's edge out to the ring
+        val bw = (ringOut - r).coerceAtLeast(ringW)
+        val br = r + bw / 2
         rotate(band.value, c) {
-            scale(1f + 0.16f * lag, c) {
-                drawArc(
-                    tint, -90f, 180f, useCenter = false,
-                    topLeft = androidx.compose.ui.geometry.Offset(c.x - br, c.y - br),
-                    size = androidx.compose.ui.geometry.Size(2 * br, 2 * br),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(2.8f * u),
-                )
-            }
+            drawArc(
+                tint, -90f, 180f, useCenter = false,
+                topLeft = androidx.compose.ui.geometry.Offset(c.x - br, c.y - br),
+                size = androidx.compose.ui.geometry.Size(2 * br, 2 * br),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(bw),
+            )
         }
     }
 }
