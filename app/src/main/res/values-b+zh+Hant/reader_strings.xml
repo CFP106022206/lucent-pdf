@@ -100,6 +100,8 @@
     <string name="protected_file_suffix">_加密</string>
     <string name="rename_failed">無法重新命名：%1$s</string>
     <string name="pages_failed">無法變更頁面：%1$s</string>
+    <string name="pages_no_space">儲存空間不足，無法變更頁面。頁面未做任何變動。</string>
+    <string name="pages_no_memory">檔案太大，這台裝置的記憶體不足以變更頁面。頁面未做任何變動。</string>
 
     <string name="search_placeholder">在文件中搜尋</string>
     <string name="searching">搜尋中…</string>

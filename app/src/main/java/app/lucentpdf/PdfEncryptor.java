@@ -46,6 +46,7 @@ public final class PdfEncryptor {
         final int num, gen;
         Obj value;
         byte[] stream; // raw (still filtered) stream bytes, or null
+        boolean hasStream; // a stream object, even when its bytes were not kept (Parser.keepStreams)
         Indirect(int num, int gen) { this.num = num; this.gen = gen; }
     }
 
@@ -401,6 +402,7 @@ public final class PdfEncryptor {
                 int len = streamLength((Dict) o.value);
                 int end = dataStart + len;
                 if (len < 0 || end > b.length || !endstreamAt(end)) end = findEndstream(dataStart);
+                o.hasStream = true;
                 if (keepStreams || isType((Dict) o.value, "/ObjStm")) o.stream = Arrays.copyOfRange(b, dataStart, end);
                 i = end;
                 skipWs();

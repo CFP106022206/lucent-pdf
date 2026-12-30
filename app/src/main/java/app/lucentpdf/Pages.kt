@@ -80,6 +80,8 @@ internal class PageThumbs {
     val ids = mutableStateListOf<Long>()
     private var next = 0L
     val cache = android.util.LruCache<Long, ImageBitmap>(160)
+    /** The pictures in [cache] were made for dark pages (深色背景). */
+    var dark = false
 
     fun fresh(): Long = next++
 
@@ -111,6 +113,8 @@ internal fun PageBoard(
     doc: PdfDoc,
     thumbs: PageThumbs,
     style: GlassStyle,
+    /** 深色背景: the pages shown as the reader shows them. */
+    darkPages: Boolean,
     statusTop: Dp,
     navBottom: Dp,
     /** Pages as the reader knows them (w/h in points), for a card whose picture is not there yet. */
@@ -123,6 +127,12 @@ internal fun PageBoard(
     val context = LocalContext.current
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
+    remember(darkPages) {
+        if (thumbs.dark != darkPages) {
+            thumbs.cache.evictAll()
+            thumbs.dark = darkPages
+        }
+    }
     val scope = rememberCoroutineScope()
     val backdrop = rememberLayerBackdrop()
     val grid = rememberLazyGridState()
@@ -187,10 +197,7 @@ internal fun PageBoard(
                 throw e
             } catch (e: Exception) {
                 android.util.Log.w("LucentPDF", "page edit", e)
-                toast(
-                    if (e.message == "encrypted") context.getString(R.string.cant_copy_encrypted)
-                    else context.getString(R.string.pages_failed, e.message ?: e.javaClass.simpleName),
-                )
+                toast(failMessage(context, e))
             } finally {
                 order.clear(); order.addAll(thumbs.ids)
                 busy = false
@@ -263,7 +270,7 @@ internal fun PageBoard(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                toast(context.getString(R.string.pages_failed, e.message ?: e.javaClass.simpleName))
+                toast(failMessage(context, e))
             } finally {
                 order.clear(); order.addAll(thumbs.ids)
                 busy = false
@@ -324,7 +331,7 @@ internal fun PageBoard(
                     val key = id.toString()
                     androidx.compose.runtime.DisposableEffect(key) { onDispose { drag.forget(key) } }
                     PageCard(
-                        doc, thumbs, id, i, ratioOf, style,
+                        doc, thumbs, id, i, ratioOf, style, darkPages,
                         checked = if (selecting) id in chosen else null,
                         modifier = drag.track(key)
                             .graphicsLayer { alpha = if (menuFor == id) 0.55f else 1f }
@@ -459,6 +466,7 @@ private fun PageCard(
     index: Int,
     ratioOf: (Int) -> Float,
     style: GlassStyle,
+    darkPages: Boolean,
     checked: Boolean?,
     modifier: Modifier,
     onTap: () -> Unit,
@@ -471,7 +479,7 @@ private fun PageCard(
             val sz = doc.pageSizes(i, i + 1)
             val w = ThumbWidth
             val h = (w * sz[1] / sz[0].coerceAtLeast(1f)).roundToInt().coerceIn(40, w * 3)
-            doc.renderFull(i, w, h, withInk = true).asImageBitmap()
+            doc.renderFull(i, w, h, withInk = true, dark = darkPages).asImageBitmap()
         }.getOrNull()?.also { thumbs.cache.put(id, it) }
     }
     val b = bmp
@@ -490,8 +498,8 @@ private fun PageCard(
                     .aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 0.74f)
                     .shadow(5.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
                     .clip(shape)
-                    .background(if (style.dark) Color(0xFF2A2A2E) else Color.White)
-                    .then(if (checked == true) Modifier.border(2.5.dp, accent, shape) else Modifier.border(0.6.dp, Color(0x22000000), shape)),
+                    .background(if (darkPages) Color.Black else Color.White)
+                    .then(if (checked == true) Modifier.border(2.5.dp, accent, shape) else Modifier.border(0.6.dp, if (darkPages) Color(0x33FFFFFF) else Color(0x22000000), shape)),
             ) {
                 if (b != null) Image(b, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
             }
@@ -512,4 +520,12 @@ private fun PageCard(
         Spacer(Modifier.height(6.dp))
         Txt("${index + 1}", style.secondary, size = 13.sp, weight = FontWeight.Medium)
     }
+}
+
+/** What to tell the reader when a page edit, undo or redo did not go through. */
+private fun failMessage(context: android.content.Context, e: Exception): String = when {
+    e is PagesNoSpace -> context.getString(R.string.pages_no_space)
+    e is PagesNoMemory -> context.getString(R.string.pages_no_memory)
+    e.message == "encrypted" -> context.getString(R.string.cant_copy_encrypted)
+    else -> context.getString(R.string.pages_failed, e.message ?: e.javaClass.simpleName)
 }

@@ -1614,7 +1614,7 @@ private fun Reader(
         // ---- 管理页面 ----
         if (pagesOpen) {
             PageBoard(
-                doc, pageThumbs, style,
+                doc, pageThumbs, style, dark,
                 statusTop = with(density) { topInset.toDp() },
                 navBottom = with(density) { bottomInset.toDp() },
                 ratioOf = { i -> if (i in 0 until state.pageCount) state.ptsW(i) / state.ptsH(i).coerceAtLeast(1f) else 0.707f },

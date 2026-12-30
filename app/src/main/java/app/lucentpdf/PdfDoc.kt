@@ -118,16 +118,26 @@ class PdfDoc private constructor(
      * Renders the whole page scaled to the bitmap. [withInk]: our own markup too, where the viewer
      * would draw it itself (see [drawnByUs]): for a picture of the page.
      */
-    suspend fun renderFull(index: Int, width: Int, height: Int, withInk: Boolean = false): Bitmap = withPage(index) { page ->
-        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    suspend fun renderFull(index: Int, width: Int, height: Int, withInk: Boolean = false, dark: Boolean = false): Bitmap = withPage(index) { page ->
+        var bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         bmp.eraseColor(Color.WHITE)
         page.render(bmp, null, null, paramsFor(index, page))
+        if (dark) {
+            // as the viewer shows it: the page through DarkMatrix, the markup in its own colours
+            val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val paint = android.graphics.Paint().apply {
+                colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix(DarkMatrix))
+            }
+            android.graphics.Canvas(out).drawBitmap(bmp, 0f, 0f, paint)
+            bmp.recycle()
+            bmp = out
+        }
         val ours = drawnByUs[index]?.second.orEmpty()
         if (withInk && ours.isNotEmpty()) {
             val c = android.graphics.Canvas(bmp)
             c.scale(width.toFloat() / page.width, height.toFloat() / page.height)
             val painter = InkPainter()
-            for (st in ours) painter.draw(c, st, dark = false)
+            for (st in ours) painter.draw(c, st, dark = dark)
         }
         bmp
     }
@@ -274,16 +284,22 @@ class PdfDoc private constructor(
 
     // ---- page edits (管理页面) ----
 
-    /** One state of the pages: a working copy of its own, and what goes with it. */
-    private class PageStep(val file: File, val ocr: Map<Int, OcrPage>, val ids: List<Long>)
+    /**
+     * One state of the pages and what goes with it. The state's file is [historyBase] followed by
+     * the [delta] of every step up to and including this one (the first step has none): each edit is
+     * an incremental update, so a step costs its few kilobytes, not a copy of the document.
+     */
+    private class PageStep(val delta: File?, val ocr: Map<Int, OcrPage>, val ids: List<Long>)
 
     /**
      * The states the page edits went through, oldest first; [stepAt] is the one open. Undo and redo
      * just reopen another one: nothing is worked out backwards. Cleared when the markup changes
-     * (the older copies would not have it), see [clearPageHistory].
+     * (the older states would not have it), see [clearPageHistory]. At most [MAX_PAGE_UNDO] undos:
+     * past that the oldest step is folded into [historyBase].
      */
     private val steps = ArrayList<PageStep>()
     private var stepAt = -1
+    private var historyBase: File? = null
     var canUndoPages by mutableStateOf(false)
         private set
     var canRedoPages by mutableStateOf(false)
@@ -296,40 +312,90 @@ class PdfDoc private constructor(
      * Puts the pages in a new order (see [PdfPages.arrange] for [src], [turn], [like]); [ids] and
      * [newOcr] go with the result, [oldIds] with the pages as they were (the first step). The open
      * document, with whatever markup is in it, is the starting point.
+     *
+     * Fails with [PagesNoSpace] or [PagesNoMemory] when the device runs out; nothing changes then.
      */
     suspend fun arrange(
         context: Context, src: IntArray, turn: IntArray, like: IntArray,
         oldIds: List<Long>, ids: List<Long>, newOcr: Map<Int, OcrPage>,
     ) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
-        val base = newWork(context)
-        ParcelFileDescriptor.open(
-            base,
-            ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE,
-        ).use { renderer.write(it, false) }
-        val bytes = try {
-            PdfPages.arrange(base.readBytes(), src, turn, like)
-        } catch (e: Exception) {
-            base.delete()
-            throw e
+        roomy {
+            var made: File? = null
+            val first = steps.isEmpty()
+            if (first) {
+                made = newWork(context)
+                ParcelFileDescriptor.open(
+                    made,
+                    ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE,
+                ).use { renderer.write(it, false) }
+            }
+            val delta = newWork(context, "delta")
+            val f = newWork(context)
+            try {
+                val now = if (first) made!!.readBytes() else stateBytes(stepAt)
+                val tail = PdfPages.arrangeUpdate(now, src, turn, like)
+                delta.writeBytes(tail)
+                f.outputStream().use { it.write(now); it.write(tail) }
+                switchTo(f)
+            } catch (e: Throwable) {
+                made?.delete()
+                delta.delete()
+                if (workFile != f) f.delete()
+                throw e
+            }
+            if (first) {
+                historyBase = made
+                steps += PageStep(null, ocr, oldIds)
+                stepAt = 0
+            }
+            while (steps.size > stepAt + 1) steps.removeAt(steps.lastIndex).delta?.delete()
+            steps += PageStep(delta, newOcr, ids)
+            stepAt = steps.lastIndex
+            // keep the last MAX_PAGE_UNDO undos: the oldest edit becomes part of the base
+            if (steps.size > MAX_PAGE_UNDO + 1) {
+                val d = steps[1].delta!!
+                runCatching {
+                    java.io.FileOutputStream(historyBase!!, true).use { out -> d.inputStream().use { it.copyTo(out) } }
+                }.onSuccess {
+                    d.delete()
+                    steps.removeAt(0)
+                    steps[0] = PageStep(null, steps[0].ocr, steps[0].ids)
+                    stepAt--
+                }
+            }
+            ocr = newOcr
+            updateSteps()
         }
-        if (steps.isEmpty()) {
-            steps += PageStep(base, ocr, oldIds)
-            stepAt = 0
-        } else base.delete()
-        val f = newWork(context)
-        f.writeBytes(bytes)
-        try {
-            switchTo(f)
-        } catch (e: Exception) {
-            f.delete()
-            throw e
+    }
+
+    /** The document as it is at step [k]: the base and the updates up to it. */
+    private fun stateBytes(k: Int): ByteArray {
+        val parts = listOf(historyBase!!) + (1..k).map { steps[it].delta!! }
+        val out = ByteArray(parts.sumOf { it.length() }.toInt())
+        var at = 0
+        for (p in parts) p.inputStream().use { at += it.readNBytesCompat(out, at, p.length().toInt()) }
+        return out
+    }
+
+    private fun java.io.InputStream.readNBytesCompat(b: ByteArray, off: Int, len: Int): Int {
+        var n = 0
+        while (n < len) {
+            val r = read(b, off + n, len - n)
+            if (r < 0) break
+            n += r
         }
-        while (steps.size > stepAt + 1) steps.removeAt(steps.lastIndex).file.takeIf { it != workFile }?.delete()
-        steps += PageStep(f, newOcr, ids)
-        stepAt = steps.lastIndex
-        ocr = newOcr
-        updateSteps()
+        return n
+    }
+
+    /** Runs [block], turning running out of memory or storage into [PagesNoMemory] / [PagesNoSpace]. */
+    private inline fun <T> roomy(block: () -> T): T = try {
+        block()
+    } catch (e: OutOfMemoryError) {
+        throw PagesNoMemory()
+    } catch (e: java.io.IOException) {
+        val m = e.message.orEmpty() + (e.cause?.message ?: "")
+        if ("ENOSPC" in m || "No space left" in m) throw PagesNoSpace() else throw e
     }
 
     /** Back to the pages as they were before the last edit. */
@@ -341,16 +407,30 @@ class PdfDoc private constructor(
         if (closed) throw CancellationException("document closed")
         val to = stepAt + d
         if (to !in steps.indices) return@withContext
-        switchTo(steps[to].file)
-        stepAt = to
-        ocr = steps[to].ocr
-        updateSteps()
+        roomy {
+            val f = File(historyBase!!.parentFile, "work-${++workSeq}.pdf")
+            try {
+                f.outputStream().use { out ->
+                    historyBase!!.inputStream().use { it.copyTo(out) }
+                    for (k in 1..to) steps[k].delta!!.inputStream().use { it.copyTo(out) }
+                }
+                switchTo(f)
+            } catch (e: Throwable) {
+                if (workFile != f) f.delete()
+                throw e
+            }
+            stepAt = to
+            ocr = steps[to].ocr
+            updateSteps()
+        }
     }
 
     /** Forgets the page history (keeps the copy that is open). */
     suspend fun clearPageHistory() = withContext(dispatcher) {
-        steps.forEach { if (it.file != workFile) it.file.delete() }
+        steps.forEach { it.delta?.delete() }
         steps.clear()
+        historyBase?.delete()
+        historyBase = null
         stepAt = -1
         updateSteps()
     }
@@ -364,12 +444,11 @@ class PdfDoc private constructor(
         }
     }
 
-    private fun newWork(context: Context) = File(context.cacheDir, "work-${++workSeq}.pdf")
+    private fun newWork(context: Context, kind: String = "work") = File(context.cacheDir, "$kind-${++workSeq}.pdf")
 
-    /** The working copy, unless the page history still needs it. */
+    /** The working copy, if there is one. */
     private fun dropWork() {
-        val w = workFile ?: return
-        if (steps.none { it.file == w }) w.delete()
+        workFile?.delete()
         workFile = null
     }
 
@@ -685,7 +764,8 @@ class PdfDoc private constructor(
             runCatching { renderer.close() }
             runCatching { pfd.close() }
             workFile?.delete()
-            steps.forEach { it.file.delete() }
+            steps.forEach { it.delta?.delete() }
+            historyBase?.delete()
         }
         executor.shutdown()
     }
@@ -723,6 +803,9 @@ class PdfDoc private constructor(
 
         /** Page annotations take top-left page coordinates (verified on API 37); kept for clarity. */
         private const val INK_FLIP_Y = false
+
+        /** How many page edits 管理页面 can undo. */
+        const val MAX_PAGE_UNDO = 30
 
         /** Path coordinates are written this many times larger (see applyInk). */
         private const val PRECISION = 100f
@@ -772,3 +855,9 @@ class PdfDoc private constructor(
         }
     }
 }
+
+/** A page edit stopped because the device's storage is full; nothing was changed. */
+class PagesNoSpace : java.io.IOException("no space")
+
+/** A page edit stopped because the document did not fit in memory; nothing was changed. */
+class PagesNoMemory : java.io.IOException("no memory")

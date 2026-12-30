@@ -47,7 +47,10 @@
 - **管理页面**（[`Pages.kt`](app/src/main/java/app/lucentpdf/Pages.kt)、[`PdfPages.java`](app/src/main/java/app/lucentpdf/PdfPages.java)）：
   - 进入前先把所有标注写进打开的文档（只在内存里，`flushInk`），这样标注就是页面对象上的注释，页面移到哪里它就跟到哪里
   - 每次修改都是 `PdfPages.arrange`：给出新顺序里每一页来自原来的第几页、转多少度（或者是空白页），以增量更新写入。根页面树节点保留、直接挂所有页；中间节点不再用，继承来的 Resources、MediaBox、CropBox、Rotate 写进页面本身。删除就是不再列出，复制时连注释一起克隆（表单控件和弹出注释除外；旧式按对象加密的文件里不能克隆）
-  - 撤销/恢复：每一步存一份工作副本（`PdfDoc.arrange` / `undoPages` / `redoPages`），直接换副本，不倒推。之后再画标注就清掉这份历史
+  - 撤销/恢复（`PdfDoc.arrange` / `undoPages` / `redoPages`）：第一步之前把打开的文档整份写成底稿，之后每一步只存它的增量更新（`PdfPages.arrangeUpdate`，几百字节到上百 KB）。某一步的文件就是底稿接上到这一步为止的增量，直接换过去，不倒推。最多撤销 30 步（`MAX_PAGE_UNDO`），再多就把最早的一步并进底稿。之后再画标注就清掉这份历史
+  - 占用：存储大约是文件大小的 2 倍（底稿和正在看的那一份）加上各步增量；内存每次操作临时用掉大约一份文件大小（整份读进来解析，流的内容不留）。存储或内存不够时（ENOSPC / `OutOfMemoryError`）提示一句，页面不变
+  - 删页时，所有不是流的对象里指向被删页面的目标（目录、链接、命名目标里的 `[页面 /XYZ …]` 这类数组）改成 `[后面第一个留下的原有页面 /Fit]`，后面没有就指向前面的
+  - 删掉的页面对象还在文件里：系统 PDF 引擎整份重写时也保留没人引用的对象
   - 识别出的文字按新顺序对应过去，转过的页丢掉；阅读器按新的页数和尺寸重新排版
   - 拖动排序的手势取自浏览器标签页总览（[`GridDrag.kt`](app/src/main/java/app/lucentpdf/GridDrag.kt)）
 - **新建 PDF**：`PdfPages.blank`，手写的一页 A4 最小 PDF

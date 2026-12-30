@@ -68,14 +68,26 @@ public final class PdfRotate {
      * section (a table, or a stream when the file uses cross-reference streams).
      */
     static byte[] writeUpdate(byte[] pdf, Parser p, TreeMap<Integer, Indirect> changed) throws IOException {
+        byte[] tail = updateOnly(pdf, p, changed);
+        byte[] all = new byte[pdf.length + tail.length];
+        System.arraycopy(pdf, 0, all, 0, pdf.length);
+        System.arraycopy(tail, 0, all, pdf.length, tail.length);
+        return all;
+    }
+
+    /**
+     * The bytes [writeUpdate] appends to [pdf], without [pdf] itself: the file after the update is
+     * [pdf] followed by these (no second copy of a large file in memory).
+     */
+    static byte[] updateOnly(byte[] pdf, Parser p, TreeMap<Integer, Indirect> changed) throws IOException {
         long prev = lastStartXref(pdf);
         boolean classic = prev >= 0 && startsWith(pdf, (int) prev, "xref");
         int size = Math.max(trailerSize(pdf, prev, classic), (p.objects.isEmpty() ? 0 : p.objects.lastKey()) + 1);
         if (!changed.isEmpty()) size = Math.max(size, changed.lastKey() + 1);
 
-        ByteArrayOutputStream bo = new ByteArrayOutputStream(pdf.length + 4096);
+        ByteArrayOutputStream bo = new ByteArrayOutputStream(4096);
         Writer w = new Writer(bo);
-        w.raw(pdf);
+        w.pos = pdf.length; // offsets count from the start of the whole file
         if (pdf.length > 0 && pdf[pdf.length - 1] != '\n' && pdf[pdf.length - 1] != '\r') w.ascii("\n");
         TreeMap<Integer, Long> offsets = new TreeMap<>();
         TreeMap<Integer, Integer> gens = new TreeMap<>();

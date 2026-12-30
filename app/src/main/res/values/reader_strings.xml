@@ -114,6 +114,8 @@
     <string name="protected_file_suffix">_encrypted</string>
     <string name="rename_failed">Couldn’t rename: %1$s</string>
     <string name="pages_failed">Couldn’t change the pages: %1$s</string>
+    <string name="pages_no_space">Not enough storage space to change the pages. Nothing was changed.</string>
+    <string name="pages_no_memory">This document is too large to change its pages on this device. Nothing was changed.</string>
 
     <!-- search -->
     <string name="search_placeholder">Search in Document</string>

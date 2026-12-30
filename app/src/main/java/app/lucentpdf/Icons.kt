@@ -33,6 +33,15 @@ object Glyphs {
     private fun ImageVector.Builder.fill(p: PathBuilder.() -> Unit) =
         path(fill = SolidColor(Color.Black), pathBuilder = p)
 
+    private fun PathBuilder.roundSquare(x: Float, y: Float, side: Float, r: Float) {
+        moveTo(x + r, y)
+        lineTo(x + side - r, y); arcTo(r, r, 0f, false, true, x + side, y + r)
+        lineTo(x + side, y + side - r); arcTo(r, r, 0f, false, true, x + side - r, y + side)
+        lineTo(x + r, y + side); arcTo(r, r, 0f, false, true, x, y + side - r)
+        lineTo(x, y + r); arcTo(r, r, 0f, false, true, x + r, y)
+        close()
+    }
+
     private fun PathBuilder.circle(cx: Float, cy: Float, r: Float) {
         moveTo(cx - r, cy)
         arcToRelative(r, r, 0f, true, true, 2 * r, 0f)
@@ -345,13 +354,10 @@ object Glyphs {
         }
     }
 
-    /** Four pages in a grid: 管理页面. */
+    /** Four rounded squares, evenly spaced: 管理页面. */
     val Pages = icon("pages") {
         stroke(1.8f) {
-            moveTo(4.5f, 4f); lineTo(10.5f, 4f); lineTo(10.5f, 11f); lineTo(4.5f, 11f); close()
-            moveTo(13.5f, 4f); lineTo(19.5f, 4f); lineTo(19.5f, 11f); lineTo(13.5f, 11f); close()
-            moveTo(4.5f, 13f); lineTo(10.5f, 13f); lineTo(10.5f, 20f); lineTo(4.5f, 20f); close()
-            moveTo(13.5f, 13f); lineTo(19.5f, 13f); lineTo(19.5f, 20f); lineTo(13.5f, 20f); close()
+            for (x in listOf(3.5f, 13.5f)) for (y in listOf(3.5f, 13.5f)) roundSquare(x, y, 7f, 1.6f)
         }
     }
 

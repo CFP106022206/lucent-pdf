@@ -7,6 +7,7 @@ import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -82,6 +83,15 @@ public final class PdfPages {
      * into it.
      */
     public static byte[] arrange(byte[] pdf, int[] src, int[] turn, int[] like) throws IOException {
+        byte[] tail = arrangeUpdate(pdf, src, turn, like);
+        byte[] all = new byte[pdf.length + tail.length];
+        System.arraycopy(pdf, 0, all, 0, pdf.length);
+        System.arraycopy(tail, 0, all, pdf.length, tail.length);
+        return all;
+    }
+
+    /** As [arrange], only the bytes to append to [pdf]. */
+    public static byte[] arrangeUpdate(byte[] pdf, int[] src, int[] turn, int[] like) throws IOException {
         if (src.length == 0) throw new IOException("no pages left");
         Parser p = open(pdf);
         Dict catalog = PdfRotate.dict(p, p.trailer.map.get("/Root"));
@@ -97,6 +107,7 @@ public final class PdfPages {
         int[] next = {PdfRotate.nextFree(pdf, p)};
         TreeMap<Integer, Indirect> changed = new TreeMap<>();
         boolean[] used = new boolean[leaves.size()];
+        Ref[] first = new Ref[leaves.size()];
         Arr kids = new Arr();
         for (int k = 0; k < src.length; k++) {
             int t = ((turn[k] % 360) + 360) % 360;
@@ -137,6 +148,7 @@ public final class PdfPages {
                     o.value = d;
                     changed.put(num, o);
                 }
+                if (!copy) first[src[k]] = new Ref(num, gen);
                 kids.items.add(new Ref(num, gen));
             } else {
                 int li = like[k] >= 0 && like[k] < leaves.size() ? like[k] : leaves.size() - 1;
@@ -167,7 +179,75 @@ public final class PdfPages {
         Dict rd = (Dict) editable(root, changed).value;
         rd.map.put("/Kids", kids);
         rd.map.put("/Count", new Num(Integer.toString(src.length)));
-        return PdfRotate.writeUpdate(pdf, p, changed);
+        redirect(p, leaves, used, first, changed);
+        return PdfRotate.updateOnly(pdf, p, changed);
+    }
+
+    private static final java.util.Set<String> FitTypes = new HashSet<>(java.util.Arrays.asList(
+        "/XYZ", "/Fit", "/FitH", "/FitV", "/FitR", "/FitB", "/FitBH", "/FitBV"));
+
+    /**
+     * Pages left out: bookmarks (the outline), links, named destinations and the open action that
+     * went to one of them now go to the page that followed it (or, at the end, the one before),
+     * fitted. A moved, turned or copied page is still the same object: what pointed at it still
+     * does. Found by their shape ([page /Fit…]) in every object, wherever they are.
+     */
+    private static void redirect(Parser p, List<Leaf> leaves, boolean[] used, Ref[] first, TreeMap<Integer, Indirect> changed) {
+        HashMap<Integer, Ref> gone = new HashMap<>();
+        for (int d = 0; d < leaves.size(); d++) {
+            if (used[d]) continue;
+            Ref to = null;
+            for (int e = d + 1; e < leaves.size() && to == null; e++) if (used[e]) to = first[e];
+            for (int e = d - 1; e >= 0 && to == null; e--) if (used[e]) to = first[e];
+            if (to != null) gone.put(leaves.get(d).num, to);
+        }
+        if (gone.isEmpty()) return;
+        for (Indirect io : new ArrayList<>(p.objects.values())) {
+            if (io.hasStream || io.stream != null || io.value == null || gone.containsKey(io.num)) continue;
+            Indirect c = changed.get(io.num);
+            Obj base = c != null ? c.value : io.value;
+            Obj fixed = fix(base, gone);
+            if (fixed == base) continue;
+            Indirect o = new Indirect(io.num, io.gen);
+            o.value = fixed;
+            changed.put(io.num, o);
+        }
+    }
+
+    /** [o] with destinations to pages in [gone] pointed elsewhere; [o] itself when there are none. */
+    private static Obj fix(Obj o, HashMap<Integer, Ref> gone) {
+        if (o instanceof Arr) {
+            List<Obj> items = ((Arr) o).items;
+            if (items.size() >= 2 && items.get(0) instanceof Ref && gone.containsKey(((Ref) items.get(0)).n)
+                && items.get(1) instanceof Name && FitTypes.contains(((Name) items.get(1)).raw)) {
+                Arr a = new Arr();
+                a.items.add(gone.get(((Ref) items.get(0)).n));
+                a.items.add(new Name("/Fit"));
+                return a;
+            }
+            Arr out = null;
+            for (int k = 0; k < items.size(); k++) {
+                Obj x = items.get(k);
+                Obj y = fix(x, gone);
+                if (y != x) {
+                    if (out == null) { out = new Arr(); out.items.addAll(items); }
+                    out.items.set(k, y);
+                }
+            }
+            return out != null ? out : o;
+        }
+        if (o instanceof Dict) {
+            Dict out = null;
+            for (java.util.Map.Entry<String, Obj> e : ((Dict) o).map.entrySet()) {
+                Obj y = fix(e.getValue(), gone);
+                if (y != e.getValue()) {
+                    if (out == null) { out = new Dict(); out.map.putAll(((Dict) o).map); }
+                    out.map.put(e.getKey(), y);
+                }
+            }
+            return out != null ? out : o;
+        }
+        return o;
     }
 
     /** A page as found in the tree: its object, its dictionary and the nodes above it (root first). */
@@ -264,6 +344,7 @@ public final class PdfPages {
 
     private static Parser open(byte[] pdf) throws IOException {
         Parser p = new Parser(pdf);
+        p.keepStreams = false; // only dictionaries change: no copy of every stream in memory
         p.parseFile();
         if (p.trailer == null || !(p.trailer.map.get("/Root") instanceof Ref)) throw new IOException("document catalog not found");
         if (!p.trailer.map.containsKey("/Encrypt")) p.unpackObjectStreams();
