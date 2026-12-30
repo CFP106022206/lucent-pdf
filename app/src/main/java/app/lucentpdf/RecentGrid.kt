@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -113,7 +114,23 @@ object Thumbs {
  * screen shows it: a document grows out of its tile and shrinks back into it (MainActivity).
  */
 object Tiles {
-    val rects = HashMap<String, androidx.compose.ui.geometry.Rect>()
+    /** The home screen's root: the tiles are measured against it, so its own movement does not count. */
+    var root: androidx.compose.ui.layout.LayoutCoordinates? = null
+    private val coords = HashMap<String, androidx.compose.ui.layout.LayoutCoordinates>()
+    /** The file whose tile the flying page stands in for: drawn by the page, not by the grid. */
+    var hidden by mutableStateOf<String?>(null)
+
+    fun place(key: String, c: androidx.compose.ui.layout.LayoutCoordinates) { coords[key] = c }
+    fun forget(key: String, c: androidx.compose.ui.layout.LayoutCoordinates?) { if (c == null || coords[key] === c) coords.remove(key) }
+    fun forget(key: String) { coords.remove(key) }
+
+    /** The thumbnail of [key] in the home screen's own coordinates, or null when it is not laid out. */
+    fun rect(key: String): androidx.compose.ui.geometry.Rect? {
+        val r = root ?: return null
+        val c = coords[key] ?: return null
+        if (!r.isAttached || !c.isAttached) return null
+        return runCatching { r.localBoundingBoxOf(c, clipBounds = false) }.getOrNull()
+    }
 }
 
 /** Recent files as page icons, three to a row; tap opens, long-press gives the file's menu. */
@@ -169,8 +186,11 @@ private fun Thumb(style: GlassStyle, uri: Uri) {
     var bm by remember(uri) { mutableStateOf(Thumbs.peek(uri)) }
     var failed by remember(uri) { mutableStateOf(false) }
     val key = uri.toString()
-    androidx.compose.runtime.DisposableEffect(key) { onDispose { Tiles.rects.remove(key) } }
-    val place = Modifier.onGloballyPositioned { Tiles.rects[key] = it.boundsInRoot() }
+    val placed = remember(key) { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+    androidx.compose.runtime.DisposableEffect(key) { onDispose { Tiles.forget(key, placed[0]) } }
+    val place = Modifier
+        .onGloballyPositioned { placed[0] = it; Tiles.place(key, it) }
+        .graphicsLayer { alpha = if (Tiles.hidden == key) 0f else 1f }
     LaunchedEffect(uri) {
         val b = Thumbs.load(context, uri)
         if (b == null) { failed = true; bm = null } else bm = b

@@ -65,6 +65,7 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -108,10 +109,10 @@ class MainActivity : ComponentActivity() {
             var showUnder by remember { mutableStateOf(false) }
             // The document grows out of its thumbnail on the home screen and shrinks back into it,
             // as the browser's tabs do with their cards (Lift.open / Lift.land): fly 0 = full screen,
-            // 1 = on the tile ([tile]; with none, a little smaller in the middle, faded out).
+            // 1 = on the tile ([tile], in the home screen's own coordinates; with none, a little
+            // smaller in the middle, faded out). Meanwhile the home screen (its background and the
+            // other files) comes in from the left, as it did under the old sideways slide.
             val fly = remember { Animatable(0f, visibilityThreshold = 0.0005f) }
-            /** Predictive back: how far the finger has pulled (the page shrinks a little with it). */
-            val pull = remember { Animatable(0f) }
             /** The thumbnail drawn over the page on the way, so the tile and the page meet. */
             val cover = remember { Animatable(0f) }
             var tile by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
@@ -120,9 +121,9 @@ class MainActivity : ComponentActivity() {
             var closing by remember { mutableStateOf(false) }
             fun openDoc(u: Uri) {
                 scope.launch {
-                    tile = Tiles.rects[u.toString()]
+                    tile = Tiles.rect(u.toString())
                     coverPic = if (tile != null) Thumbs.peek(u)?.asImageBitmap() else null
-                    pull.snapTo(0f)
+                    if (tile != null) Tiles.hidden = u.toString()
                     fly.snapTo(1f)
                     cover.snapTo(if (coverPic != null) 1f else 0f)
                     current = u
@@ -131,29 +132,33 @@ class MainActivity : ComponentActivity() {
                     fly.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 360f))
                     tile = null
                     coverPic = null
+                    Tiles.hidden = null
                 }
             }
+            // Back (the gesture or the back button): one fixed move, not following the finger.
             fun closeDoc() {
                 if (closing) return
                 val u = current ?: return
+                val k = u.toString()
                 closing = true
                 scope.launch {
                     // the home screen comes up under the page: give it a moment to place the tile
                     // (the file is first in the list now)
                     tile = null
-                    Tiles.rects.remove(u.toString())
+                    Tiles.forget(k)
+                    Tiles.hidden = k
                     showUnder = true
                     var waited = 0
-                    while (Tiles.rects[u.toString()] == null && waited++ < 12) withFrameNanos { }
-                    tile = Tiles.rects[u.toString()]
+                    while (Tiles.rect(k) == null && waited++ < 12) withFrameNanos { }
+                    tile = Tiles.rect(k)
                     coverPic = if (tile != null) Thumbs.peek(u)?.asImageBitmap() else null
                     cover.snapTo(0f)
                     if (coverPic != null) launch { delay(120); cover.animateTo(1f, tween(200)) }
                     fly.animateTo(1f, spring(dampingRatio = 1f, stiffness = 300f))
                     current = null
+                    Tiles.hidden = null
                     showUnder = false
                     fly.snapTo(0f)
-                    pull.snapTo(0f)
                     cover.snapTo(0f)
                     tile = null
                     coverPic = null
@@ -176,33 +181,24 @@ class MainActivity : ComponentActivity() {
             val open = { picker.launch(arrayOf("application/pdf")) }
             val uri = current
             // the home screen under the page while it is out of its place
-            val under by remember { derivedStateOf { showUnder || fly.value > 0f || pull.value > 0f } }
-            // Back from a document follows the finger (predictive back): the page shrinks a little,
-            // and let go it flies into its tile. The reader's own handlers, registered later, still
-            // close its popups and save markup first.
-            if (uri != null) {
-                PredictiveBackHandler(enabled = !closing) { progress ->
-                    try {
-                        progress.collect { e -> pull.snapTo(e.progress) }
-                        closeDoc()
-                    } catch (e: CancellationException) {
-                        scope.launch { pull.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 450f)) }
-                        throw e
-                    }
-                }
-            }
+            val under by remember { derivedStateOf { showUnder || fly.value > 0f } }
+            // The reader's own handlers, registered later, still close its popups and save markup first.
+            androidx.activity.compose.BackHandler(enabled = uri != null && !closing) { closeDoc() }
             val density = androidx.compose.ui.platform.LocalDensity.current
             Box(Modifier.fillMaxSize()) {
                 // one place for the home screen, so it is not built anew when the page has gone
                 if (uri == null || under) {
-                    HomeScreen(prefs, onPick = open, onOpen = { openDoc(it) })
+                    Box(Modifier.fillMaxSize().graphicsLayer {
+                        if (uri != null) translationX = -(1f - fly.value) * size.width * 0.28f
+                    }) {
+                        HomeScreen(prefs, onPick = open, onOpen = { openDoc(it) })
+                    }
                 }
                 if (uri != null) {
                     if (under) {
                         Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = 0.28f * (1f - fly.value))) })
                     }
                     val tileR = with(density) { 6.dp.toPx() }
-                    val pullR = with(density) { 32.dp.toPx() }
                     Box(
                         Modifier
                             .fillMaxSize()
@@ -210,29 +206,25 @@ class MainActivity : ComponentActivity() {
                                 val w = size.width
                                 val h = size.height
                                 val f = fly.value
-                                val p = pull.value
-                                if (f == 0f && p == 0f) return@graphicsLayer
+                                if (f == 0f) return@graphicsLayer
                                 fun lerp(a: Float, b: Float) = a + (b - a) * f
-                                val s0 = 1f - 0.1f * p
-                                val x0 = w * (1f - s0) / 2f
-                                val y0 = h * (1f - s0) / 2f
-                                val r0 = pullR * p.coerceIn(0f, 1f) / s0
                                 val c = tile
                                 transformOrigin = TransformOrigin(0f, 0f)
                                 if (c != null) {
+                                    // the tile where it is with the home screen in place
                                     val s1 = c.width / w
-                                    scaleX = lerp(s0, s1)
+                                    scaleX = lerp(1f, s1)
                                     scaleY = scaleX
-                                    translationX = lerp(x0, c.left)
-                                    translationY = lerp(y0, c.top)
-                                    shape = TopBand(lerp(h, c.height / s1), lerp(r0, tileR / s1))
+                                    translationX = lerp(0f, c.left)
+                                    translationY = lerp(0f, c.top)
+                                    shape = TopBand(lerp(h, c.height / s1), lerp(0f, tileR / s1))
                                 } else {
-                                    scaleX = lerp(s0, 0.86f)
+                                    scaleX = lerp(1f, 0.86f)
                                     scaleY = scaleX
                                     translationX = w * (1f - scaleX) / 2f
                                     translationY = h * (1f - scaleX) / 2f
                                     alpha = 1f - f
-                                    shape = TopBand(h, r0)
+                                    shape = TopBand(h, 0f)
                                 }
                                 clip = true
                                 shadowElevation = 18.dp.toPx() * (1f - f)
@@ -380,7 +372,7 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
             else -> menuOpen = false
         }
     }
-    Box(Modifier.fillMaxSize().onSizeChanged { rootSize = it }) {
+    Box(Modifier.fillMaxSize().onSizeChanged { rootSize = it }.then(Modifier.onGloballyPositioned { Tiles.root = it })) {
         GlassBackground(backdrop, style.dark)
         Column(
             Modifier
