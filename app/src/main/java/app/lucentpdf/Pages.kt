@@ -356,7 +356,7 @@ internal fun PageBoard(
                         modifier = drag.track(key)
                             .then(
                                 if (heldId == id) Modifier.zIndex(1f).graphicsLayer {
-                                    val sc = 1f + (liftScale(size.width, size.height, density) - 1f) * heldGrow.value
+                                    val sc = 1f + (liftScale(size.width, size.height, this.density) - 1f) * heldGrow.value
                                     scaleX = sc
                                     scaleY = sc
                                 }
