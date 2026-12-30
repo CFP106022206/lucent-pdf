@@ -97,7 +97,7 @@ flap_sd = smax(page, -body_sd, 0.004)
 fold = aa(flap_sd)
 
 warm = np.array([1.0, 0.93, 0.84])
-img = over(img, warm, body * 0.26)                                  # the see-through middle
+img = over(img, warm, body * 0.45)                                  # the see-through middle, a little milky
 # crisp edge + glow, all the way round the body (including its curve round the flap)
 rim = aa(np.abs(body_sd) - 0.0068) * aa(page + 0.004)
 img = over(img, warm, blur(rim, W * 0.008) * 0.70)
