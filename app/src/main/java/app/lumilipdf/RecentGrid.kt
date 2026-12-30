@@ -57,24 +57,41 @@ object Thumbs {
      */
     private val shown = android.util.LruCache<String, Bitmap>(24)
 
-    fun peek(uri: Uri): Bitmap? = shown.get(uri.toString())
+    /** [dark]: as 深色背景 shows the page (each look has its own thumbnail). */
+    fun peek(uri: Uri, dark: Boolean): Bitmap? = shown.get(shownKey(uri, dark))
 
-    suspend fun load(context: Context, uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
-        loadFresh(context, uri)?.also { shown.put(uri.toString(), it) }
+    suspend fun load(context: Context, uri: Uri, dark: Boolean): Bitmap? = withContext(Dispatchers.IO) {
+        loadFresh(context, uri, dark)?.also { shown.put(shownKey(uri, dark), it) }
     }
 
+    private fun shownKey(uri: Uri, dark: Boolean) = if (dark) "$uri|dark" else uri.toString()
+
     @android.annotation.SuppressLint("NewApi") // RenderParams: Android 15, as the app (see PdfDoc)
-    private fun loadFresh(context: Context, uri: Uri): Bitmap? =
+    private suspend fun loadFresh(context: Context, uri: Uri, dark: Boolean): Bitmap? =
         runCatching {
             val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return@runCatching null
             val key = MessageDigest.getInstance("SHA-1")
-                .digest("$uri|${pfd.statSize}|ink".toByteArray())
+                .digest("$uri|${pfd.statSize}|ink${if (dark) "|dark" else ""}".toByteArray())
                 .joinToString("") { "%02x".format(it) }
             mem.get(key)?.let { pfd.close(); return@runCatching it }
             val dir = File(context.cacheDir, "thumbs").apply { mkdirs() }
             val f = File(dir, "$key.webp")
             if (f.exists()) {
                 BitmapFactory.decodeFile(f.path)?.let { pfd.close(); mem.put(key, it); return@runCatching it }
+            }
+            if (dark) {
+                pfd.close()
+                // as the reader shows it: the page through DarkMatrix (unless dark of itself), the
+                // markup in its own colours on top; a locked file throws (no thumbnail)
+                val bm = PdfDoc.open(context, uri, null).use { doc ->
+                    val sz = doc.pageSizes(0, 1)
+                    val h = (WIDTH * sz[1] / sz[0].coerceAtLeast(1f)).toInt().coerceIn(60, WIDTH * 3)
+                    doc.renderFull(0, WIDTH, h, withInk = true, dark = true)
+                }
+                f.outputStream().use { bm.compress(Bitmap.CompressFormat.WEBP_LOSSY, 82, it) }
+                prune(dir)
+                mem.put(key, bm)
+                return@runCatching bm
             }
             // PdfRenderer owns the descriptor from here and closes it; a locked file throws (no thumbnail)
             PdfRenderer(pfd).use { r ->
@@ -140,6 +157,8 @@ object Tiles {
 fun RecentGrid(
     style: GlassStyle,
     recents: List<RecentFile>,
+    /** 深色背景 (the reader's): the thumbnails show the pages as it does. */
+    dark: Boolean,
     onOpen: (RecentFile) -> Unit,
     onLongPress: (RecentFile, androidx.compose.ui.geometry.Rect) -> Unit,
 ) {
@@ -165,7 +184,7 @@ fun RecentGrid(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(Modifier.fillMaxWidth().aspectRatio(0.78f), contentAlignment = Alignment.BottomCenter) {
-                            Thumb(style, r.uri)
+                            Thumb(style, r.uri, dark)
                         }
                         Spacer(Modifier.height(8.dp))
                         Txt(r.name.removeSuffix(".pdf").removeSuffix(".PDF"), style.content, size = 13.sp, maxLines = 2, center = true)
@@ -182,18 +201,18 @@ fun RecentGrid(
 }
 
 @Composable
-private fun Thumb(style: GlassStyle, uri: Uri) {
+private fun Thumb(style: GlassStyle, uri: Uri, dark: Boolean) {
     val context = LocalContext.current
-    var bm by remember(uri) { mutableStateOf(Thumbs.peek(uri)) }
-    var failed by remember(uri) { mutableStateOf(false) }
+    var bm by remember(uri, dark) { mutableStateOf(Thumbs.peek(uri, dark)) }
+    var failed by remember(uri, dark) { mutableStateOf(false) }
     val key = uri.toString()
     val placed = remember(key) { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     androidx.compose.runtime.DisposableEffect(key) { onDispose { Tiles.forget(key, placed[0]) } }
     val place = Modifier
         .onGloballyPositioned { placed[0] = it; Tiles.place(key, it) }
         .graphicsLayer { alpha = if (Tiles.hidden == key) 0f else 1f }
-    LaunchedEffect(uri) {
-        val b = Thumbs.load(context, uri)
+    LaunchedEffect(uri, dark) {
+        val b = Thumbs.load(context, uri, dark)
         if (b == null) { failed = true; bm = null } else bm = b
     }
     val shape = RoundedRectangle(6.dp)
@@ -207,7 +226,7 @@ private fun Thumb(style: GlassStyle, uri: Uri) {
                 .then(place)
                 .shadow(6.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
                 .clip(shape)
-                .border(0.6.dp, Color(0x22000000), shape),
+                .border(0.6.dp, if (dark) Color(0x33FFFFFF) else Color(0x22000000), shape),
             contentScale = ContentScale.Fit,
         )
     } else {

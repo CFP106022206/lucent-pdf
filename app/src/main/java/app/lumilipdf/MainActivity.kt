@@ -122,7 +122,7 @@ class MainActivity : ComponentActivity() {
             fun openDoc(u: Uri) {
                 scope.launch {
                     tile = Tiles.rect(u.toString())
-                    coverPic = if (tile != null) Thumbs.peek(u)?.asImageBitmap() else null
+                    coverPic = if (tile != null) Thumbs.peek(u, prefs.dark)?.asImageBitmap() else null
                     if (tile != null) Tiles.hidden = u.toString()
                     fly.snapTo(1f)
                     cover.snapTo(if (coverPic != null) 1f else 0f)
@@ -151,9 +151,19 @@ class MainActivity : ComponentActivity() {
                     var waited = 0
                     while (Tiles.rect(k) == null && waited++ < 12) withFrameNanos { }
                     tile = Tiles.rect(k)
-                    coverPic = if (tile != null) Thumbs.peek(u)?.asImageBitmap() else null
+                    // 深色背景 may have changed in the reader: the thumbnail in that look, made now if need be
+                    val dark = prefs.dark
+                    coverPic = if (tile != null) Thumbs.peek(u, dark)?.asImageBitmap() else null
                     cover.snapTo(0f)
-                    if (coverPic != null) launch { delay(120); cover.animateTo(1f, tween(200)) }
+                    if (tile != null) launch {
+                        if (coverPic == null) {
+                            val b = Thumbs.load(applicationContext, u, dark) ?: return@launch
+                            if (!closing || current != u) return@launch
+                            coverPic = b.asImageBitmap()
+                        }
+                        delay(120)
+                        cover.animateTo(1f, tween(200))
+                    }
                     fly.animateTo(1f, spring(dampingRatio = 1f, stiffness = 300f))
                     current = null
                     Tiles.hidden = null
@@ -445,7 +455,7 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                 Txt(stringResource(R.string.recent), style.secondary, Modifier.padding(start = 6.dp), size = 14.sp)
                 Spacer(Modifier.height(10.dp))
                 RecentGrid(
-                    style, recents,
+                    style, recents, prefs.dark,
                     onOpen = { r ->
                         val ok = runCatching {
                             context.contentResolver.openFileDescriptor(r.uri, "r")?.close()
