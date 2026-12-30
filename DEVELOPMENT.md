@@ -44,8 +44,13 @@
   - 规则图形识别（[`ShapeFit.kt`](app/src/main/java/app/lucentpdf/ShapeFit.kt)）是纯几何拟合，手指停住时算一次，没有模型
   - 添加文本用系统字体转成轮廓路径，所以支持中文，也不需要往 PDF 里嵌字体
   - 系统的 PDF 引擎只会把荧光笔半透明地盖在字上。所以页面上有本应用的荧光笔笔迹时，这页的本应用笔迹改由阅读器自己画（正片叠底，落在文字后面）；其他应用的图章照原样由引擎画
-- **旋转页面**：[`PdfRotate.java`](app/src/main/java/app/lucentpdf/PdfRotate.java) 以增量更新写入（只在文件末尾追加修改过的对象）
-- **新建 PDF、添加空白页**：[`PdfPages.java`](app/src/main/java/app/lucentpdf/PdfPages.java)。新建是手写的一页 A4 最小 PDF；添加空白页沿页面树找到最后一页，新页抄它的 MediaBox、CropBox、Rotate（含继承来的），挂到它的父节点 /Kids 末尾，沿路径把 /Count 加一，和旋转一样以增量更新写入（撤销就是把这页从 /Kids 拿掉）。页面只在末尾增减，所以已有页的序号不变，标注、识别结果、搜索都不用重排；`PdfDoc.pageCount` 和 `ViewerState.pageCount` 因此改成可变状态
+- **管理页面**（[`Pages.kt`](app/src/main/java/app/lucentpdf/Pages.kt)、[`PdfPages.java`](app/src/main/java/app/lucentpdf/PdfPages.java)）：
+  - 进入前先把所有标注写进打开的文档（只在内存里，`flushInk`），这样标注就是页面对象上的注释，页面移到哪里它就跟到哪里
+  - 每次修改都是 `PdfPages.arrange`：给出新顺序里每一页来自原来的第几页、转多少度（或者是空白页），以增量更新写入。根页面树节点保留、直接挂所有页；中间节点不再用，继承来的 Resources、MediaBox、CropBox、Rotate 写进页面本身。删除就是不再列出，复制时连注释一起克隆（表单控件和弹出注释除外；旧式按对象加密的文件里不能克隆）
+  - 撤销/恢复：每一步存一份工作副本（`PdfDoc.arrange` / `undoPages` / `redoPages`），直接换副本，不倒推。之后再画标注就清掉这份历史
+  - 识别出的文字按新顺序对应过去，转过的页丢掉；阅读器按新的页数和尺寸重新排版
+  - 拖动排序的手势取自浏览器标签页总览（[`GridDrag.kt`](app/src/main/java/app/lucentpdf/GridDrag.kt)）
+- **新建 PDF**：`PdfPages.blank`，手写的一页 A4 最小 PDF
 - **加密**：[`PdfEncryptor.java`](app/src/main/java/app/lucentpdf/PdfEncryptor.java) 是一个不依赖第三方库的 PDF 解析和重写器，支持对象流和增量更新，用来写 AES-256（PDF 2.0 / R6）加密。解除限制另存直接用 `PdfRenderer.write(out, removePasswordProtection = true)`
 - **文字识别**：Google ML Kit Text Recognition（中文模型，同时识别拉丁字母）。识别引擎抽象为 `OcrEngine` 接口（[`Ocr.kt`](app/src/main/java/app/lucentpdf/Ocr.kt)），以后可以换成更强的模型
   - 没有文字层的页面整页识别；有文字也有图片的页面只补上图片里的字：识别出的一行如果已经在文字层里（按相邻字符对比较，容忍个别识别错字），就丢掉
@@ -74,7 +79,8 @@
 | `Glass.kt`、`GlassSwitch.kt`、`Jelly.kt`、`Sampler.kt` | 液态玻璃样式、开关、果冻动画、玻璃下的亮度采样 |
 | `Icons.kt` | 所有图标 |
 | `FileInfo.kt` | 文件信息 |
-| `Protect.kt`、`PdfEncryptor.java`、`PdfRotate.java`、`PdfPages.java` | 密码对话框、PDF 解析和重写器（加密）、页面旋转、新建 PDF 和添加空白页 |
+| `Protect.kt`、`PdfEncryptor.java`、`PdfRotate.java`、`PdfPages.java` | 密码对话框、PDF 解析和重写器（加密）、增量更新写入和页面几何、新建 PDF 和页面重排 |
+| `Pages.kt`、`GridDrag.kt` | 管理页面（缩略图网格、长按菜单、多选、拖动排序） |
 | `Prefs.kt` | 设置和最近文件的存储 |
 
 ## 翻译
