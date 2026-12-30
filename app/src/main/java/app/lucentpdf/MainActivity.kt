@@ -21,6 +21,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.delay
 import androidx.compose.animation.core.Animatable
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.enableEdgeToEdge
@@ -101,24 +105,58 @@ class MainActivity : ComponentActivity() {
             val prefs = remember { Prefs(this) }
             androidx.compose.runtime.LaunchedEffect(Unit) { Wallpapers.load(applicationContext) }
             var current by remember { mutableStateOf(launchUri) }
-            // Reader slide: 0 = in place, 1 = off to the right (home shows underneath).
-            val slide = remember { Animatable(0f) }
+            var showUnder by remember { mutableStateOf(false) }
+            // The document grows out of its thumbnail on the home screen and shrinks back into it,
+            // as the browser's tabs do with their cards (Lift.open / Lift.land): fly 0 = full screen,
+            // 1 = on the tile ([tile]; with none, a little smaller in the middle, faded out).
+            val fly = remember { Animatable(0f, visibilityThreshold = 0.0005f) }
+            /** Predictive back: how far the finger has pulled (the page shrinks a little with it). */
+            val pull = remember { Animatable(0f) }
+            /** The thumbnail drawn over the page on the way, so the tile and the page meet. */
+            val cover = remember { Animatable(0f) }
+            var tile by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+            var coverPic by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
             val scope = rememberCoroutineScope()
             var closing by remember { mutableStateOf(false) }
             fun openDoc(u: Uri) {
                 scope.launch {
-                    slide.snapTo(1f)
+                    tile = Tiles.rects[u.toString()]
+                    coverPic = if (tile != null) Thumbs.peek(u)?.asImageBitmap() else null
+                    pull.snapTo(0f)
+                    fly.snapTo(1f)
+                    cover.snapTo(if (coverPic != null) 1f else 0f)
                     current = u
-                    slide.animateTo(0f, tween(340, easing = FastOutSlowInEasing))
+                    // the live page takes over from the picture on the way (it needs a moment to paint)
+                    launch { delay(170); cover.animateTo(0f, tween(220)) }
+                    fly.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 360f))
+                    tile = null
+                    coverPic = null
                 }
             }
             fun closeDoc() {
                 if (closing) return
+                val u = current ?: return
                 closing = true
                 scope.launch {
-                    slide.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
+                    // the home screen comes up under the page: give it a moment to place the tile
+                    // (the file is first in the list now)
+                    tile = null
+                    Tiles.rects.remove(u.toString())
+                    showUnder = true
+                    var waited = 0
+                    while (Tiles.rects[u.toString()] == null && waited++ < 12) withFrameNanos { }
+                    tile = Tiles.rects[u.toString()]
+                    coverPic = if (tile != null) Thumbs.peek(u)?.asImageBitmap() else null
+                    cover.snapTo(0f)
+                    if (coverPic != null) launch { delay(120); cover.animateTo(1f, tween(200)) }
+                    fly.animateTo(1f, spring(dampingRatio = 1f, stiffness = 300f))
                     current = null
-                    slide.snapTo(0f)
+                    showUnder = false
+                    fly.snapTo(0f)
+                    pull.snapTo(0f)
+                    cover.snapTo(0f)
+                    tile = null
+                    coverPic = null
                     closing = false
                 }
             }
@@ -137,35 +175,67 @@ class MainActivity : ComponentActivity() {
             }
             val open = { picker.launch(arrayOf("application/pdf")) }
             val uri = current
-            val showHome by remember { derivedStateOf { slide.value > 0f } }
-            if (uri == null) {
-                HomeScreen(prefs, onPick = open, onOpen = { openDoc(it) })
-            } else {
-                // Back from a document goes to the home list, following the finger (predictive
-                // back): the page slides off to the right over the home screen. The reader's own
-                // handlers, registered later, still close its popups and save markup first.
+            // the home screen under the page while it is out of its place
+            val under by remember { derivedStateOf { showUnder || fly.value > 0f || pull.value > 0f } }
+            // Back from a document follows the finger (predictive back): the page shrinks a little,
+            // and let go it flies into its tile. The reader's own handlers, registered later, still
+            // close its popups and save markup first.
+            if (uri != null) {
                 PredictiveBackHandler(enabled = !closing) { progress ->
                     try {
-                        progress.collect { e -> slide.snapTo(e.progress * 0.8f) }
+                        progress.collect { e -> pull.snapTo(e.progress) }
                         closeDoc()
                     } catch (e: CancellationException) {
-                        scope.launch { slide.animateTo(0f, tween(200, easing = FastOutSlowInEasing)) }
+                        scope.launch { pull.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 450f)) }
                         throw e
                     }
                 }
-                Box(Modifier.fillMaxSize()) {
-                    if (showHome) {
-                        Box(Modifier.fillMaxSize().graphicsLayer { translationX = -(1f - slide.value) * size.width * 0.28f }) {
-                            HomeScreen(prefs, onPick = open, onOpen = { openDoc(it) })
-                        }
-                        Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = 0.28f * (1f - slide.value))) })
+            }
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            Box(Modifier.fillMaxSize()) {
+                // one place for the home screen, so it is not built anew when the page has gone
+                if (uri == null || under) {
+                    HomeScreen(prefs, onPick = open, onOpen = { openDoc(it) })
+                }
+                if (uri != null) {
+                    if (under) {
+                        Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = 0.28f * (1f - fly.value))) })
                     }
+                    val tileR = with(density) { 6.dp.toPx() }
+                    val pullR = with(density) { 32.dp.toPx() }
                     Box(
                         Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                translationX = slide.value * size.width
-                                shadowElevation = if (slide.value > 0f) 28.dp.toPx() else 0f
+                                val w = size.width
+                                val h = size.height
+                                val f = fly.value
+                                val p = pull.value
+                                if (f == 0f && p == 0f) return@graphicsLayer
+                                fun lerp(a: Float, b: Float) = a + (b - a) * f
+                                val s0 = 1f - 0.1f * p
+                                val x0 = w * (1f - s0) / 2f
+                                val y0 = h * (1f - s0) / 2f
+                                val r0 = pullR * p.coerceIn(0f, 1f) / s0
+                                val c = tile
+                                transformOrigin = TransformOrigin(0f, 0f)
+                                if (c != null) {
+                                    val s1 = c.width / w
+                                    scaleX = lerp(s0, s1)
+                                    scaleY = scaleX
+                                    translationX = lerp(x0, c.left)
+                                    translationY = lerp(y0, c.top)
+                                    shape = TopBand(lerp(h, c.height / s1), lerp(r0, tileR / s1))
+                                } else {
+                                    scaleX = lerp(s0, 0.86f)
+                                    scaleY = scaleX
+                                    translationX = w * (1f - scaleX) / 2f
+                                    translationY = h * (1f - scaleX) / 2f
+                                    alpha = 1f - f
+                                    shape = TopBand(h, r0)
+                                }
+                                clip = true
+                                shadowElevation = 18.dp.toPx() * (1f - f)
                             },
                     ) {
                         key(uri) {
@@ -173,8 +243,25 @@ class MainActivity : ComponentActivity() {
                                 uri, prefs,
                                 onBack = { closeDoc() },
                                 onOpenOther = open,
-                                // the renamed file opens again at once (no slide)
+                                // the renamed file opens again at once (no animation)
                                 onRenamed = { current = it },
+                            )
+                        }
+                        val pic = coverPic
+                        if (pic != null && tile != null) {
+                            // fills the band of the page that becomes the tile
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = cover.value }
+                                    .drawBehind {
+                                        // at its own proportions: the band ends up just as tall (the tile is the picture)
+                                        val ph = size.width * pic.height / pic.width.coerceAtLeast(1)
+                                        drawImage(
+                                            pic,
+                                            dstSize = androidx.compose.ui.unit.IntSize(size.width.roundToInt(), ph.roundToInt()),
+                                        )
+                                    },
                             )
                         }
                     }
@@ -533,4 +620,18 @@ fun MessageScreen(title: String, message: String, onBack: () -> Unit) {
             DialogButton(stringResource(R.string.back), Color.White, Color(0xFF0A84FF), Modifier.fillMaxWidth(), onBack)
         }
     }
+}
+
+/** The top [bottom] px of the layer, its corners rounded by [radius]. */
+private data class TopBand(val bottom: Float, val radius: Float) : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(
+        size: androidx.compose.ui.geometry.Size,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        density: androidx.compose.ui.unit.Density,
+    ): androidx.compose.ui.graphics.Outline = androidx.compose.ui.graphics.Outline.Rounded(
+        androidx.compose.ui.geometry.RoundRect(
+            0f, 0f, size.width, bottom.coerceIn(1f, size.height),
+            androidx.compose.ui.geometry.CornerRadius(radius),
+        ),
+    )
 }

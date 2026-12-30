@@ -108,6 +108,14 @@ object Thumbs {
     }
 }
 
+/**
+ * Where each recent file's thumbnail is on the screen (root coordinates), by URI, while the home
+ * screen shows it: a document grows out of its tile and shrinks back into it (MainActivity).
+ */
+object Tiles {
+    val rects = HashMap<String, androidx.compose.ui.geometry.Rect>()
+}
+
 /** Recent files as page icons, three to a row; tap opens, long-press gives the file's menu. */
 @Composable
 fun RecentGrid(
@@ -160,6 +168,9 @@ private fun Thumb(style: GlassStyle, uri: Uri) {
     val context = LocalContext.current
     var bm by remember(uri) { mutableStateOf(Thumbs.peek(uri)) }
     var failed by remember(uri) { mutableStateOf(false) }
+    val key = uri.toString()
+    androidx.compose.runtime.DisposableEffect(key) { onDispose { Tiles.rects.remove(key) } }
+    val place = Modifier.onGloballyPositioned { Tiles.rects[key] = it.boundsInRoot() }
     LaunchedEffect(uri) {
         val b = Thumbs.load(context, uri)
         if (b == null) { failed = true; bm = null } else bm = b
@@ -172,6 +183,7 @@ private fun Thumb(style: GlassStyle, uri: Uri) {
             b.asImageBitmap(), null,
             Modifier
                 .aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 0.78f)
+                .then(place)
                 .shadow(6.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
                 .clip(shape)
                 .border(0.6.dp, Color(0x22000000), shape),
@@ -182,6 +194,7 @@ private fun Thumb(style: GlassStyle, uri: Uri) {
         Box(
             Modifier
                 .aspectRatio(0.74f, matchHeightConstraintsFirst = true)
+                .then(place)
                 .background(if (style.dark) Color(0x22FFFFFF) else Color(0x12000000), shape),
             contentAlignment = Alignment.Center,
         ) {
