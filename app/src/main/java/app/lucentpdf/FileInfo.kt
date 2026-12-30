@@ -35,7 +35,8 @@ object FileInfo {
                 if (modified == null) modified = f.lastModified()
             }
         }
-        if (size < 0) {
+        // a provider may still say 0 for a file it has not looked at again since it was written
+        if (size <= 0) {
             size = runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull() ?: -1L
         }
         return FileBasics(

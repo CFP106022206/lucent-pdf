@@ -49,7 +49,20 @@ object Thumbs {
     private const val WIDTH = 300
     private val mem = android.util.LruCache<String, Bitmap>(16)
 
+    /**
+     * The thumbnail last shown for each file, by URI alone: drawn in the very first frame when the
+     * home screen is built again (back from a document, a tile moving up the list) instead of an
+     * empty page for one frame; [load] then checks it against the file as it is now.
+     */
+    private val shown = android.util.LruCache<String, Bitmap>(24)
+
+    fun peek(uri: Uri): Bitmap? = shown.get(uri.toString())
+
     suspend fun load(context: Context, uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
+        loadFresh(context, uri)?.also { shown.put(uri.toString(), it) }
+    }
+
+    private fun loadFresh(context: Context, uri: Uri): Bitmap? =
         runCatching {
             val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return@runCatching null
             val key = MessageDigest.getInstance("SHA-1")
@@ -75,7 +88,6 @@ object Thumbs {
                 }
             }
         }.getOrNull()
-    }
 
     /** What the thumbnails take on disk (设置 › 缩略图缓存). */
     suspend fun size(context: Context): Long = withContext(Dispatchers.IO) {
@@ -85,6 +97,7 @@ object Thumbs {
     /** 清除缩略图缓存: made again as the recent files are shown. */
     suspend fun clear(context: Context) = withContext(Dispatchers.IO) {
         mem.evictAll()
+        shown.evictAll()
         File(context.cacheDir, "thumbs").listFiles()?.forEach { it.delete() }
     }
 
@@ -145,11 +158,11 @@ fun RecentGrid(
 @Composable
 private fun Thumb(style: GlassStyle, uri: Uri) {
     val context = LocalContext.current
-    var bm by remember(uri) { mutableStateOf<Bitmap?>(null) }
+    var bm by remember(uri) { mutableStateOf(Thumbs.peek(uri)) }
     var failed by remember(uri) { mutableStateOf(false) }
     LaunchedEffect(uri) {
         val b = Thumbs.load(context, uri)
-        if (b == null) failed = true else bm = b
+        if (b == null) { failed = true; bm = null } else bm = b
     }
     val shape = RoundedRectangle(6.dp)
     val b = bm
