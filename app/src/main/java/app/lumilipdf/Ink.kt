@@ -346,6 +346,27 @@ class InkSession {
     val colors = mutableStateMapOf<InkTool, Int>().apply { InkTool.entries.forEach { put(it, it.defaultColor) } }
     /** Current width per tool (see [InkTool.widths] for units); presets or anything the slider sets. */
     val widthOf = mutableStateMapOf<InkTool, Float>().apply { InkTool.entries.forEach { put(it, it.widths[1]) } }
+    /**
+     * The stepless slider's own width per tool. A quick size leaves it where it was: touching the
+     * slider, or the preview dot beside it, takes it back ([useSlider]).
+     */
+    val sliderW = mutableStateMapOf<InkTool, Float>().apply { InkTool.entries.forEach { put(it, it.widths[1]) } }
+    /** The width in use per tool: one of the quick sizes (0–4, see [quickWidths]) or the slider's (-1). */
+    val widthPick = mutableStateMapOf<InkTool, Int>().apply { InkTool.entries.forEach { put(it, 2) } }
+
+    /** The quick sizes: the slider's two ends and the three usual widths. */
+    fun quickWidths(t: InkTool) = floatArrayOf(t.minW, t.widths[0], t.widths[1], t.widths[2], t.maxW)
+
+    fun pickQuick(t: InkTool, i: Int) {
+        widthPick[t] = i
+        widthOf[t] = quickWidths(t)[i]
+    }
+
+    fun useSlider(t: InkTool, w: Float = sliderW[t] ?: t.widths[1]) {
+        sliderW[t] = w
+        widthPick[t] = -1
+        widthOf[t] = w
+    }
     /** Eraser mode: false = whole strokes, true = only what the circle covers. */
     var pixelEraser by mutableStateOf(false)
     /** Colour panel page: 0 swatches, 1 spectrum, 2 sliders. */
@@ -356,7 +377,10 @@ class InkSession {
     /** Tool settings as one line, for keeping them between sessions (reads state: snapshot-tracked). */
     fun dump(): String = buildString {
         append("v1|").append(tool.name).append('|').append(if (pixelEraser) 1 else 0).append('|').append(colorMode)
-        InkTool.entries.forEach { t -> append('|').append(t.name).append(',').append(color(t)).append(',').append(width(t)) }
+        InkTool.entries.forEach { t ->
+            append('|').append(t.name).append(',').append(color(t)).append(',').append(width(t))
+            append(',').append(sliderW[t] ?: width(t)).append(',').append(widthPick[t] ?: -1)
+        }
     }
 
     fun restore(line: String?) {
@@ -370,7 +394,16 @@ class InkSession {
                 val f = p.split(',')
                 val t = InkTool.entries.firstOrNull { it.name == f[0] } ?: continue
                 colors[t] = f[1].toInt()
-                widthOf[t] = f[2].toFloat().coerceIn(t.minW, t.maxW)
+                val w = f[2].toFloat().coerceIn(t.minW, t.maxW)
+                widthOf[t] = w
+                if (f.size >= 5) {
+                    sliderW[t] = f[3].toFloat().coerceIn(t.minW, t.maxW)
+                    widthPick[t] = f[4].toInt().coerceIn(-1, 4)
+                } else {
+                    // kept before the slider had a width of its own: a quick size if it is one
+                    sliderW[t] = w
+                    widthPick[t] = quickWidths(t).indexOfFirst { kotlin.math.abs(it - w) < 1e-3f }
+                }
             }
         }
     }

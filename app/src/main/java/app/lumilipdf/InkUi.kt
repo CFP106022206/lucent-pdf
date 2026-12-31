@@ -356,24 +356,24 @@ fun InkWidthPanel(
         }
         val cur = ink.width(t)
         val dot = if (t == InkTool.Eraser) style.secondary else Color(ink.color())
-        // quick sizes: the slider's two ends and the three usual widths
-        val presets = floatArrayOf(t.minW, t.widths[0], t.widths[1], t.widths[2], t.maxW)
+        // quick sizes (the slider's two ends and the three usual widths) above the stepless slider,
+        // which keeps its own width: the one in use is the one with the grey behind it
+        val presets = ink.quickWidths(t)
+        val pick = ink.widthPick[t] ?: -1
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             for (i in presets.indices) {
-                val w = presets[i]
-                val sel = kotlin.math.abs(cur - w) < 1e-3f
                 Box(
                     Modifier
                         .size(44.dp)
-                        .background(if (sel) style.well else Color.Transparent, CapsuleShape)
-                        .pointerInput(t, i) { detectTapGestures { ink.widthOf[t] = w } },
+                        .background(if (pick == i) style.well else Color.Transparent, CapsuleShape)
+                        .pointerInput(t, i) { detectTapGestures { ink.pickQuick(t, i) } },
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(Modifier.size((3 + i * 5.5f).dp).background(dot, CapsuleShape))
                 }
             }
         }
-        WidthSlider(style, t, cur, dot, under) { ink.widthOf[t] = it }
+        WidthSlider(style, t, ink.sliderW[t] ?: cur, cur, pick == -1, dot, under, onPreview = { ink.useSlider(t) }) { ink.useSlider(t, it) }
     }
 }
 
@@ -462,16 +462,36 @@ fun ColorPicker(
  * travel as the thick end. The dot on the left previews the width.
  */
 @Composable
-private fun WidthSlider(style: GlassStyle, tool: InkTool, value: Float, dot: Color, under: com.kyant.backdrop.Backdrop? = null, onChange: (Float) -> Unit) {
+private fun WidthSlider(
+    style: GlassStyle,
+    tool: InkTool,
+    /** The slider's own width. */
+    value: Float,
+    /** The width in use (the number at the end): the slider's, or a quick size's. */
+    shown: Float,
+    /** The slider's width is the one in use: the preview dot has the grey behind it. */
+    picked: Boolean,
+    dot: Color,
+    under: com.kyant.backdrop.Backdrop? = null,
+    /** The preview dot tapped: back to the slider's width. */
+    onPreview: () -> Unit,
+    onChange: (Float) -> Unit,
+) {
     val lo = tool.minW
     val hi = tool.maxW
     fun frac(w: Float) = (kotlin.math.ln(w / lo) / kotlin.math.ln(hi / lo)).coerceIn(0f, 1f)
     fun width(f: Float) = lo * Math.pow((hi / lo).toDouble(), f.toDouble()).toFloat()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(36.dp)
+                .background(if (picked) style.well else Color.Transparent, CapsuleShape)
+                .pointerInput(tool) { detectTapGestures { onPreview() } },
+            contentAlignment = Alignment.Center,
+        ) {
             Box(Modifier.size((4f + 22f * frac(value)).dp).background(dot, CapsuleShape))
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(4.dp))
         GlassSlider(
             frac(value),
             { f ->
@@ -488,7 +508,7 @@ private fun WidthSlider(style: GlassStyle, tool: InkTool, value: Float, dot: Col
         }
         Spacer(Modifier.width(8.dp))
         Txt(
-            if (value < 10f) "%.1f".format(value) else "%.0f".format(value),
+            if (shown < 10f) "%.1f".format(shown) else "%.0f".format(shown),
             style.secondary, Modifier.width(32.dp), size = 13.sp, center = true,
         )
     }
