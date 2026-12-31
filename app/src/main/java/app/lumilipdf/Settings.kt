@@ -247,10 +247,11 @@ private fun AppIconGroup(c: Palette) {
     var light by remember { mutableStateOf(AppIcon.chosenLight(context)) }
     ChoiceGroup(
         c, header = stringResource(R.string.app_icon),
-        labels = listOf(stringResource(R.string.icon_dark), stringResource(R.string.icon_light)),
-        selected = if (light) 1 else 0,
+        // light on the left, dark on the right
+        labels = listOf(stringResource(R.string.icon_light), stringResource(R.string.icon_dark)),
+        selected = if (light) 0 else 1,
         onSelect = { i ->
-            light = i == 1
+            light = i == 0
             AppIcon.choose(context, light)
         },
         footer = stringResource(R.string.app_icon_footer),
@@ -258,7 +259,7 @@ private fun AppIconGroup(c: Palette) {
         // the full-bleed foreground (108 dp), its visible middle 72 dp in a launcher-like squircle
         Box(Modifier.size(72.dp).clip(RoundedCornerShape(19.dp))) {
             androidx.compose.foundation.Image(
-                androidx.compose.ui.res.painterResource(if (i == 1) R.mipmap.ic_launcher_light_fg else R.mipmap.ic_launcher_fg),
+                androidx.compose.ui.res.painterResource(if (i == 0) R.mipmap.ic_launcher_light_fg else R.mipmap.ic_launcher_fg),
                 null,
                 Modifier.fillMaxSize().graphicsLayer { scaleX = 1.5f; scaleY = 1.5f },
             )
