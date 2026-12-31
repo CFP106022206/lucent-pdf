@@ -143,8 +143,6 @@
     <string name="add_shape">添加形状</string>
     <string name="add_photo">添加照片</string>
     <string name="cant_read_photo">无法读取这张照片</string>
-    <string name="font_sans">黑体</string>
-    <string name="font_serif">宋体</string>
     <string name="weight_light">细</string>
     <string name="weight_regular">常规</string>
     <string name="weight_bold">粗</string>
@@ -155,6 +153,7 @@
     <string name="shape_line">直线</string>
     <string name="shape_arrow">箭头</string>
     <string name="corner_radius">圆角</string>
+    <string name="line_weight">粗细</string>
     <string name="signatures">签名</string>
     <string name="new_signature">新签名</string>
     <string name="manage_signatures">添加或移除签名</string>

@@ -339,7 +339,7 @@ private fun Reader(
     /** Colour picker for the selected marks (from the selection bar). */
     var selColorOpen by remember { mutableStateOf(false) }
     var selBarRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-    LaunchedEffect(ink.selection.isEmpty()) { if (ink.selection.isEmpty()) selColorOpen = false }
+    LaunchedEffect(ink.selection.isEmpty()) { if (ink.selection.isEmpty()) { selColorOpen = false; sigWeightOpen = false } }
     var plusOpen by remember { mutableStateOf(false) }
     /** How far in the open markup palette's edges are (see InkPalette): its menus line up with them. */
     var paletteSide by remember { mutableStateOf(0.dp) }
@@ -348,6 +348,8 @@ private fun Reader(
     var textOpen by remember { mutableStateOf(false) }
     /** The text mark being edited (from the selection bar's pencil); null: adding new text. */
     var textTarget by remember { mutableStateOf<InkStroke?>(null) }
+    /** The line-weight strip over the selection bar, for a selected signature. */
+    var sigWeightOpen by remember { mutableStateOf(false) }
     var shapeOpen by remember { mutableStateOf(false) }
     var sigPopOpen by remember { mutableStateOf(false) }
     var sigManageOpen by remember { mutableStateOf(false) }
@@ -845,9 +847,9 @@ private fun Reader(
         ink.insert(shapeStrokes(k, p, x, y, 110f * ptPerDp(p), ink.color(InkTool.Pen), ink.width(InkTool.Pen)))
     }
 
-    fun insertText(text: String, font: Int, weight: Int) {
+    fun insertText(text: String, weight: Int) {
         val (p, x, y) = viewCenter()
-        textStroke(text, font, weight, p, x, y, 18f, ink.color(InkTool.Pen))?.let { ink.insert(listOf(it)) }
+        textStroke(text, 0, weight, p, x, y, 18f, ink.color(InkTool.Pen))?.let { ink.insert(listOf(it)) }
     }
 
     fun insertSignature(sig: Signature) {
@@ -1476,6 +1478,12 @@ private fun Reader(
                     // after the offset: where the bar really is on screen
                     .onGloballyPositioned { selBarRect = it.boundsInRoot() },
             ) {
+            // a signature's line weight, from the pencil in the bar
+            if (sigWeightOpen && ink.sigSelected) {
+                GlassBox(backdrop, style, Modifier.height(48.dp)) {
+                    SigWeightSlider(style, ink.sigWeight, onChange = ink::previewSigWeight, onEnd = ink::endSigWeight)
+                }
+            }
             ink.roundSelected?.round?.let { q ->
                 GlassBox(backdrop, style, Modifier.height(48.dp)) {
                     RadiusSlider(
@@ -1525,6 +1533,8 @@ private fun Reader(
                     if (ink.canCrop) ToolbarItem(style, Glyphs.Crop, ink::toggleCrop, width = itemW)
                     // inserted text: its words, typeface and weight again
                     ink.textSelected?.let { t -> ToolbarItem(style, Glyphs.Pencil, { textTarget = t; textOpen = true }, width = itemW) }
+                    // a signature: its line weight
+                    if (ink.sigSelected) ToolbarItem(style, Glyphs.Pencil, { sigWeightOpen = !sigWeightOpen }, active = sigWeightOpen, width = itemW)
                     ToolbarItem(style, Glyphs.Copy, ink::copySelection, width = itemW)
                     ToolbarItem(style, Glyphs.Trash, ink::deleteSelection, tint = Color(0xFFFF453A), width = itemW)
                 }
@@ -1646,11 +1656,11 @@ private fun Reader(
                     Modifier
                         .align(Alignment.Center)
                         .windowInsetsPadding(WindowInsets.ime),
-                    onDone = { t, f, w ->
+                    onDone = { t, w ->
                         textOpen = false
                         val now = target?.text
-                        if (target == null) insertText(t, f, w)
-                        else if (now != null && (now.text != t || now.font != f || now.weight != w)) ink.editText(target, now.with(t, f, w))
+                        if (target == null) insertText(t, w)
+                        else if (now != null && (now.text != t || now.weight != w)) ink.editText(target, now.with(t, w))
                     },
                     onCancel = { textOpen = false },
                 )

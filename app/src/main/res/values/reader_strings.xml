@@ -161,8 +161,6 @@
     <string name="add_shape">Add Shape</string>
     <string name="add_photo">Add Photo</string>
     <string name="cant_read_photo">Couldn’t read this photo</string>
-    <string name="font_sans">Sans</string>
-    <string name="font_serif">Serif</string>
     <string name="weight_light">Light</string>
     <string name="weight_regular">Regular</string>
     <string name="weight_bold">Bold</string>
@@ -173,6 +171,7 @@
     <string name="shape_line">Line</string>
     <string name="shape_arrow">Arrow</string>
     <string name="corner_radius">Corners</string>
+    <string name="line_weight">Weight</string>
     <string name="signatures">Signatures</string>
     <string name="new_signature">New Signature</string>
     <string name="manage_signatures">Add or Remove Signature</string>

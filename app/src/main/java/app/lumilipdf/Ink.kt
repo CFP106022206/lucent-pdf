@@ -120,6 +120,9 @@ class InkStroke(
     /** Same mark, as part of a signature. */
     fun signed() = InkStroke(page, tool, color, width, pts, smooth, shape, fill, round, image, true, crop, text)
 
+    /** Same line, [w] wide. */
+    fun withWidth(w: Float) = copy(pts, w, shape, round)
+
     /** Same text written anew ([t] placed where this one is), or with [t] attached (read back from the file). */
     fun withText(t: InkText, rebuild: Boolean = true) =
         InkStroke(page, tool, color, width, pts, smooth, if (rebuild) t.outlines() else shape, fill, round, image, sig, crop, t)
@@ -585,6 +588,31 @@ class InkSession {
         radiusOrig = null
         val cur = roundSelected ?: return
         if (cur !== orig) push(InkChange(listOf(orig), listOf(cur)))
+    }
+
+    /** The selection is (one or more) signatures: their line weight can be changed. */
+    val sigSelected: Boolean get() = selection.isNotEmpty() && selection.all { it.sig && it.image == null && it.shape == null }
+    private var weightOrig: List<InkStroke>? = null
+
+    /** The selected signatures' line weight now (their first stroke's). */
+    val sigWeight: Float get() = selection.firstOrNull()?.width ?: 1f
+
+    /** Live line-weight change, every stroke in step with the first; one undo step in [endSigWeight]. */
+    fun previewSigWeight(w: Float) {
+        if (!sigSelected) return
+        val cur = selection
+        if (weightOrig == null) weightOrig = cur
+        val k = w / cur[0].width.coerceAtLeast(0.01f)
+        val next = cur.map { it.withWidth(it.width * k) }
+        cur.forEachIndexed { j, st -> val i = strokes.indexOf(st); if (i >= 0) strokes[i] = next[j] }
+        selection = next
+    }
+
+    fun endSigWeight() {
+        val orig = weightOrig ?: return
+        weightOrig = null
+        val cur = selection
+        if (cur.size == orig.size && cur.indices.any { cur[it] !== orig[it] }) push(InkChange(orig, cur))
     }
 
     /** Some of the selection is a closed shape, which can be filled or left as an outline. */

@@ -101,8 +101,7 @@ fun shapeStrokes(kind: ShapeKind, page: Int, cx: Float, cy: Float, size: Float, 
     }
 }
 
-/** Typefaces for inserted text: 0 黑体 (sans), 1 宋体 (serif). Weights: 300, 400, 700. */
-val TextFonts = intArrayOf(0, 1)
+/** Weights for inserted text (system font; [InkText.font] stays 0, kept for a typeface choice later). */
 val TextWeights = intArrayOf(300, 400, 700)
 
 /**
@@ -139,8 +138,8 @@ class InkText(val text: String, val font: Int, val weight: Int, val size: Float,
         return InkText(text, font, weight, size, FloatArray(9).also { n.getValues(it) })
     }
 
-    /** Other words or typeface, same place. */
-    fun with(text: String, font: Int, weight: Int) = InkText(text, font, weight, size, m)
+    /** Other words or weight, same place. */
+    fun with(text: String, weight: Int) = InkText(text, font, weight, size, m)
 
     fun centre(): Pair<Float, Float> = floatArrayOf(0f, 0f).also { matrix().mapPoints(it) }.let { it[0] to it[1] }
 
@@ -334,7 +333,7 @@ private fun DrawScope.drawShapeIcon(k: ShapeKind, c: Color) {
 }
 
 /**
- * "Add text" (or, given [initial], editing it): the words, typeface and weight. Colour and size are
+ * "Add text" (or, given [initial], editing it): the words and their weight. Colour and size are
  * the mark's own, changed outside like any other (colour from the selection bar, size by its corners).
  */
 @Composable
@@ -344,18 +343,19 @@ fun TextDialog(
     p: () -> Float,
     initial: InkText?,
     modifier: Modifier,
-    onDone: (text: String, font: Int, weight: Int) -> Unit,
+    onDone: (text: String, weight: Int) -> Unit,
     onCancel: () -> Unit,
 ) {
     var text by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(initial?.text ?: "", androidx.compose.ui.text.TextRange(initial?.text?.length ?: 0))) }
-    var font by remember { mutableIntStateOf(initial?.font ?: 0) }
     var weight by remember { mutableIntStateOf(initial?.weight ?: 400) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    // the panel's glass, for the weight switch's lens to look through
+    val under = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
     Column(
         modifier
             .width(320.dp)
-            .glassPanel(backdrop, style, panelShape(28.dp))
+            .glassPanel(backdrop, style, { panelShape(28.dp) }, export = under)
             .popIn(p, TransformOrigin(0.5f, 0.5f))
             .eatTaps()
             .padding(18.dp),
@@ -370,40 +370,21 @@ fun TextDialog(
                 .background(style.well, panelShape(14.dp))
                 .padding(12.dp)
                 .focusRequester(focus),
-            // shown in the typeface and weight it will have
-            textStyle = TextStyle(
-                color = style.content, fontSize = 17.sp,
-                fontFamily = if (font == 1) androidx.compose.ui.text.font.FontFamily.Serif else androidx.compose.ui.text.font.FontFamily.SansSerif,
-                fontWeight = FontWeight(weight),
-            ),
+            // shown in the weight it will have
+            textStyle = TextStyle(color = style.content, fontSize = 17.sp, fontWeight = FontWeight(weight)),
             cursorBrush = SolidColor(accentColor(style.dark)),
         )
-        Segments(style, listOf(R.string.font_sans, R.string.font_serif), TextFonts.indexOf(font)) { font = TextFonts[it] }
-        Segments(style, listOf(R.string.weight_light, R.string.weight_regular, R.string.weight_bold), TextWeights.indexOf(weight)) { weight = TextWeights[it] }
+        // the same switch as the colour panel's tabs
+        Segmented(
+            style,
+            listOf(stringResource(R.string.weight_light), stringResource(R.string.weight_regular), stringResource(R.string.weight_bold)),
+            TextWeights.indexOf(weight).coerceAtLeast(0), under,
+        ) { weight = TextWeights[it] }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DialogButton(stringResource(R.string.cancel), style.content, style.separator, Modifier.weight(1f), onCancel)
             DialogButton(stringResource(if (initial == null) R.string.add else R.string.pages_done), Color.White, accentColor(style.dark), Modifier.weight(1f)) {
-                if (text.text.isNotBlank()) onDone(text.text, font, weight)
+                if (text.text.isNotBlank()) onDone(text.text, weight)
             }
-        }
-    }
-}
-
-/** A row of choices in a well, the chosen one on a white pill. */
-@Composable
-private fun Segments(style: GlassStyle, labels: List<Int>, selected: Int, onPick: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().height(40.dp).background(style.well, CapsuleShape).padding(3.dp)) {
-        labels.forEachIndexed { i, labelRes ->
-            val label = stringResource(labelRes)
-            val sel = i == selected
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(34.dp)
-                    .background(if (sel) (if (style.dark) Color(0x33FFFFFF) else Color.White) else Color.Transparent, CapsuleShape)
-                    .pointerInput(i) { detectTapGestures { onPick(i) } },
-                contentAlignment = Alignment.Center,
-            ) { Txt(label, if (sel) style.content else style.secondary, size = 14.sp, weight = if (sel) FontWeight.SemiBold else FontWeight.Normal) }
         }
     }
 }
@@ -638,9 +619,22 @@ private fun DrawScope.drawSignature(sig: Signature, scale: Float? = null, ink: C
 
 /** Corner radius of the selected rounded rectangle: drag to change it live. */
 @Composable
-fun RadiusSlider(style: GlassStyle, value: Float, max: Float, onChange: (Float) -> Unit, onEnd: () -> Unit) {
+fun RadiusSlider(style: GlassStyle, value: Float, max: Float, onChange: (Float) -> Unit, onEnd: () -> Unit) =
+    BarSlider(style, stringResource(R.string.corner_radius), value, max, onChange, onEnd)
+
+/** A signature's line weight, from 0.4 to 6 points (an even step per doubling). */
+@Composable
+fun SigWeightSlider(style: GlassStyle, value: Float, onChange: (Float) -> Unit, onEnd: () -> Unit) {
+    val lo = 0.4f; val hi = 6f
+    val f = (kotlin.math.ln(value.coerceIn(lo, hi) / lo) / kotlin.math.ln(hi / lo))
+    BarSlider(style, stringResource(R.string.line_weight), f, 1f, { onChange(lo * Math.pow((hi / lo).toDouble(), it.toDouble()).toFloat()) }, onEnd)
+}
+
+/** A labelled slider for the strip above the selection bar: [value] from 0 to [max]. */
+@Composable
+fun BarSlider(style: GlassStyle, label: String, value: Float, max: Float, onChange: (Float) -> Unit, onEnd: () -> Unit) {
     Row(Modifier.width(290.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Txt(stringResource(R.string.corner_radius), style.content, size = 15.sp, weight = FontWeight.Medium)
+        Txt(label, style.content, size = 15.sp, weight = FontWeight.Medium)
         Spacer(Modifier.width(12.dp))
         Canvas(
             Modifier
