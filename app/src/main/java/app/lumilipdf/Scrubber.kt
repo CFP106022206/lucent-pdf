@@ -84,7 +84,8 @@ fun BoxScope.Scrubber(
 
     LaunchedEffect(state) {
         var first = true
-        snapshotFlow { state.offY to poke }.collectLatest {
+        // the pages moving, a touch, and the bounce past an end (no scroll, but it looks like one)
+        snapshotFlow { Triple(state.offY, poke, state.bounce) }.collectLatest {
             if (first) { first = false; return@collectLatest }
             visible = true
             delay(1500)
