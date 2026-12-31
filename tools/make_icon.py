@@ -79,9 +79,10 @@ def blur(arr, sigma):
 # icons, #242426 at the upper left to #0D0D0F at the lower right across the visible 72dp (18..90 of
 # 108), with a faint light at the upper left. No lit rim: the launcher draws its own.
 if VAR == "light":
-    # lavender round #AFA4F0 (picked by the user), a little lighter at the upper left
-    c0 = np.array([0xBC, 0xB2, 0xF5]) / 255
-    c1 = np.array([0xA3, 0x97, 0xEA]) / 255
+    # a soft grey lavender round #BBB5DF (the user's #AFA4F0 at 55% saturation), a little lighter
+    # at the upper left
+    c0 = np.array([0xC7, 0xC2, 0xE4]) / 255
+    c1 = np.array([0xB3, 0xAC, 0xDB]) / 255
 else:
     c0 = np.array([0x24, 0x24, 0x26]) / 255
     c1 = np.array([0x0D, 0x0D, 0x0F]) / 255
