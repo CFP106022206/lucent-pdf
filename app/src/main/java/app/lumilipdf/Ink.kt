@@ -1121,7 +1121,8 @@ class InkSession {
         } else if (dismissTouch && liveLength() < 3f) {
             // a tap that only dismissed the selection: no dot
         } else {
-            val s = InkStroke(livePage, tool, color(), width(), live.copyOf(liveN), smooth = liveSmooth)
+            // a line written on past its page belongs to the page holding its middle (as a moved mark)
+            val s = rehome(InkStroke(livePage, tool, color(), width(), live.copyOf(liveN), smooth = liveSmooth))
             strokes += s
             push(InkChange(emptyList(), listOf(s)))
             // a closed shape the finger rested on comes out selected, ready to move or resize

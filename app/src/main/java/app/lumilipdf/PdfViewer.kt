@@ -381,9 +381,11 @@ fun PdfViewer(
                                 painter.draw(nc, st, dark)
                                 nc.restore()
                             }
-                            if (liveOver && space != null && ink.tool == InkTool.Lasso && !ink.moving) {
+                            // the line being drawn, where it has gone on past its page (pen and highlighter as well)
+                            if (liveOver && space != null && !ink.moving && ink.tool != InkTool.Eraser) {
                                 nc.save(); nc.concat(space.map(ink.livePage, i))
-                                painter.drawDashed(nc, ink.livePath, 0xFF8E8E93.toInt(), unit)
+                                if (ink.tool == InkTool.Lasso) painter.drawDashed(nc, ink.livePath, 0xFF8E8E93.toInt(), unit)
+                                else painter.draw(nc, ink.livePath, ink.tool, ink.color(), ink.width(), dark)
                                 nc.restore()
                             }
                             if (live && ink.tool == InkTool.Lasso && !ink.moving) {
