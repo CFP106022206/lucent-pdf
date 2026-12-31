@@ -28,18 +28,10 @@
 
 ## 功能一览
 
-<table>
-  <tr>
-    <td align="center" width="33%"><b>按钮悬浮在页面上</b><br><sub>页面不遮挡</sub><br><br><img src="docs/images/zh-CN/S1.jpg" width="100%"></td>
-    <td align="center" width="33%"><b>全屏阅读</b><br><sub>减去干扰，纯粹阅读</sub><br><br><img src="docs/images/zh-CN/S2.jpg" width="100%"></td>
-    <td align="center" width="33%"><b>深色背景</b><br><sub>黑暗环境不刺眼</sub><br><br><img src="docs/images/zh-CN/S3.jpg" width="100%"></td>
-  </tr>
-  <tr>
-    <td align="center"><b>标注</b><br><sub>别人也能看到</sub><br><br><img src="docs/images/zh-CN/S4.jpg" width="100%"></td>
-    <td align="center"><b>管理页面</b><br><sub>拖动排序、旋转、复制、删除</sub><br><br><img src="docs/images/zh-CN/S5.jpg" width="100%"></td>
-    <td align="center"><b>文字识别</b><br><sub>扫描件也能搜索、拷贝</sub><br><br><img src="docs/images/zh-CN/S6.jpg" width="100%"></td>
-  </tr>
-</table>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-CN/glance-dark.jpg">
+  <img src="docs/images/zh-CN/glance-light.jpg" width="100%" alt="按钮悬浮在页面上、全屏阅读、深色背景、标注、管理页面、文字识别">
+</picture>
 
 ## 动起来看看
 

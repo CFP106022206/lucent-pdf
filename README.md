@@ -28,18 +28,10 @@ Lumili PDF is a lightweight Android PDF reader designed to keep its interface ou
 
 ## At a glance
 
-<table>
-  <tr>
-    <td align="center" width="33%"><b>Buttons float over the page</b><br><sub>Nothing on the page is covered</sub><br><br><img src="docs/images/en/S1.jpg" width="100%"></td>
-    <td align="center" width="33%"><b>Full-screen reading</b><br><sub>Fewer distractions, just reading</sub><br><br><img src="docs/images/en/S2.jpg" width="100%"></td>
-    <td align="center" width="33%"><b>Dark background</b><br><sub>Easy on the eyes in the dark</sub><br><br><img src="docs/images/en/S3.jpg" width="100%"></td>
-  </tr>
-  <tr>
-    <td align="center"><b>Markup</b><br><sub>Others can see it too</sub><br><br><img src="docs/images/en/S4.jpg" width="100%"></td>
-    <td align="center"><b>Manage Pages</b><br><sub>Drag to reorder, rotate, duplicate, delete</sub><br><br><img src="docs/images/en/S5.jpg" width="100%"></td>
-    <td align="center"><b>Text recognition</b><br><sub>Scans become searchable and copyable</sub><br><br><img src="docs/images/en/S6.jpg" width="100%"></td>
-  </tr>
-</table>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/en/glance-dark.jpg">
+  <img src="docs/images/en/glance-light.jpg" width="100%" alt="Buttons float over the page, full-screen reading, dark background, markup, manage pages, text recognition">
+</picture>
 
 ## In motion
 

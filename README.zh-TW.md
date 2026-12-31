@@ -28,18 +28,10 @@
 
 ## 功能一覽
 
-<table>
-  <tr>
-    <td align="center" width="33%"><b>按鈕懸浮在頁面上</b><br><sub>頁面不遮擋</sub><br><br><img src="docs/images/zh-TW/S1.jpg" width="100%"></td>
-    <td align="center" width="33%"><b>全螢幕閱讀</b><br><sub>減去干擾，純粹閱讀</sub><br><br><img src="docs/images/zh-TW/S2.jpg" width="100%"></td>
-    <td align="center" width="33%"><b>深色背景</b><br><sub>黑暗環境不刺眼</sub><br><br><img src="docs/images/zh-TW/S3.jpg" width="100%"></td>
-  </tr>
-  <tr>
-    <td align="center"><b>標示</b><br><sub>別人也能看到</sub><br><br><img src="docs/images/zh-TW/S4.jpg" width="100%"></td>
-    <td align="center"><b>管理頁面</b><br><sub>拖曳排序、旋轉、複製、刪除</sub><br><br><img src="docs/images/zh-TW/S5.jpg" width="100%"></td>
-    <td align="center"><b>文字辨識</b><br><sub>掃描檔也能搜尋、拷貝</sub><br><br><img src="docs/images/zh-TW/S6.jpg" width="100%"></td>
-  </tr>
-</table>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-TW/glance-dark.jpg">
+  <img src="docs/images/zh-TW/glance-light.jpg" width="100%" alt="按鈕懸浮在頁面上、全螢幕閱讀、深色背景、標示、管理頁面、文字辨識">
+</picture>
 
 ## 動起來看看
 
