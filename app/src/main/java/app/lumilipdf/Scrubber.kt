@@ -75,7 +75,7 @@ fun BoxScope.Scrubber(
     LaunchedEffect(grabbed) { onGrabbed(grabbed) }
     /** Counts glides: one ending lets go of the thumb only if no touch has caught it since. */
     val glides = remember { intArrayOf(0) }
-    /** Bumped by a touch on the strip, and when it lifts: the thumb shows again, 1.3 s from then. */
+    /** Bumped by a touch on the strip, and when it lifts: the thumb shows again, 1.5 s from then. */
     var poke by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(state) {
@@ -83,7 +83,7 @@ fun BoxScope.Scrubber(
         snapshotFlow { state.offY to poke }.collectLatest {
             if (first) { first = false; return@collectLatest }
             visible = true
-            delay(1300)
+            delay(1500)
             while (grabbed) delay(200)
             visible = false
         }
@@ -226,7 +226,7 @@ fun BoxScope.Scrubber(
                             }
                         }
                     }
-                    poke++ // lifted: shown 1.3 s more from here
+                    poke++ // lifted: shown 1.5 s more from here
                 }
             },
     ) {
