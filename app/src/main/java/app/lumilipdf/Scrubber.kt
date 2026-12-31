@@ -73,7 +73,7 @@ fun BoxScope.Scrubber(
     var visible by remember { mutableStateOf(false) }
     var grabbed by remember { mutableStateOf(false) }
     LaunchedEffect(grabbed) { onGrabbed(grabbed) }
-    /** A finger holds the thumb (grabbed also stays on while it glides after a throw): it shows wide. */
+    /** A finger holds the thumb (grabbed also stays on while it glides after a throw, for the page bubble): it shows wide. */
     var held by remember { mutableStateOf(false) }
     /** Counts glides: one ending lets go of the thumb only if no touch has caught it since. */
     val glides = remember { intArrayOf(0) }
@@ -151,13 +151,15 @@ fun BoxScope.Scrubber(
                     visible = true
                     poke++
                     // a touch stops the pages where they are (a fling going on would move the thumb
-                    // away from the finger and fight the drag); the thumb gliding is caught at once
+                    // away from the finger and fight the drag). A thumb gliding after a throw only
+                    // stops: taking hold of it again is a hold as any (and the touch is no tap).
                     val gliding = grabbed
                     glides[0]++
                     state.fling?.stop()
+                    grabbed = false
                     val y0 = thumbY()
-                    val onThumb = gliding || down.position.y in (y0 - 44.dp.toPx())..(y0 + thumbH() + 44.dp.toPx())
-                    var outcome = if (gliding) HELD else if (onThumb) PENDING else NOT_THUMB
+                    val onThumb = down.position.y in (y0 - 44.dp.toPx())..(y0 + thumbH() + 44.dp.toPx())
+                    var outcome = if (onThumb) PENDING else NOT_THUMB
                     if (outcome == PENDING) {
                         // Member withTimeoutOrNull of AwaitPointerEventScope.
                         withTimeoutOrNull(HOLD_MS) {
@@ -174,7 +176,7 @@ fun BoxScope.Scrubber(
                         HELD -> {
                             grabbed = true
                             held = true
-                            if (!gliding) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                             val startFrac = state.scrollFraction
                             val startY = down.position.y
                             val tracker = VelocityTracker()
@@ -194,7 +196,7 @@ fun BoxScope.Scrubber(
                             if (f != null && kotlin.math.abs(v) > 400f) f.glide(state, v, trackLen(), density.density) { if (glides[0] == n) grabbed = false }
                             else grabbed = false
                         }
-                        UP -> onTap()
+                        UP -> if (!gliding) onTap()
                         else -> {
                             // Not a hold: act like the page underneath (scroll, or tap to toggle the bars).
                             var lastPos = down.position
@@ -204,7 +206,7 @@ fun BoxScope.Scrubber(
                             while (true) {
                                 val c = awaitPointerEvent().changes.first()
                                 if (!c.pressed) {
-                                    if (!movedAny) onTap()
+                                    if (!movedAny) { if (!gliding) onTap() }
                                     // flung as the page would be
                                     else tracker.calculateVelocity().let { v -> state.fling?.fling(state, -v.x, -v.y, density.density) }
                                     break
