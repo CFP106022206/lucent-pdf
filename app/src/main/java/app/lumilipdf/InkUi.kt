@@ -401,7 +401,8 @@ fun InkColorPanel(
         modifier
             .width(300.dp)
             .morphPanel(backdrop, style, p, origin, export = under)
-            .pointerInput(Unit) { detectTapGestures { } }
+            // a tap on the panel itself keeps it open; saving a colour into a slot, it lets that go
+            .pointerInput(Unit) { detectTapGestures { Swatches.placing = null } }
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -430,10 +431,15 @@ fun ColorPicker(
     remember { Swatches.load(context) }
     // ＋ on the spectrum or sliders page: the colour waits to go into a 预设 slot (each ringed in
     // the theme colour); a slot takes it, a tap beside them (or another page) lets it go
-    var placing by remember { mutableStateOf<Int?>(null) }
+    var placing by Swatches::placing
     LaunchedEffect(mode) { if (mode != 0) placing = null }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { Swatches.placing = null } }
     val save = { placing = color; onMode(0) }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(
+        // a tap on the picker beside what it holds (round the tabs, between the slots): not saving
+        modifier.pointerInput(Unit) { detectTapGestures { Swatches.placing = null } },
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
         Segmented(style, listOf(stringResource(R.string.color_presets), stringResource(R.string.color_spectrum), stringResource(R.string.color_sliders)), mode, under, surface, onMode)
         Box(Modifier.fillMaxWidth().height(ColorTabH)) {
             when (mode) {

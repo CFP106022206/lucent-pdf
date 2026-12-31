@@ -2,7 +2,10 @@ package app.lumilipdf
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 /**
  * The 预设 colours (the markup palette, 主题颜色): the built-in ones, any of which the user can
@@ -12,6 +15,12 @@ import androidx.compose.runtime.mutableStateListOf
 object Swatches {
     private var sp: SharedPreferences? = null
     val colors = mutableStateListOf<Int>().also { it.addAll(InkSwatches) }
+
+    /**
+     * A colour waiting to go into a slot (＋ tapped): the slots show ringed. A tap anywhere else on
+     * the picker's panel lets it go (the panel stays, on 预设).
+     */
+    var placing by mutableStateOf<Int?>(null)
 
     fun load(context: Context) {
         if (sp != null) return
