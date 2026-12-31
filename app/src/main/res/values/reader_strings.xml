@@ -14,6 +14,8 @@
     <string name="copied">Copied</string>
     <string name="search">Search</string>
     <string name="select_all">Select All</string>
+    <string name="cut">Cut</string>
+    <string name="paste">Paste</string>
     <string name="unknown">Unknown</string>
     <string name="not_supported_here">not supported in this location</string>
     <string name="switch_on">On</string>

@@ -519,14 +519,14 @@ fun TextSelectionLayer(
             }
             val shown = remember { MutableTransitionState(false) }
             shown.targetState = selector.dragging == 0
-            val origin = TransformOrigin(0.5f, if (below) 0f else 1f)
-            AnimatedVisibility(
-                visibleState = shown,
-                // quick and without overshoot: the glass refracts live, and a bounce makes the rim wobble
-                enter = scaleIn(spring(dampingRatio = 1f, stiffness = 1100f), initialScale = 0.55f, transformOrigin = origin) +
-                    fadeIn(tween(80)),
-                exit = scaleOut(tween(80), targetScale = 0.85f, transformOrigin = origin) + fadeOut(tween(80)),
-                modifier = Modifier
+            EditMenu(
+                shown, below, backdrop, style,
+                listOf(
+                    stringResource(R.string.copy) to { onCopy(s.text) },
+                    stringResource(R.string.select_all) to { selector.selectAll() },
+                    stringResource(R.string.search) to { onSearch(s.text) },
+                ),
+                Modifier
                     .onSizeChanged { menuSize = it }
                     .offset {
                         val cur = selector.sel ?: return@offset IntOffset.Zero
@@ -548,33 +548,7 @@ fun TextSelectionLayer(
                         val x = ((l + rr) / 2 - menuSize.width / 2).coerceIn(m, maxOf(m, state.viewportW - m - menuSize.width))
                         IntOffset(x.roundToInt(), y.roundToInt())
                     },
-            ) {
-                GlassBox(backdrop, style, Modifier.height(44.dp)) {
-                    Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-                        MenuItem(style, stringResource(R.string.copy)) { onCopy(s.text) }
-                        MenuSep(style)
-                        MenuItem(style, stringResource(R.string.select_all)) { selector.selectAll() }
-                        MenuSep(style)
-                        MenuItem(style, stringResource(R.string.search)) { onSearch(s.text) }
-                    }
-                }
-            }
+            )
         }
     }
-}
-
-@Composable
-private fun MenuItem(style: GlassStyle, label: String, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxHeight()
-            .pressable(style.press, onClick = onClick)
-            .padding(horizontal = 16.dp),
-        contentAlignment = Alignment.Center,
-    ) { Txt(label, style.content, size = 15.sp, weight = FontWeight.Medium) }
-}
-
-@Composable
-private fun MenuSep(style: GlassStyle) {
-    Box(Modifier.width(0.7.dp).height(20.dp).background(style.separator))
 }
