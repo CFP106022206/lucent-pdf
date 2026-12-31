@@ -628,7 +628,7 @@ class FlingController(private val scope: CoroutineScope) {
 
     /**
      * The scrubber let go while moving at [v] px/s: its thumb glides on along the track ([track]
-     * px for the whole document) and slows as a fling would, stopping at either end. [onEnd]: when
+     * px for the whole document) and slows as a fling would; at either end the pages bounce. [onEnd]: when
      * it is still (or stopped by a touch).
      */
     fun glide(state: ViewerState, v: Float, track: Float, density: Float, onEnd: () -> Unit) {
@@ -643,7 +643,13 @@ class FlingController(private val scope: CoroutineScope) {
                     val f = state.scrollFraction + (value - prev) / track
                     prev = value
                     state.scrollToFraction(f)
-                    if (f <= 0f || f >= 1f) cancelAnimation()
+                    if (f <= 0f || f >= 1f) {
+                        // ran into an end: the pages bounce off it as a fling does, at the speed
+                        // the pages were moving (the thumb's speed × pages per thumb px)
+                        val vp = velocity * (state.maxOffY - state.minOffY) / track
+                        cancelAnimation()
+                        if (abs(vp) > 1f) release(state, -sign(vp) * abs(vp).coerceIn(450f, 5000f))
+                    }
                 }
             } finally {
                 onEnd()
