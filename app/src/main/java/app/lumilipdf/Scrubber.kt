@@ -92,20 +92,23 @@ fun BoxScope.Scrubber(
     val thumbW by animateDpAsState(if (grabbed) 9.dp else if (touched) 6.5.dp else 4.5.dp, spring(0.6f, 1500f), label = "thumbW")
     if (alpha == 0f && !visible) return
 
+    val edge = with(density) { 6.dp.toPx() }
     val minThumb = with(density) { 44.dp.toPx() }
+    val maxThumb = with(density) { 200.dp.toPx() }
     /** Track the thumb runs along, end to end (thumb included). */
     fun trackAll() = (state.viewportH - state.padBottom - edge - (state.padTop + edge)).coerceAtLeast(1f)
     /**
      * As iOS: as long as the part of the document on screen is of the whole (a short document a long
-     * thumb, zooming in a shorter one), never under 44 dp. A function: read when it is used, so the
+     * thumb, zooming in a shorter one), never under 44 dp, never over 200 dp (the most the system keeps
+     * from the back gesture, so all of the thumb is always quick to grab). A function: read when it is used, so the
      * touch code (set up once) sees it change too.
      */
     fun thumbH(): Float {
         val range = state.maxOffY - state.minOffY
         val shown = state.viewportH / (range + state.viewportH).coerceAtLeast(1f)
-        return (trackAll() * shown).coerceIn(minThumb, trackAll())
+        // coerceAtLeast, then coerceAtMost: coerceIn throws when a short track (before layout) is under 44 dp.
+        return (trackAll() * shown).coerceAtLeast(minThumb).coerceAtMost(maxThumb).coerceAtMost(trackAll())
     }
-    val edge = with(density) { 6.dp.toPx() }
     fun trackTop() = state.padTop + edge
     fun trackLen() = (trackAll() - thumbH()).coerceAtLeast(1f)
     /** The room round the thumb kept from the back gesture: 44 dp past each end, 200 dp at most (the system's limit). */
