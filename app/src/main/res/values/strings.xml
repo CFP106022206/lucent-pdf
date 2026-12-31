@@ -56,7 +56,7 @@
     <string name="theme_footer">Used for check marks, chosen buttons, button text and the text cursor. Too light or too dark a color is adjusted by Boost Visibility.</string>
     <string name="accent_fix">Boost Visibility</string>
     <string name="accent_fix_sub">Makes a theme color that is too dark in dark mode, or too light in light mode, easier to see</string>
-    <string name="restore_default">Restore Default</string>
+    <string name="restore_default">Restore Default Theme Colour</string>
     <string name="default_value">Default</string>
     <string name="custom">Custom</string>
     <string name="wallpaper">Wallpaper</string>

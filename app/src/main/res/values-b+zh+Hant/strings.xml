@@ -52,7 +52,7 @@
     <string name="theme_footer">用於勾選標記、選取的按鈕、按鈕文字和文字游標等。太淺或太深的顏色可由「提升可視度」自動修正。</string>
     <string name="accent_fix">提升可視度</string>
     <string name="accent_fix_sub">主題顏色在深色模式下太暗、淺色模式下太淺時，自動調整到看得清楚</string>
-    <string name="restore_default">回復預設</string>
+    <string name="restore_default">恢復預設主題顏色</string>
     <string name="default_value">預設</string>
     <string name="custom">自訂</string>
     <string name="wallpaper">桌布</string>

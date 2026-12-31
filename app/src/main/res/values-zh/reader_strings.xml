@@ -135,7 +135,7 @@
     <string name="color_presets">预设</string>
     <string name="color_spectrum">光谱</string>
     <string name="color_saturation">饱和度</string>
-    <string name="color_reset_presets">恢复默认颜色</string>
+    <string name="color_reset_presets">调色盘恢复默认预设</string>
     <string name="color_sliders">滑块</string>
     <string name="color_red">红色</string>
     <string name="color_green">绿色</string>
