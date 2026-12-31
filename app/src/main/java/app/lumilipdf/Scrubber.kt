@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -74,10 +75,12 @@ fun BoxScope.Scrubber(
     LaunchedEffect(grabbed) { onGrabbed(grabbed) }
     /** Counts glides: one ending lets go of the thumb only if no touch has caught it since. */
     val glides = remember { intArrayOf(0) }
+    /** Bumped by a touch on the strip, and when it lifts: the thumb shows again, 1.3 s from then. */
+    var poke by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(state) {
         var first = true
-        snapshotFlow { state.offY }.collectLatest {
+        snapshotFlow { state.offY to poke }.collectLatest {
             if (first) { first = false; return@collectLatest }
             visible = true
             delay(1300)
@@ -141,6 +144,10 @@ fun BoxScope.Scrubber(
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
+                    // a touch as the thumb fades keeps it (else it goes under the finger, the touch
+                    // cancelled and taken for a tap)
+                    visible = true
+                    poke++
                     // a touch stops the pages where they are (a fling going on would move the thumb
                     // away from the finger and fight the drag); the thumb gliding is caught at once
                     val gliding = grabbed
@@ -219,6 +226,7 @@ fun BoxScope.Scrubber(
                             }
                         }
                     }
+                    poke++ // lifted: shown 1.3 s more from here
                 }
             },
     ) {
