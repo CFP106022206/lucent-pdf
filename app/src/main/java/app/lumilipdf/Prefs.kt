@@ -149,6 +149,15 @@ class Prefs(context: Context) {
         saveRecents(recents().map { if (it.uri == old) RecentFile(uri, name, it.size) else it })
         // 深色背景 follows a renamed file whose address changed
         if (old != uri && dark(old)) { setDark(old, false); setDark(uri, true) }
+        // and so do its texts' words
+        if (old != uri) texts(old)?.let { sp.edit().putString("texts:$uri", it).remove("texts:$old").apply() }
+    }
+
+    /** What this file's inserted texts say (see TextBook): JSON, or null. */
+    fun texts(uri: Uri): String? = sp.getString("texts:$uri", null)
+
+    fun saveTexts(uri: Uri, json: String) {
+        sp.edit().apply { if (json == "[]") remove("texts:$uri") else putString("texts:$uri", json) }.apply()
     }
 
     /** Reading position follows a renamed file. */

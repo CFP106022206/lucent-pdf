@@ -101,27 +101,127 @@ fun shapeStrokes(kind: ShapeKind, page: Int, cx: Float, cy: Float, size: Float, 
     }
 }
 
+/** Typefaces for inserted text: 0 黑体 (sans), 1 宋体 (serif). Weights: 300, 400, 700. */
+val TextFonts = intArrayOf(0, 1)
+val TextWeights = intArrayOf(300, 400, 700)
+
 /**
- * Text as glyph outlines (system font, so Chinese works; the platform's free-text annotation only
- * has the standard Latin fonts). Centred on ([cx], [cy]); [sizePt] is the font size in points.
+ * Inserted text: what it says, its typeface ([font], see [TextFonts]) and [weight], its font size
+ * [size] in points, and [m] (3×3 values) placing the outlines, centred on 0, 0, on the page: moved,
+ * scaled and turned along with the mark, so it can be written anew where it is.
  */
-fun textStroke(text: String, page: Int, cx: Float, cy: Float, sizePt: Float, color: Int): InkStroke? {
-    val lines = text.trimEnd().lines()
-    if (lines.all { it.isBlank() }) return null
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = sizePt
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+class InkText(val text: String, val font: Int, val weight: Int, val size: Float, val m: FloatArray) {
+    private fun matrix() = android.graphics.Matrix().apply { setValues(m) }
+
+    /** The glyph outlines centred on 0, 0 (system font, so Chinese works). */
+    fun outlinesAt0(): Path {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = size
+            typeface = Typeface.create(if (font == 1) Typeface.SERIF else Typeface.DEFAULT, weight, false)
+        }
+        val lineH = size * 1.3f
+        val out = Path()
+        val p = Path()
+        text.trimEnd().lines().forEachIndexed { i, line ->
+            paint.getTextPath(line, 0, line.length, 0f, i * lineH, p)
+            out.addPath(p)
+        }
+        val b = android.graphics.RectF().also { out.computeBounds(it, true) }
+        out.offset(-b.centerX(), -b.centerY())
+        return out
     }
-    val lineH = sizePt * 1.3f
-    val out = Path()
-    val p = Path()
-    lines.forEachIndexed { i, line ->
-        paint.getTextPath(line, 0, line.length, 0f, i * lineH, p)
-        out.addPath(p)
+
+    fun outlines(): Path = outlinesAt0().apply { transform(matrix()) }
+
+    /** The same text with [mx] applied after where it is. */
+    fun placed(mx: android.graphics.Matrix): InkText {
+        val n = matrix().apply { postConcat(mx) }
+        return InkText(text, font, weight, size, FloatArray(9).also { n.getValues(it) })
     }
-    val b = android.graphics.RectF().also { out.computeBounds(it, true) }
-    out.offset(cx - b.centerX(), cy - b.centerY())
-    return InkStroke(page, InkTool.Pen, color, 0f, FloatArray(0), shape = out, fill = true)
+
+    /** Other words or typeface, same place. */
+    fun with(text: String, font: Int, weight: Int) = InkText(text, font, weight, size, m)
+
+    fun centre(): Pair<Float, Float> = floatArrayOf(0f, 0f).also { matrix().mapPoints(it) }.let { it[0] to it[1] }
+
+    /** How much it has been scaled (with its proportions; text keeps them unless unlocked). */
+    fun scale(): Float = kotlin.math.sqrt(kotlin.math.abs(m[0] * m[4] - m[1] * m[3]))
+
+    fun toJson(): org.json.JSONObject = org.json.JSONObject().apply {
+        put("t", text); put("f", font); put("w", weight); put("s", size.toDouble())
+        put("m", org.json.JSONArray().apply { m.forEach { put(it.toDouble()) } })
+    }
+
+    companion object {
+        fun fromJson(o: org.json.JSONObject): InkText? = runCatching {
+            val a = o.getJSONArray("m")
+            InkText(o.getString("t"), o.getInt("f"), o.getInt("w"), o.getDouble("s").toFloat(), FloatArray(9) { a.getDouble(it).toFloat() })
+        }.getOrNull()
+    }
+}
+
+/**
+ * Text as glyph outlines, centred on ([cx], [cy]); [sizePt] is the font size in points. (The
+ * platform's free-text annotation only has the standard Latin fonts.)
+ */
+fun textStroke(text: String, font: Int, weight: Int, page: Int, cx: Float, cy: Float, sizePt: Float, color: Int): InkStroke? {
+    if (text.isBlank()) return null
+    val t = InkText(text, font, weight, sizePt, FloatArray(9).also { android.graphics.Matrix().apply { setTranslate(cx, cy) }.getValues(it) })
+    return InkStroke(page, InkTool.Pen, color, 0f, FloatArray(0), shape = t.outlines(), fill = true, text = t)
+}
+
+/**
+ * What the file's text marks say: the PDF keeps only their outlines, so the words, typeface and
+ * placement are kept beside it (in the app's settings, for this file), found again by where the
+ * outlines are. [json]: as saved; [save] stores it again.
+ */
+class TextBook(json: String?, private val save: (String) -> Unit) {
+    private class Entry(val page: Int, val box: android.graphics.RectF, val color: Int, val text: InkText)
+    private val entries = ArrayList<Entry>()
+
+    init {
+        runCatching {
+            val a = org.json.JSONArray(json ?: "[]")
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                val b = o.getJSONArray("b")
+                val t = InkText.fromJson(o.getJSONObject("x")) ?: continue
+                entries += Entry(o.getInt("p"), android.graphics.RectF(b.getDouble(0).toFloat(), b.getDouble(1).toFloat(), b.getDouble(2).toFloat(), b.getDouble(3).toFloat()), o.getInt("c"), t)
+            }
+        }
+    }
+
+    private fun boxOf(s: InkStroke) = android.graphics.RectF().also { s.shape?.computeBounds(it, true) }
+
+    /** The text whose outlines [s] is (read back from the file), if it is one of ours. */
+    fun find(s: InkStroke): InkText? {
+        if (s.shape == null || !s.fill || s.text != null) return null
+        val b = boxOf(s)
+        val tol = 0.5f
+        return entries.firstOrNull { e ->
+            (e.color and 0xFFFFFF) == (s.color and 0xFFFFFF) &&
+                kotlin.math.abs(e.box.left - b.left) < tol && kotlin.math.abs(e.box.top - b.top) < tol &&
+                kotlin.math.abs(e.box.right - b.right) < tol && kotlin.math.abs(e.box.bottom - b.bottom) < tol
+        }?.text
+    }
+
+    /** [pages] were written again with the marks [list] on them: their texts are these now. */
+    fun written(pages: Set<Int>, list: List<InkStroke>) {
+        val before = entries.size
+        entries.removeAll { it.page in pages }
+        val added = list.filter { it.text != null }
+        if (added.isEmpty() && entries.size == before) return
+        added.forEach { entries += Entry(it.page, boxOf(it), it.color, it.text!!) }
+        save(org.json.JSONArray().apply {
+            entries.forEach { e ->
+                put(org.json.JSONObject().apply {
+                    put("p", e.page); put("c", e.color)
+                    put("b", org.json.JSONArray().apply { put(e.box.left.toDouble()); put(e.box.top.toDouble()); put(e.box.right.toDouble()); put(e.box.bottom.toDouble()) })
+                    put("x", e.text.toJson())
+                })
+            }
+        }.toString())
+    }
 }
 
 /** A saved signature: strokes with x, y scaled so the pad width is 1. */
@@ -233,21 +333,23 @@ private fun DrawScope.drawShapeIcon(k: ShapeKind, c: Color) {
     }
 }
 
-private val TextSizes = listOf(R.string.text_small to 12f, R.string.text_medium to 18f, R.string.text_large to 28f)
-
+/**
+ * "Add text" (or, given [initial], editing it): the words, typeface and weight. Colour and size are
+ * the mark's own, changed outside like any other (colour from the selection bar, size by its corners).
+ */
 @Composable
 fun TextDialog(
     backdrop: LayerBackdrop,
     style: GlassStyle,
     p: () -> Float,
-    initialColor: Int,
+    initial: InkText?,
     modifier: Modifier,
-    onAdd: (String, Int, Float) -> Unit,
+    onDone: (text: String, font: Int, weight: Int) -> Unit,
     onCancel: () -> Unit,
 ) {
-    var text by remember { mutableStateOf("") }
-    var color by remember { mutableIntStateOf(initialColor) }
-    var sizeIdx by remember { mutableIntStateOf(1) }
+    var text by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(initial?.text ?: "", androidx.compose.ui.text.TextRange(initial?.text?.length ?: 0))) }
+    var font by remember { mutableIntStateOf(initial?.font ?: 0) }
+    var weight by remember { mutableIntStateOf(initial?.weight ?: 400) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     Column(
@@ -259,7 +361,7 @@ fun TextDialog(
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Txt(stringResource(R.string.add_text), style.content, size = 17.sp, weight = FontWeight.SemiBold)
+        Txt(stringResource(if (initial == null) R.string.add_text else R.string.edit_text), style.content, size = 17.sp, weight = FontWeight.SemiBold)
         BasicTextField(
             text, { text = it },
             Modifier
@@ -268,42 +370,40 @@ fun TextDialog(
                 .background(style.well, panelShape(14.dp))
                 .padding(12.dp)
                 .focusRequester(focus),
-            textStyle = TextStyle(color = Color(color or (0xFF shl 24)).let { if (it == Color.White && !style.dark) style.content else it }, fontSize = 17.sp),
+            // shown in the typeface and weight it will have
+            textStyle = TextStyle(
+                color = style.content, fontSize = 17.sp,
+                fontFamily = if (font == 1) androidx.compose.ui.text.font.FontFamily.Serif else androidx.compose.ui.text.font.FontFamily.SansSerif,
+                fontWeight = FontWeight(weight),
+            ),
             cursorBrush = SolidColor(accentColor(style.dark)),
         )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            InkSwatches.take(6).plus(InkSwatches.drop(8).take(1)).forEach { col ->
-                val sel = col == color
-                Box(
-                    Modifier
-                        .size(32.dp)
-                        .border(if (sel) 2.5.dp else 0.dp, if (sel) style.content else Color.Transparent, CapsuleShape)
-                        .padding(if (sel) 4.dp else 0.dp)
-                        .background(Color(col), CapsuleShape)
-                        .border(0.7.dp, style.separator, CapsuleShape)
-                        .pointerInput(col) { detectTapGestures { color = col } },
-                )
-            }
-        }
-        Row(Modifier.fillMaxWidth().height(40.dp).background(style.well, CapsuleShape).padding(3.dp)) {
-            TextSizes.forEachIndexed { i, (labelRes, _) ->
-                val label = stringResource(labelRes)
-                val sel = i == sizeIdx
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .height(34.dp)
-                        .background(if (sel) (if (style.dark) Color(0x33FFFFFF) else Color.White) else Color.Transparent, CapsuleShape)
-                        .pointerInput(i) { detectTapGestures { sizeIdx = i } },
-                    contentAlignment = Alignment.Center,
-                ) { Txt(label, if (sel) style.content else style.secondary, size = 14.sp, weight = if (sel) FontWeight.SemiBold else FontWeight.Normal) }
-            }
-        }
+        Segments(style, listOf(R.string.font_sans, R.string.font_serif), TextFonts.indexOf(font)) { font = TextFonts[it] }
+        Segments(style, listOf(R.string.weight_light, R.string.weight_regular, R.string.weight_bold), TextWeights.indexOf(weight)) { weight = TextWeights[it] }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DialogButton(stringResource(R.string.cancel), style.content, style.separator, Modifier.weight(1f), onCancel)
-            DialogButton(stringResource(R.string.add), Color.White, accentColor(style.dark), Modifier.weight(1f)) {
-                if (text.isNotBlank()) onAdd(text, color, TextSizes[sizeIdx].second)
+            DialogButton(stringResource(if (initial == null) R.string.add else R.string.pages_done), Color.White, accentColor(style.dark), Modifier.weight(1f)) {
+                if (text.text.isNotBlank()) onDone(text.text, font, weight)
             }
+        }
+    }
+}
+
+/** A row of choices in a well, the chosen one on a white pill. */
+@Composable
+private fun Segments(style: GlassStyle, labels: List<Int>, selected: Int, onPick: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().height(40.dp).background(style.well, CapsuleShape).padding(3.dp)) {
+        labels.forEachIndexed { i, labelRes ->
+            val label = stringResource(labelRes)
+            val sel = i == selected
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(34.dp)
+                    .background(if (sel) (if (style.dark) Color(0x33FFFFFF) else Color.White) else Color.Transparent, CapsuleShape)
+                    .pointerInput(i) { detectTapGestures { onPick(i) } },
+                contentAlignment = Alignment.Center,
+            ) { Txt(label, if (sel) style.content else style.secondary, size = 14.sp, weight = if (sel) FontWeight.SemiBold else FontWeight.Normal) }
         }
     }
 }

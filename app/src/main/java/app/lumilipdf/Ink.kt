@@ -39,7 +39,8 @@ enum class InkTool(
  * [image] drawn into the box whose corners are [pts] (top left, top right, bottom right, bottom
  * left: it may be turned), showing the part [crop] (left, top, right, bottom as fractions of the
  * photo; null: all of it) while the whole photo is kept. [sig]: part of a signature (scaled with
- * its proportions by default).
+ * its proportions by default). [text]: inserted text, kept so it can be edited again ([shape] is
+ * its outlines).
  */
 class InkStroke(
     val page: Int,
@@ -55,6 +56,7 @@ class InkStroke(
     val image: android.graphics.Bitmap? = null,
     val sig: Boolean = false,
     val crop: FloatArray? = null,
+    val text: InkText? = null,
 ) {
     /** Set once the stroke has been written into the document (render generation that includes it). */
     var savedGen = 0
@@ -81,8 +83,8 @@ class InkStroke(
             bounds.right, bounds.bottom, bounds.centerX(), bounds.centerY(),
         )
 
-    private fun copy(pts: FloatArray, width: Float, shape: Path?, round: FloatArray? = null) =
-        InkStroke(page, tool, color, width, pts, smooth, shape, fill, round, image, sig, crop)
+    private fun copy(pts: FloatArray, width: Float, shape: Path?, round: FloatArray? = null, text: InkText? = this.text) =
+        InkStroke(page, tool, color, width, pts, smooth, shape, fill, round, image, sig, crop, text)
 
     /** A photo's corners before cropping (top left, top right, bottom right, bottom left). */
     val fullQuad: FloatArray
@@ -109,13 +111,18 @@ class InkStroke(
         width,
         shape?.let { Path(it).apply { offset(dx, dy) } },
         round?.let { floatArrayOf(it[0] + dx, it[1] + dy, it[2] + dx, it[3] + dy, it[4]) },
+        text?.let { t -> t.placed(android.graphics.Matrix().apply { setTranslate(dx, dy) }) },
     )
 
     /** Same mark in another colour. */
-    fun withColor(c: Int) = if (image != null) this else InkStroke(page, tool, c, width, pts, smooth, shape, fill, round, null, sig)
+    fun withColor(c: Int) = if (image != null) this else InkStroke(page, tool, c, width, pts, smooth, shape, fill, round, null, sig, text = text)
 
     /** Same mark, as part of a signature. */
-    fun signed() = InkStroke(page, tool, color, width, pts, smooth, shape, fill, round, image, true, crop)
+    fun signed() = InkStroke(page, tool, color, width, pts, smooth, shape, fill, round, image, true, crop, text)
+
+    /** Same text written anew ([t] placed where this one is), or with [t] attached (read back from the file). */
+    fun withText(t: InkText, rebuild: Boolean = true) =
+        InkStroke(page, tool, color, width, pts, smooth, if (rebuild) t.outlines() else shape, fill, round, image, sig, crop, t)
 
     /**
      * An outline that comes back to where it began (a drawn or inserted shape): it can be filled.
@@ -150,14 +157,14 @@ class InkStroke(
         val k = kotlin.math.sqrt(kotlin.math.abs(det))
         val turned = kotlin.math.abs(v[android.graphics.Matrix.MSKEW_X]) > 1e-4f || kotlin.math.abs(v[android.graphics.Matrix.MSKEW_Y]) > 1e-4f
         // a turned rounded rectangle is just its outline from then on (its corners already round)
-        if (turned) return copy(out, width * k, shape?.let { Path(it).apply { transform(m) } }, null)
+        if (turned) return copy(out, width * k, shape?.let { Path(it).apply { transform(m) } }, null, text?.placed(m))
         val r2 = round?.let { q ->
             val rect = RectF(q[0], q[1], q[2], q[3]).also { m.mapRect(it) }
             // a scaled rounded rectangle is rebuilt, so its corners stay round
             return InkStroke(page, tool, color, width * k, roundRectPts(rect.left, rect.top, rect.right, rect.bottom, q[4]), false, null, fill,
                 floatArrayOf(rect.left, rect.top, rect.right, rect.bottom, q[4].coerceAtMost(minOf(rect.width(), rect.height()) / 2)), sig = sig)
         }
-        return copy(out, width * k, shape?.let { Path(it).apply { transform(m) } }, r2)
+        return copy(out, width * k, shape?.let { Path(it).apply { transform(m) } }, r2, text?.placed(m))
     }
 
     /** Colour with the tool's transparency applied (as written into the PDF). */
@@ -391,6 +398,29 @@ class InkSession {
     var axisTick: (() -> Unit)? = null
     /** Pixel eraser circle on screen while a finger is down (screen px), null otherwise. */
     var eraserAt by mutableStateOf<Offset?>(null)
+    /** What the file's text marks say (the file holds only their outlines); set by the reader. */
+    var texts: TextBook? = null
+
+    /** The selection is one inserted text: it can be edited. */
+    val textSelected: InkStroke? get() = selection.singleOrNull()?.takeIf { it.text != null }
+
+    /** [s] says [t] from now on (same place, size, turn and colour): one undo step, still selected. */
+    fun editText(s: InkStroke, t: InkText) {
+        val i = strokes.indexOf(s)
+        if (i < 0) return
+        val next = s.withText(t)
+        strokes[i] = next
+        push(InkChange(listOf(s), listOf(next)))
+        selection = listOf(next)
+        // a turned box keeps its turn, round the new text's middle
+        frame = frame?.let { f ->
+            val (cx, cy) = t.centre()
+            val k = t.scale()
+            val w = RectF().also { t.outlinesAt0().computeBounds(it, true) }
+            SelFrame(cx, cy, w.width() / 2 * k + 1f, w.height() / 2 * k + 1f, f.angle)
+        }
+    }
+
     /** Lasso selection (strokes on one page) and the move/scale being applied to it by a drag. */
     var selection by mutableStateOf<List<InkStroke>>(emptyList()); private set
     val xform = android.graphics.Matrix()
@@ -507,7 +537,8 @@ class InkSession {
     private fun pick(list: List<InkStroke>) {
         selection = list
         frame = null
-        lockAspect = list.any { it.image != null || it.sig }
+        // text too (its outlines read back from the file are a ready-made shape as well)
+        lockAspect = list.any { it.image != null || it.sig || it.shape != null }
     }
 
     /** The selection has something with a colour (not only photos). */
@@ -1022,8 +1053,11 @@ class InkSession {
     }
 
     /** Saved markup taken out of the document for editing: drawn by us until written back. */
-    fun loaded(page: Int, list: List<InkStroke>) {
+    fun loaded(page: Int, list0: List<InkStroke>) {
         loadedPages += page
+        // text read back as outlines: what it says, from [texts]
+        val book = texts
+        val list = if (book == null) list0 else list0.map { st -> book.find(st)?.let { st.withText(it, rebuild = false) } ?: st }
         // the saved copies still drawn over the page until it is rendered again: these are them
         if (list.isNotEmpty()) strokes.removeAll { it.page == page && it.savedGen != 0 }
         strokes.addAll(list)
@@ -1035,6 +1069,7 @@ class InkSession {
     /** The strokes are in the document again as of render generation [gen]: history ends here. */
     fun markSaved(list: List<InkStroke>, gen: Int) {
         clearSelection()
+        texts?.written(loadedPages + list.map { it.page }, list)
         list.forEach { it.savedGen = gen }
         undoStack.clear()
         redoStack.clear()

@@ -80,6 +80,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -322,7 +323,12 @@ private fun Reader(
     }
 
     // ---- markup ----
-    val ink = remember(doc) { InkSession().apply { restore(prefs.inkTools) } }
+    val ink = remember(doc) {
+        InkSession().apply {
+            restore(prefs.inkTools)
+            texts = TextBook(prefs.texts(uri)) { prefs.saveTexts(uri, it) }
+        }
+    }
     // last used tool, colours and widths come back next time
     LaunchedEffect(ink) {
         snapshotFlow { ink.dump() }.collectLatest { delay(400); prefs.inkTools = it }
@@ -340,6 +346,8 @@ private fun Reader(
     var saveTarget by remember(doc) { mutableStateOf(uri) }
     var afterSave by remember { mutableStateOf<(() -> Unit)?>(null) }
     var textOpen by remember { mutableStateOf(false) }
+    /** The text mark being edited (from the selection bar's pencil); null: adding new text. */
+    var textTarget by remember { mutableStateOf<InkStroke?>(null) }
     var shapeOpen by remember { mutableStateOf(false) }
     var sigPopOpen by remember { mutableStateOf(false) }
     var sigManageOpen by remember { mutableStateOf(false) }
@@ -837,9 +845,9 @@ private fun Reader(
         ink.insert(shapeStrokes(k, p, x, y, 110f * ptPerDp(p), ink.color(InkTool.Pen), ink.width(InkTool.Pen)))
     }
 
-    fun insertText(text: String, color: Int, size: Float) {
+    fun insertText(text: String, font: Int, weight: Int) {
         val (p, x, y) = viewCenter()
-        textStroke(text, p, x, y, size, color)?.let { ink.insert(listOf(it)) }
+        textStroke(text, font, weight, p, x, y, 18f, ink.color(InkTool.Pen))?.let { ink.insert(listOf(it)) }
     }
 
     fun insertSignature(sig: Signature) {
@@ -1515,6 +1523,8 @@ private fun Reader(
                         { ink.lockAspect = !ink.lockAspect }, active = ink.lockAspect, width = itemW,
                     )
                     if (ink.canCrop) ToolbarItem(style, Glyphs.Crop, ink::toggleCrop, width = itemW)
+                    // inserted text: its words, typeface and weight again
+                    ink.textSelected?.let { t -> ToolbarItem(style, Glyphs.Pencil, { textTarget = t; textOpen = true }, width = itemW) }
                     ToolbarItem(style, Glyphs.Copy, ink::copySelection, width = itemW)
                     ToolbarItem(style, Glyphs.Trash, ink::deleteSelection, tint = Color(0xFFFF453A), width = itemW)
                 }
@@ -1574,7 +1584,7 @@ private fun Reader(
                     .swallowTaps()
                     .padding(vertical = 6.dp),
             ) {
-                MenuRow(style, Glyphs.TextBox, stringResource(R.string.add_text)) { plusOpen = false; textOpen = true }
+                MenuRow(style, Glyphs.TextBox, stringResource(R.string.add_text)) { plusOpen = false; textTarget = null; textOpen = true }
                 MenuRow(style, Glyphs.Signature, stringResource(R.string.add_signature)) {
                     plusOpen = false
                     if (signatures.isEmpty()) { sigPadInserts = true; sigPadOpen = true } else sigPopOpen = true
@@ -1629,14 +1639,22 @@ private fun Reader(
             )
         }
         Overlay(textOpen, { textOpen = false }) { p ->
-            TextDialog(
-                backdrop, style, p, ink.color(InkTool.Pen),
-                Modifier
-                    .align(Alignment.Center)
-                    .windowInsetsPadding(WindowInsets.ime),
-                onAdd = { t, c, sz -> textOpen = false; insertText(t, c, sz) },
-                onCancel = { textOpen = false },
-            )
+            key(textTarget) {
+                val target = textTarget
+                TextDialog(
+                    backdrop, style, p, target?.text,
+                    Modifier
+                        .align(Alignment.Center)
+                        .windowInsetsPadding(WindowInsets.ime),
+                    onDone = { t, f, w ->
+                        textOpen = false
+                        val now = target?.text
+                        if (target == null) insertText(t, f, w)
+                        else if (now != null && (now.text != t || now.font != f || now.weight != w)) ink.editText(target, now.with(t, f, w))
+                    },
+                    onCancel = { textOpen = false },
+                )
+            }
         }
         Overlay(sigPopOpen, { sigPopOpen = false }, dim = false) { p ->
             SignaturePopover(
