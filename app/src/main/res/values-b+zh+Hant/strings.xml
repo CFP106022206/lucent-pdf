@@ -69,4 +69,8 @@
     <string name="clear_recents_q">清除最近開啟的紀錄？</string>
     <string name="clear_recents_msg">檔案本身不會被刪除。</string>
     <string name="recents_cleared">最近開啟的紀錄已清除</string>
+    <string name="app_icon">App 圖示</string>
+    <string name="icon_dark">深色</string>
+    <string name="icon_light">淺色</string>
+    <string name="app_icon_footer">換圖示後，桌面可能要幾秒才會顯示新圖示。有些桌面會把它從主畫面移走，在應用程式列表裡還找得到。</string>
 </resources>

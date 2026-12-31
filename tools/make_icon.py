@@ -7,7 +7,10 @@ Needs NumPy and Pillow. The "PDF" mark uses macOS's SF Rounded (Heavy); other sy
 another bold font, so the result there differs a little from the committed icons.
 
 Usage: python3 tools/make_icon.py            → writes app/src/main/res/mipmap-*/ic_launcher_fg.png
-       python3 tools/make_icon.py --preview  → also writes build/icon-preview.png (squircle-masked)
+       python3 tools/make_icon.py --variant=light → the light icon (ic_launcher_light_fg.png): a
+           pale tile with soft colour behind frosted white glass, picked in Settings
+       python3 tools/make_icon.py --variant=vivid → a draft: the dark tile with colour behind the glass
+       python3 tools/make_icon.py --preview  → also writes build/icon-preview-<variant>.png
 """
 import os
 import sys
@@ -16,6 +19,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+VAR = next((a.split("=")[1] for a in sys.argv if a.startswith("--variant=")), "dark")
 W = 1728  # render size (4× xxxhdpi), downsampled at the end
 DENSITIES = {"mdpi": 108, "hdpi": 162, "xhdpi": 216, "xxhdpi": 324, "xxxhdpi": 432}
 
@@ -68,13 +72,24 @@ def blur(arr, sigma):
 # The same tile as Lumili Browser's icon (its tools/gen_icon.py): near-black like iOS 26's dark glass
 # icons, #242426 at the upper left to #0D0D0F at the lower right across the visible 72dp (18..90 of
 # 108), with a faint light at the upper left. No lit rim: the launcher draws its own.
-c0 = np.array([0x24, 0x24, 0x26]) / 255
-c1 = np.array([0x0D, 0x0D, 0x0F]) / 255
+if VAR == "light":
+    c0 = np.array([0xFB, 0xFB, 0xFD]) / 255
+    c1 = np.array([0xE6, 0xE6, 0xEC]) / 255
+else:
+    c0 = np.array([0x24, 0x24, 0x26]) / 255
+    c1 = np.array([0x0D, 0x0D, 0x0F]) / 255
 t = np.clip(((xx - 18 / 108) + (yy - 18 / 108)) / (2 * 72 / 108), 0, 1)
 img = c0 * (1 - t[..., None]) + c1 * t[..., None]
 glow = np.clip(1 - np.hypot(xx - 36 / 108, yy - 34 / 108) / (48 / 108), 0, 1)
 img = over(img, (1, 1, 1), glow * (0x14 / 255))
-
+if VAR in ("vivid", "light"):
+    # colour behind the glass: soft violet and blue light the page and the lens refract
+    a = 0.42 if VAR == "vivid" else 0.30
+    spots = [(0.72, 0.76, 0.24, (0.50, 0.28, 1.0)), (0.28, 0.26, 0.18, (0.22, 0.50, 1.0))]
+    if VAR == "light": spots.append((0.80, 0.26, 0.18, (1.0, 0.45, 0.70)))
+    for (gx, gy, gr, col) in spots:
+        g = np.exp(-(np.hypot(xx - gx, yy - gy) / gr) ** 2)
+        img = over(img, col, g * a)
 # ---------------------------------------------------------------- glass PDF page
 # See-through glass paper: a warm, faint tint in the middle (the tile shows through), a crisp bright
 # edge with a soft glow round it; the folded corner is a brighter, nearly solid flap, and the page
@@ -97,11 +112,21 @@ flap_sd = smax(page, -body_sd, 0.004)
 fold = aa(flap_sd)
 
 warm = np.array([1.0, 0.93, 0.84])
-img = over(img, warm, body * 0.45)                                  # the see-through middle, a little milky
+if VAR == "light":
+    # frosted white glass on a light tile: a soft shadow below, a milky middle, a grey-lit edge
+    psh = np.roll(blur(cover, W * 0.020), int(W * 0.014), 0)
+    img = over(img, (0.20, 0.18, 0.30), psh * 0.22 * (1 - cover))
+    img = over(img, (1, 1, 1), body * 0.62)
+else:
+    img = over(img, warm, body * (0.45 if VAR == "dark" else 0.36))                                  # the see-through middle, a little milky
 # crisp edge + glow, all the way round the body (including its curve round the flap)
 rim = aa(np.abs(body_sd) - 0.0068) * aa(page + 0.004)
-img = over(img, warm, blur(rim, W * 0.008) * 0.70)
-img = over(img, (1.0, 0.97, 0.92), rim * 0.90)
+if VAR == "light":
+    img = over(img, (0.55, 0.52, 0.62), blur(rim, W * 0.006) * 0.25)
+    img = over(img, (1, 1, 1), rim * 0.95)
+else:
+    img = over(img, warm, blur(rim, W * 0.008) * 0.70)
+    img = over(img, (1.0, 0.97, 0.92), rim * 0.90)
 
 # the flap: light cream paper, shaded darker where it rolls over at the fold
 fshadow = np.roll(np.roll(blur(fold, W * 0.007), int(W * 0.007), 0), -int(W * 0.006), 1)
@@ -114,7 +139,7 @@ img = over(img, (1, 1, 1), aa(np.abs(flap_sd) - 0.0025) * cover * 0.35)         
 # text lines (warm grey bars) — they run under the lens so the refraction shows
 for i, (y, w) in enumerate([(cy + 0.056, 0.250), (cy + 0.106, 0.250), (cy + 0.156, 0.250), (cy + 0.206, 0.215)]):
     bar = sd_round_rect(left + 0.055 + w / 2, y, w / 2, 0.0100, 0.0100)
-    img = over(img, (0.80, 0.75, 0.70), aa(bar) * 0.55)
+    img = over(img, (0.62, 0.60, 0.70) if VAR == "light" else (0.80, 0.75, 0.70), aa(bar) * 0.55)
 
 # "PDF" in bright lavender (Bold, a little over half the page wide), lit like Lumili Browser's needle: a thin
 # sharp shadow down and right, and its colour spilling onto the glass round it, mostly on the
@@ -151,15 +176,15 @@ if font is not None:
     tb = d.textbbox((0, 0), text, font=font)
 d.text((cx * W - (tb[2] - tb[0]) / 2 - tb[0], (cy - 0.085) * W - (tb[3] - tb[1]) / 2 - tb[1]), text, fill=255, font=font)
 m = np.asarray(mark, np.float32) / 255
-accent = np.array([0.78, 0.70, 1.0])  # bright lavender
-spill = np.array([0.56, 0.40, 1.0])   # the colour it casts: deeper, so the letters stay the brightest
+accent = np.array({"dark": [0.78, 0.70, 1.0], "vivid": [0.84, 0.76, 1.0], "light": [0.45, 0.30, 0.98]}[VAR])
+spill = np.array({"dark": [0.56, 0.40, 1.0], "vivid": [0.60, 0.36, 1.0], "light": [0.62, 0.50, 1.0]}[VAR])   # the colour it casts: deeper, so the letters stay the brightest
 shift = lambda a, sx, sy: np.roll(np.roll(a, int(W * sy), 0), int(W * sx), 1)
 halo = blur(m, W * 0.012)
 halo = halo / max(halo.max(), 1e-6)
 glow = shift(blur(m, W * 0.048), 0.014, 0.022)
 glow = glow / max(glow.max(), 1e-6)
 img = over(img, spill, np.clip(glow * 0.85 + halo * 0.15, 0, 1) * cover)
-img = over(img, (0, 0, 0), shift(m, 0.0050, 0.0072) * 0.30)         # needle shadow, scaled to the strokes
+img = over(img, (0, 0, 0), shift(m, 0.0050, 0.0072) * (0.18 if VAR == "light" else 0.30))         # needle shadow, scaled to the strokes
 img = over(img, accent, m * 0.97)
 
 # ---------------------------------------------------------------- liquid-glass lens
@@ -179,7 +204,7 @@ src = img.copy()
 # soft shadow first (on the scene, outside the capsule too)
 disc = aa(dist - LH)
 lshadow = np.roll(blur(disc, W * 0.022), int(W * 0.016), axis=0)
-img = over(img, (0, 0, 0), lshadow * 0.40 * (1 - disc))
+img = over(img, (0.10, 0.05, 0.25) if VAR == "light" else (0, 0, 0), lshadow * (0.28 if VAR == "light" else 0.40) * (1 - disc))
 
 
 def profile(rn, k):
@@ -201,8 +226,13 @@ for c, k in enumerate([1.025, 1.0, 0.975]):  # tiny dispersion: channels bend di
     out[..., c] = (ch[y0, x0] * (1 - fx) * (1 - fy) + ch[y0, x1] * fx * (1 - fy)
                    + ch[y1, x0] * (1 - fx) * fy + ch[y1, x1] * fx * fy)
 # violet glass: what is behind takes the glass's colour (filtered, not covered), plus a faint lift
-tint = np.array([0.50, 0.36, 0.98])                                # a deeper violet than the lavender text
-out = out * (0.52 + 0.48 * tint) + tint * 0.10
+tint = np.array({"dark": [0.50, 0.36, 0.98], "vivid": [0.52, 0.30, 1.0], "light": [0.58, 0.42, 1.0]}[VAR])
+if VAR == "vivid":
+    out = out * (0.40 + 0.60 * tint) + tint * 0.20
+elif VAR == "light":
+    out = out * (0.50 + 0.50 * tint) + tint * 0.06
+else:
+    out = out * (0.52 + 0.48 * tint) + tint * 0.10
 img = img * (1 - disc[..., None]) + out * disc[..., None]
 
 # rim highlights on the top and bottom edges (light from above), sides stay dim
@@ -218,11 +248,12 @@ spec = np.exp(-(((xx - (lx - 0.06)) / 0.070) ** 2 + ((yy - (ly - LH * 0.72)) / 0
 img = over(img, (1, 1, 1), spec * 0.22)                            # soft specular near the top
 
 # ---------------------------------------------------------------- write
+NAME = {"dark": "ic_launcher_fg.png", "light": "ic_launcher_light_fg.png", "vivid": "ic_launcher_vivid_fg.png"}[VAR]
 final = Image.fromarray((np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8), "RGB")
 for name, size in DENSITIES.items():
     d = os.path.join(ROOT, "app/src/main/res", f"mipmap-{name}")
     os.makedirs(d, exist_ok=True)
-    final.resize((size, size), Image.LANCZOS).save(os.path.join(d, "ic_launcher_fg.png"), optimize=True)
+    final.resize((size, size), Image.LANCZOS).save(os.path.join(d, NAME), optimize=True)
 
 if "--preview" in sys.argv:
     os.makedirs(os.path.join(ROOT, "build"), exist_ok=True)
@@ -233,5 +264,5 @@ if "--preview" in sys.argv:
     ImageDraw.Draw(mask).rounded_rectangle((0, 0, 575, 575), radius=150, fill=255)
     bg = Image.new("RGB", (640, 640), (0x80, 0x80, 0x88))
     bg.paste(vis, (32, 32), mask)
-    bg.save(os.path.join(ROOT, "build", "icon-preview.png"))
+    bg.save(os.path.join(ROOT, "build", f"icon-preview-{VAR}.png"))
 print("ok")

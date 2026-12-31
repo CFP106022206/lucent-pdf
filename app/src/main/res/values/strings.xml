@@ -73,4 +73,8 @@
     <string name="clear_recents_q">Clear the recent files list?</string>
     <string name="clear_recents_msg">The files themselves are not deleted.</string>
     <string name="recents_cleared">Recent files cleared</string>
+    <string name="app_icon">App Icon</string>
+    <string name="icon_dark">Dark</string>
+    <string name="icon_light">Light</string>
+    <string name="app_icon_footer">The home screen can take a few seconds to show the new icon. Some launchers take it off the home screen: it is still in the app list.</string>
 </resources>

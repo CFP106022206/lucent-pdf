@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -224,6 +225,7 @@ private fun MainPage(c: Palette, prefs: Prefs, push: (String) -> Unit, ask: (Set
         items = listOf(Item(stringResource(R.string.stylus_only), switch = Stylus.only, onSwitch = { Stylus.set(it) })),
     )
     WallpaperGroup(c, prefs, push, ask)
+    AppIconGroup(c)
     StorageGroup(c, prefs, ask, onRecentsCleared)
     LanguageGroup(c)
     Group(
@@ -231,6 +233,32 @@ private fun MainPage(c: Palette, prefs: Prefs, push: (String) -> Unit, ask: (Set
         items = listOf(Item(stringResource(R.string.app_name), Glyphs.Info, Color(0xFF8E8E93), value = stringResource(R.string.version, version))),
         footer = stringResource(R.string.about_footer),
     )
+}
+
+/** The home screen icon: dark or light (see [AppIcon]), shown as they look there. */
+@Composable
+private fun AppIconGroup(c: Palette) {
+    val context = LocalContext.current
+    var light by remember { mutableStateOf(AppIcon.isLight(context)) }
+    ChoiceGroup(
+        c, header = stringResource(R.string.app_icon),
+        labels = listOf(stringResource(R.string.icon_dark), stringResource(R.string.icon_light)),
+        selected = if (light) 1 else 0,
+        onSelect = { i ->
+            light = i == 1
+            AppIcon.setLight(context, light)
+        },
+        footer = stringResource(R.string.app_icon_footer),
+    ) { i, _ ->
+        // the full-bleed foreground (108 dp), its visible middle 72 dp in a launcher-like squircle
+        Box(Modifier.size(72.dp).clip(RoundedCornerShape(19.dp))) {
+            androidx.compose.foundation.Image(
+                androidx.compose.ui.res.painterResource(if (i == 1) R.mipmap.ic_launcher_light_fg else R.mipmap.ic_launcher_fg),
+                null,
+                Modifier.fillMaxSize().graphicsLayer { scaleX = 1.5f; scaleY = 1.5f },
+            )
+        }
+    }
 }
 
 /** Languages on offer (as in res/xml/locales_config.xml), each named in itself; "" follows the system. */

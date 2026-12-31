@@ -946,7 +946,6 @@ private fun ChannelSlider(style: GlassStyle, label: String, value: Int, from: In
                 { onValue((it * 255f).roundToInt().coerceIn(0, 255)) },
                 style.dark,
                 Modifier.weight(1f).height(30.dp),
-                knob = 26.dp,
                 knobFill = Color(current),
                 knobRing = Color.White,
                 under = under,

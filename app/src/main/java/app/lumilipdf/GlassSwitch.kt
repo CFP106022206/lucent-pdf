@@ -21,8 +21,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -345,13 +346,13 @@ fun Modifier.trackLens(
 )
 
 /**
- * Stepless slider with the switch's glass: a [knobFill] knob (white by default; [knobRing] a ring
- * inside its edge) on the track that [track] draws (given the knob's middle and radius). Pressed,
- * the knob swells into the switch's clear lens: it grows, the white fades, a soft shadow falls
- * below it and the track shows through it; let go, it shrinks back. [fraction] 0..1; [onChange]
- * while the finger is down (a tap moves it there too), [onEnd] once it lifts. [knob]: the
- * resting knob's diameter. [under]: what holds the slider (a glass panel), for the lens to look
- * through as well; else [surface] shows round the track.
+ * Stepless slider with the switch's glass: a [knobFill] pill (white by default; [knobRing] a ring
+ * inside its edge), the switch's own thumb, on the track that [track] draws (given the knob's
+ * middle and half its width). Pressed, the pill swells into the switch's clear lens, just as the
+ * switch's does: it grows, the white fades, a soft shadow falls below it and the track shows
+ * through it; let go, it shrinks back. [fraction] 0..1; [onChange] while the finger is down (a
+ * tap moves it there too), [onEnd] once it lifts. [under]: what holds the slider (a glass panel),
+ * for the lens to look through as well; else [surface] shows round the track.
  */
 @Composable
 fun GlassSlider(
@@ -359,25 +360,24 @@ fun GlassSlider(
     onChange: (Float) -> Unit,
     dark: Boolean,
     modifier: Modifier = Modifier,
-    knob: Dp = 26.dp,
     knobFill: Color = Color.White,
     knobRing: Color? = null,
     onEnd: () -> Unit = {},
     surface: Color = if (dark) Color(0xFF1C1C1E) else Color.White,
     under: Backdrop? = null,
-    track: DrawScope.(knobX: Float, knobR: Float) -> Unit,
+    track: DrawScope.(knobX: Float, knobHalfW: Float) -> Unit,
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val trackBd = rememberLayerBackdrop()
     val behind = if (under != null) rememberCombinedBackdrop(under, trackBd) else trackBd
-    /** 0 = the resting knob, 1 = the glass lens. */
+    /** 0 = the resting pill, 1 = the glass lens. */
     val lift = remember { Animatable(0f) }
     val f by rememberUpdatedState(fraction.coerceIn(0f, 1f))
     val change by rememberUpdatedState(onChange)
     val end by rememberUpdatedState(onEnd)
     var widthPx by remember { mutableFloatStateOf(0f) }
-    val r = with(density) { knob.toPx() / 2f }
+    val r = with(density) { ThumbW.toPx() / 2f }
     fun knobX() = r + (widthPx - 2 * r).coerceAtLeast(0f) * f
     Box(
         modifier
@@ -407,11 +407,11 @@ fun GlassSlider(
     ) {
         // the track: what the lens looks at
         Box(Modifier.matchParentSize().layerBackdrop(trackBd).drawBehind { track(knobX(), r) })
-        // resting knob, fading as the lens swells
+        // resting pill, fading as the lens swells (the switch's thumb)
         Box(
             Modifier
                 .offset { IntOffset((knobX() - r).roundToInt(), 0) }
-                .size(knob)
+                .size(ThumbW, ThumbH)
                 .graphicsLayer {
                     alpha = (1f - lift.value * 1.6f).coerceIn(0f, 1f)
                     val k = 1f + 0.3f * lift.value
@@ -424,30 +424,30 @@ fun GlassSlider(
                 .drawBehind {
                     drawRect(knobFill)
                     if (knobRing != null) {
-                        val w = 3.dp.toPx()
-                        drawCircle(knobRing, size.minDimension / 2f - w / 2f, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+                        val w = 2.5.dp.toPx()
+                        drawRoundRect(
+                            knobRing, Offset(w / 2f, w / 2f), Size(size.width - w, size.height - w),
+                            CornerRadius((size.height - w) / 2f), style = androidx.compose.ui.graphics.drawscope.Stroke(w),
+                        )
                     }
                 },
         )
         if (lift.value > 0.01f) {
-            // the lens at its full size, centred on the knob (it grows out of it)
+            // the lens at its full size, centred on the pill (it grows out of it). The box lays
+            // its 0 × 0 child out at the start, halfway down: place round that.
             Box(
                 Modifier
-                    .layout { m, c ->
-                        val d = (knob * KnobLens).roundToPx()
-                        val p = m.measure(Constraints.fixed(d, d))
-                        layout(0, 0) {
-                            p.place((knobX() - d / 2f).roundToInt(), (c.maxHeight / 2f - d / 2f).roundToInt())
-                        }
+                    .layout { m, _ ->
+                        val w = LensW.roundToPx()
+                        val h = LensH.roundToPx()
+                        val p = m.measure(Constraints.fixed(w, h))
+                        layout(0, 0) { p.place((knobX() - w / 2f).roundToInt(), -h / 2) }
                     }
-                    .switchLens(behind, dark, surface, 1f / KnobLens, 1f / KnobLens) { lift.value },
+                    .switchLens(behind, dark, surface) { lift.value },
             )
         }
     }
 }
-
-/** The slider's lens against its knob: as much bigger as the switch's against its pill. */
-private const val KnobLens = 1.62f
 
 /** Bright along the top and the bottom, as iOS's; the sides stay dark. */
 private val LensRim = Highlight(
