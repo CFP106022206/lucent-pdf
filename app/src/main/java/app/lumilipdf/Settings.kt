@@ -596,9 +596,12 @@ private fun ThemePage(c: Palette, prefs: Prefs) {
         Modifier.padding(start = 36.dp, end = 36.dp, top = 7.dp),
         style = TextStyle(color = c.secondary, fontSize = 13.sp, lineHeight = 18.sp),
     )
-    if (themeAccent != 0) {
-        Group(c, items = listOf(Item(stringResource(R.string.restore_default), color = c.blue) { prefs.accent = 0 }))
-    }
+    // the theme colour back, and the presets' built-in colours (once a slot has one of the user's)
+    val restore = listOfNotNull(
+        if (themeAccent != 0) Item(stringResource(R.string.restore_default), color = c.blue) { prefs.accent = 0 } else null,
+        if (Swatches.changed) Item(stringResource(R.string.color_reset_presets), color = c.blue) { Swatches.reset() } else null,
+    )
+    if (restore.isNotEmpty()) Group(c, items = restore)
 }
 
 // ---- 存储: thumbnails and the recent list --------------------------------------------------------

@@ -70,11 +70,14 @@ import kotlin.math.min
 
 /** Everyday colours, four rows: greys, strong, deep, soft (soft ones suit the highlighter). */
 val InkSwatches = listOf(
+    // columns: red, orange, yellow, green, blue, purple; rows: neutrals, vivid (theme colour,
+    // what must catch the eye), deep (writing: ≥ 4.4 : 1 on white), pale (highlighter), and three
+    // more hues as vivid + deep pairs (pink, teal, indigo)
     0xFF1C1C1E, 0xFF48484A, 0xFF8E8E93, 0xFFC7C7CC, 0xFFFFFFFF, 0xFFA2845E,
-    0xFFFF3B30, 0xFFFF9500, 0xFFFFD60A, 0xFF34C759, 0xFF00C7BE, 0xFF0A84FF,
-    0xFFB3261E, 0xFFC45500, 0xFF1F7A3A, 0xFF0B4F9C, 0xFF5E5CE6, 0xFFAF52DE,
-    0xFF7D1F4E, 0xFF8A5A00, 0xFF4F7A28, 0xFF006D6F, 0xFF3634A3, 0xFF6E2C91,
+    0xFFFF3B30, 0xFFFF9500, 0xFFFFCC00, 0xFF34C759, 0xFF0A84FF, 0xFFAF52DE,
+    0xFFB3261E, 0xFFC45500, 0xFF9A7200, 0xFF1F7A3A, 0xFF0B4F9C, 0xFF6E2C91,
     0xFFFF8FA3, 0xFFFFC48C, 0xFFFFF08A, 0xFFA8E6A1, 0xFF9ED8FF, 0xFFD3B8FF,
+    0xFFFF2D55, 0xFF7D1F4E, 0xFF00C7BE, 0xFF006D6F, 0xFF5E5CE6, 0xFF3634A3,
 ).map { it.toInt() }
 
 /** All three colour tabs are this tall, so switching tabs doesn't make the panel jump. */
@@ -406,7 +409,16 @@ fun InkColorPanel(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Txt(title, style.content, size = 15.sp, weight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Txt(title, style.content, Modifier.weight(1f), size = 15.sp, weight = FontWeight.SemiBold)
+            // on 预设, once a slot has a colour of the user's: the built-in ones back (beside the
+            // title: the slots have no room to spare)
+            if (mode == 0 && Swatches.changed) Txt(
+                stringResource(R.string.color_reset_presets), style.accent,
+                Modifier.pointerInput(Unit) { detectTapGestures { Swatches.placing = null; Swatches.reset() } },
+                size = 13.sp,
+            )
+        }
         ColorPicker(style, color, mode, onMode, under, onPick = onPick)
     }
 }
@@ -502,14 +514,6 @@ fun ColorPicker(
                                 )
                             }
                         }
-                    }
-                    // only once a slot has a colour of the user's: the built-in ones back
-                    if (Swatches.changed) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        Txt(
-                            stringResource(R.string.color_reset_presets), style.accent,
-                            Modifier.pointerInput(Unit) { detectTapGestures { Swatches.placing = null; Swatches.reset() } },
-                            size = 13.sp,
-                        )
                     }
                 }
             }
