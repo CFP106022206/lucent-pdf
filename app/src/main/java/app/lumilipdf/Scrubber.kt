@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.layout
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -238,12 +240,20 @@ fun BoxScope.Scrubber(
                 .height(with(density) { exclusionH().toDp() })
                 .systemGestureExclusion(),
         )
+        // Past either end (the bounce) the thumb is squashed against that end as iOS's: as much
+        // shorter as the pages are past it, down to a dot; its end at the edge stays put. Read in
+        // layout, so it follows the bounce frame by frame.
+        fun squash() = kotlin.math.abs(state.bounce)
+        fun shownH() = (thumbH() - squash()).coerceAtLeast(with(density) { thumbW.toPx() })
+        fun shownY() = if (state.bounce < 0f) thumbY() + thumbH() - shownH() else thumbY()
         Box(
             Modifier
                 .align(Alignment.TopEnd)
-                .offset { IntOffset(-with(density) { 4.dp.roundToPx() }, thumbY().roundToInt()) }
-                .width(thumbW)
-                .height(with(density) { thumbH().toDp() })
+                .offset { IntOffset(-with(density) { 4.dp.roundToPx() }, shownY().roundToInt()) }
+                .layout { m, _ ->
+                    val pl = m.measure(Constraints.fixed(thumbW.roundToPx(), shownH().roundToInt()))
+                    layout(pl.width, pl.height) { pl.place(0, 0) }
+                }
                 // iOS-like: dark thumb on light pages (light on dark ones), one even colour (no
                 // lighter outline round a darker middle)
                 .background(
