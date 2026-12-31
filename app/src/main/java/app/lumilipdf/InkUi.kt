@@ -482,16 +482,16 @@ private fun WidthSlider(
     fun frac(w: Float) = (kotlin.math.ln(w / lo) / kotlin.math.ln(hi / lo)).coerceIn(0f, 1f)
     fun width(f: Float) = lo * Math.pow((hi / lo).toDouble(), f.toDouble()).toFloat()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // as big as a quick size's circle, so it sits right under the first one
         Box(
             Modifier
-                .size(36.dp)
+                .size(44.dp)
                 .background(if (picked) style.well else Color.Transparent, CapsuleShape)
                 .pointerInput(tool) { detectTapGestures { onPreview() } },
             contentAlignment = Alignment.Center,
         ) {
             Box(Modifier.size((4f + 22f * frac(value)).dp).background(dot, CapsuleShape))
         }
-        Spacer(Modifier.width(4.dp))
         GlassSlider(
             frac(value),
             { f ->
