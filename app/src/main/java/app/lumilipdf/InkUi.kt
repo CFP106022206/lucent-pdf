@@ -373,7 +373,7 @@ fun InkWidthPanel(
                 }
             }
         }
-        WidthSlider(style, t, cur, dot) { ink.widthOf[t] = it }
+        WidthSlider(style, t, cur, dot, under) { ink.widthOf[t] = it }
     }
 }
 
@@ -433,7 +433,7 @@ fun ColorPicker(
                     Spacer(Modifier.height(12.dp))
                     HexField(style, color, onPick)
                 }
-                2 -> RgbSliders(style, color, onPick, Modifier.fillMaxSize())
+                2 -> RgbSliders(style, color, onPick, Modifier.fillMaxSize(), under)
                 else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
                     InkSwatches.chunked(6).forEach { row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -462,7 +462,7 @@ fun ColorPicker(
  * travel as the thick end. The dot on the left previews the width.
  */
 @Composable
-private fun WidthSlider(style: GlassStyle, tool: InkTool, value: Float, dot: Color, onChange: (Float) -> Unit) {
+private fun WidthSlider(style: GlassStyle, tool: InkTool, value: Float, dot: Color, under: com.kyant.backdrop.Backdrop? = null, onChange: (Float) -> Unit) {
     val lo = tool.minW
     val hi = tool.maxW
     fun frac(w: Float) = (kotlin.math.ln(w / lo) / kotlin.math.ln(hi / lo)).coerceIn(0f, 1f)
@@ -472,37 +472,19 @@ private fun WidthSlider(style: GlassStyle, tool: InkTool, value: Float, dot: Col
             Box(Modifier.size((4f + 22f * frac(value)).dp).background(dot, CapsuleShape))
         }
         Spacer(Modifier.width(8.dp))
-        Canvas(
-            Modifier
-                .weight(1f)
-                .height(36.dp)
-                .pointerInput(tool) {
-                    awaitEachGesture {
-                        val d = awaitFirstDown()
-                        val knob = size.height * 0.36f
-                        fun set(x: Float) {
-                            val w = width(((x - knob) / (size.width - 2 * knob)).coerceIn(0f, 1f))
-                            onChange(if (w < 2f) (w * 20).roundToInt() / 20f else (w * 4).roundToInt() / 4f)
-                        }
-                        set(d.position.x)
-                        d.consume()
-                        while (true) {
-                            val e = awaitPointerEvent()
-                            val ch = e.changes.firstOrNull { it.id == d.id } ?: break
-                            if (!ch.pressed) break
-                            set(ch.position.x)
-                            ch.consume()
-                        }
-                    }
-                },
-        ) {
-            val knob = size.height * 0.36f
+        GlassSlider(
+            frac(value),
+            { f ->
+                val w = width(f)
+                onChange(if (w < 2f) (w * 20).roundToInt() / 20f else (w * 4).roundToInt() / 4f)
+            },
+            style.dark,
+            Modifier.weight(1f).height(36.dp),
+            under = under,
+        ) { x, r ->
             val y = size.height / 2
-            val x = knob + (size.width - 2 * knob) * frac(value)
-            drawLine(style.separator, Offset(knob, y), Offset(size.width - knob, y), 4.dp.toPx(), StrokeCap.Round)
-            drawLine(Color(0xFF0A84FF), Offset(knob, y), Offset(x, y), 4.dp.toPx(), StrokeCap.Round)
-            drawCircle(Color.White, knob, Offset(x, y))
-            drawCircle(Color(0x22000000), knob, Offset(x, y), style = Stroke(0.8.dp.toPx()))
+            drawLine(style.separator, Offset(r, y), Offset(size.width - r, y), 4.dp.toPx(), StrokeCap.Round)
+            drawLine(Color(0xFF0A84FF), Offset(r, y), Offset(x, y), 4.dp.toPx(), StrokeCap.Round)
         }
         Spacer(Modifier.width(8.dp))
         Txt(
@@ -904,15 +886,15 @@ fun ColorSpectrum(color: Int, modifier: Modifier = Modifier, onPick: (Int) -> Un
 
 /** Red, green, blue sliders (each track shows the colour it would give) and an editable hex code. */
 @Composable
-fun RgbSliders(style: GlassStyle, color: Int, onPick: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun RgbSliders(style: GlassStyle, color: Int, onPick: (Int) -> Unit, modifier: Modifier = Modifier, under: com.kyant.backdrop.Backdrop? = null) {
     val r = (color shr 16) and 0xFF
     val g = (color shr 8) and 0xFF
     val b = color and 0xFF
     fun argb(rr: Int, gg: Int, bb: Int) = (0xFF shl 24) or (rr shl 16) or (gg shl 8) or bb
     Column(modifier, verticalArrangement = Arrangement.SpaceBetween) {
-        ChannelSlider(style, stringResource(R.string.color_red), r, argb(0, g, b), argb(255, g, b), color) { onPick(argb(it, g, b)) }
-        ChannelSlider(style, stringResource(R.string.color_green), g, argb(r, 0, b), argb(r, 255, b), color) { onPick(argb(r, it, b)) }
-        ChannelSlider(style, stringResource(R.string.color_blue), b, argb(r, g, 0), argb(r, g, 255), color) { onPick(argb(r, g, it)) }
+        ChannelSlider(style, stringResource(R.string.color_red), r, argb(0, g, b), argb(255, g, b), color, under) { onPick(argb(it, g, b)) }
+        ChannelSlider(style, stringResource(R.string.color_green), g, argb(r, 0, b), argb(r, 255, b), color, under) { onPick(argb(r, it, b)) }
+        ChannelSlider(style, stringResource(R.string.color_blue), b, argb(r, g, 0), argb(r, g, 255), color, under) { onPick(argb(r, g, it)) }
         HexField(style, color, onPick)
     }
 }
@@ -955,38 +937,21 @@ fun HexField(style: GlassStyle, color: Int, onPick: (Int) -> Unit) {
 }
 
 @Composable
-private fun ChannelSlider(style: GlassStyle, label: String, value: Int, from: Int, to: Int, current: Int, onValue: (Int) -> Unit) {
+private fun ChannelSlider(style: GlassStyle, label: String, value: Int, from: Int, to: Int, current: Int, under: com.kyant.backdrop.Backdrop?, onValue: (Int) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Txt(label, style.secondary, size = 13.sp)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Canvas(
-                Modifier
-                    .weight(1f)
-                    .height(30.dp)
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            val d = awaitFirstDown()
-                            fun set(x: Float) = onValue(((x - size.height / 2f) / (size.width - size.height) * 255f).toInt().coerceIn(0, 255))
-                            set(d.position.x)
-                            d.consume()
-                            while (true) {
-                                val e = awaitPointerEvent()
-                                val ch = e.changes.firstOrNull { it.id == d.id } ?: break
-                                if (!ch.pressed) break
-                                set(ch.position.x)
-                                ch.consume()
-                            }
-                        }
-                    },
-            ) {
-                val hh = size.height
-                drawRoundRect(
-                    Brush.horizontalGradient(listOf(Color(from), Color(to))),
-                    cornerRadius = CornerRadius(hh / 2),
-                )
-                val cx = hh / 2 + (size.width - hh) * value / 255f
-                drawCircle(Color(current), hh / 2 - 2.dp.toPx(), Offset(cx, hh / 2))
-                drawCircle(Color.White, hh / 2 - 2.dp.toPx(), Offset(cx, hh / 2), style = Stroke(3.dp.toPx()))
+            GlassSlider(
+                value / 255f,
+                { onValue((it * 255f).roundToInt().coerceIn(0, 255)) },
+                style.dark,
+                Modifier.weight(1f).height(30.dp),
+                knob = 26.dp,
+                knobFill = Color(current),
+                knobRing = Color.White,
+                under = under,
+            ) { _, _ ->
+                drawRoundRect(Brush.horizontalGradient(listOf(Color(from), Color(to))), cornerRadius = CornerRadius(size.height / 2))
             }
             Spacer(Modifier.width(10.dp))
             Box(

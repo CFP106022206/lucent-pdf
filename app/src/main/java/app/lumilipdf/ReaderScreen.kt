@@ -83,6 +83,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -345,6 +346,14 @@ private fun Reader(
     var selColorOpen by remember { mutableStateOf(false) }
     /** The line-weight strip over the selection bar, for a selected signature. */
     var sigWeightOpen by remember { mutableStateOf(false) }
+    // the weight strip grows out of its pencil, as the "…" menu out of its button
+    val sigAnim = remember { Animatable(0f) }
+    LaunchedEffect(sigWeightOpen) {
+        if (sigWeightOpen) sigAnim.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 400f))
+        else sigAnim.animateTo(0f, spring(dampingRatio = 1f, stiffness = 650f))
+    }
+    /** The pencil's middle (window px), for the strip to grow out of. */
+    var sigPenX by remember { mutableFloatStateOf(0f) }
     var selBarRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     LaunchedEffect(ink.selection.isEmpty()) { if (ink.selection.isEmpty()) { selColorOpen = false; sigWeightOpen = false } }
     var plusOpen by remember { mutableStateOf(false) }
@@ -1454,6 +1463,8 @@ private fun Reader(
 
         // ---- lasso selection actions: float just above (or below) the selected strokes ----
         var selBarSize by remember { mutableStateOf(IntSize.Zero) }
+        // where the bar was last placed: kept while it fades out after the selection is gone
+        val selBarAt = remember { arrayOf(IntOffset.Zero) }
         AnimatedVisibility(
             visible = ink.active && ink.selection.isNotEmpty() && !ink.moving,
             modifier = Modifier.fillMaxSize(),
@@ -1467,7 +1478,7 @@ private fun Reader(
                 modifier = Modifier
                     .onSizeChanged { selBarSize = it }
                     .offset {
-                        val r = ink.selectionBounds() ?: return@offset IntOffset.Zero
+                        val r = ink.selectionBounds() ?: return@offset selBarAt[0]
                         val p = ink.selection[0].page
                         val z = state.zoom
                         val sx = state.pageW * z / state.ptsW(p)
@@ -1487,15 +1498,28 @@ private fun Reader(
                         val cx = left + (r.left + r.right) / 2 * sx
                         val m = 12.dp.toPx()
                         val x = (cx - bw / 2).coerceIn(m, maxOf(m, size.width - m - bw))
-                        IntOffset(x.roundToInt(), y.roundToInt())
+                        IntOffset(x.roundToInt(), y.roundToInt()).also { selBarAt[0] = it }
                     }
                     // after the offset: where the bar really is on screen
                     .onGloballyPositioned { selBarRect = it.boundsInRoot() },
             ) {
             // a signature's line weight, from the pencil in the bar
-            if (sigWeightOpen && ink.sigSelected) {
-                GlassBox(backdrop, style, Modifier.height(48.dp)) {
-                    SigWeightSlider(style, ink.sigWeight, onChange = ink::previewSigWeight, onEnd = ink::endSigWeight)
+            if ((sigWeightOpen || sigAnim.value > 0.001f) && ink.sigSelected) {
+                var stripLeft by remember { mutableFloatStateOf(0f) }
+                var stripW by remember { mutableFloatStateOf(1f) }
+                val stripUnder = rememberLayerBackdrop()
+                Box(
+                    Modifier
+                        .height(48.dp)
+                        .onGloballyPositioned { stripLeft = it.boundsInRoot().left; stripW = it.size.width.toFloat().coerceAtLeast(1f) }
+                        .morphPanel(
+                            backdrop, style, { sigAnim.value },
+                            TransformOrigin(((sigPenX - stripLeft) / stripW).coerceIn(0f, 1f), 1f),
+                            radius = 24.dp, export = stripUnder,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SigWeightSlider(style, ink.sigWeight, onChange = ink::previewSigWeight, onEnd = ink::endSigWeight, under = stripUnder)
                 }
             }
             ink.roundSelected?.round?.let { q ->
@@ -1548,7 +1572,9 @@ private fun Reader(
                     // inserted text: its words, typeface and weight again
                     ink.textSelected?.let { t -> ToolbarItem(style, Glyphs.Pencil, { textTarget = t; textOpen = true }, width = itemW) }
                     // a signature: its line weight
-                    if (ink.sigSelected) ToolbarItem(style, Glyphs.Pencil, { sigWeightOpen = !sigWeightOpen }, active = sigWeightOpen, width = itemW)
+                    if (ink.sigSelected) Box(Modifier.onGloballyPositioned { sigPenX = it.boundsInRoot().center.x }) {
+                        ToolbarItem(style, Glyphs.Pencil, { sigWeightOpen = !sigWeightOpen }, active = sigWeightOpen, width = itemW)
+                    }
                     ToolbarItem(style, Glyphs.Copy, ink::copySelection, width = itemW)
                     ToolbarItem(style, Glyphs.Trash, ink::deleteSelection, tint = Color(0xFFFF453A), width = itemW)
                 }
@@ -1662,7 +1688,8 @@ private fun Reader(
                 onCancel = { copyAsk = null },
             )
         }
-        Overlay(textOpen, { textOpen = false }) { p ->
+        // closed without "Done": a weight being tried on the page goes back
+        Overlay(textOpen, { textOpen = false; ink.endText(false) }) { p ->
             key(textTarget) {
                 val target = textTarget
                 TextDialog(
@@ -1674,9 +1701,13 @@ private fun Reader(
                         textOpen = false
                         val now = target?.text
                         if (target == null) insertText(t, w)
-                        else if (now != null && (now.text != t || now.weight != w)) ink.editText(target, now.with(t, w))
+                        else if (now != null) {
+                            ink.previewText(target, now.with(t, w))
+                            ink.endText(true)
+                        }
                     },
-                    onCancel = { textOpen = false },
+                    onCancel = { textOpen = false; ink.endText(false) },
+                    onPreview = { w -> target?.text?.let { ink.previewText(target, it.with(it.text, w)) } },
                 )
             }
         }

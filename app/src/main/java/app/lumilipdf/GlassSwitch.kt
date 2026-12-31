@@ -10,13 +10,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -231,7 +236,15 @@ fun GlassSwitch(
  * inside (as the buttons' glass does, but much more), which draws what lies round the track into
  * thick curling bands. [lift] 0..1 grows it out of the pill.
  */
-private fun Modifier.switchLens(backdrop: Backdrop, dark: Boolean, surface: Color, lift: () -> Float): Modifier = drawBackdrop(
+private fun Modifier.switchLens(
+    backdrop: Backdrop,
+    dark: Boolean,
+    surface: Color,
+    /** Its size at rest (lift 0) against its full size: the pill it grows out of. */
+    restX: Float = ThumbW / LensW,
+    restY: Float = ThumbH / LensH,
+    lift: () -> Float,
+): Modifier = drawBackdrop(
     backdrop = backdrop,
     shape = { CapsuleShape },
     effects = {
@@ -269,8 +282,8 @@ private fun Modifier.switchLens(backdrop: Backdrop, dark: Boolean, surface: Colo
     layerBlock = {
         val l = lift()
         alpha = (l * 1.4f).coerceIn(0f, 1f)
-        scaleX = lensScaleX(l)
-        scaleY = lensScaleY(l)
+        scaleX = restX + (1f - restX) * l
+        scaleY = restY + (1f - restY) * l
         compositingStrategy = CompositingStrategy.ModulateAlpha
     },
     onDrawBackdrop = { draw ->
@@ -280,7 +293,7 @@ private fun Modifier.switchLens(backdrop: Backdrop, dark: Boolean, surface: Colo
         val mx = 1f + (MinifyX - 1f) * l
         val my = 1f + (MinifyY - 1f) * l
         // undo the layer's growing, then shrink
-        scale(mx / lensScaleX(l), my / lensScaleY(l), center) { draw() }
+        scale(mx / (restX + (1f - restX) * l), my / (restY + (1f - restY) * l), center) { draw() }
     },
 )
 
@@ -331,8 +344,110 @@ fun Modifier.trackLens(
     },
 )
 
-private fun lensScaleX(l: Float) = ThumbW / LensW + (1f - ThumbW / LensW) * l
-private fun lensScaleY(l: Float) = ThumbH / LensH + (1f - ThumbH / LensH) * l
+/**
+ * Stepless slider with the switch's glass: a [knobFill] knob (white by default; [knobRing] a ring
+ * inside its edge) on the track that [track] draws (given the knob's middle and radius). Pressed,
+ * the knob swells into the switch's clear lens: it grows, the white fades, a soft shadow falls
+ * below it and the track shows through it; let go, it shrinks back. [fraction] 0..1; [onChange]
+ * while the finger is down (a tap moves it there too), [onEnd] once it lifts. [knob]: the
+ * resting knob's diameter. [under]: what holds the slider (a glass panel), for the lens to look
+ * through as well; else [surface] shows round the track.
+ */
+@Composable
+fun GlassSlider(
+    fraction: Float,
+    onChange: (Float) -> Unit,
+    dark: Boolean,
+    modifier: Modifier = Modifier,
+    knob: Dp = 26.dp,
+    knobFill: Color = Color.White,
+    knobRing: Color? = null,
+    onEnd: () -> Unit = {},
+    surface: Color = if (dark) Color(0xFF1C1C1E) else Color.White,
+    under: Backdrop? = null,
+    track: DrawScope.(knobX: Float, knobR: Float) -> Unit,
+) {
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val trackBd = rememberLayerBackdrop()
+    val behind = if (under != null) rememberCombinedBackdrop(under, trackBd) else trackBd
+    /** 0 = the resting knob, 1 = the glass lens. */
+    val lift = remember { Animatable(0f) }
+    val f by rememberUpdatedState(fraction.coerceIn(0f, 1f))
+    val change by rememberUpdatedState(onChange)
+    val end by rememberUpdatedState(onEnd)
+    var widthPx by remember { mutableFloatStateOf(0f) }
+    val r = with(density) { knob.toPx() / 2f }
+    fun knobX() = r + (widthPx - 2 * r).coerceAtLeast(0f) * f
+    Box(
+        modifier
+            .onSizeChanged { widthPx = it.width.toFloat() }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val d = awaitFirstDown()
+                    d.consume()
+                    scope.launch { lift.animateTo(1f, Swell) }
+                    fun set(x: Float) = change(((x - r) / (size.width - 2 * r).coerceAtLeast(1f)).coerceIn(0f, 1f))
+                    set(d.position.x)
+                    while (true) {
+                        val e = awaitPointerEvent()
+                        val ch = e.changes.firstOrNull { it.id == d.id } ?: break
+                        if (!ch.pressed) break
+                        set(ch.position.x)
+                        ch.consume()
+                    }
+                    end()
+                    scope.launch {
+                        delay(60)
+                        lift.animateTo(0f, Settle)
+                    }
+                }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        // the track: what the lens looks at
+        Box(Modifier.matchParentSize().layerBackdrop(trackBd).drawBehind { track(knobX(), r) })
+        // resting knob, fading as the lens swells
+        Box(
+            Modifier
+                .offset { IntOffset((knobX() - r).roundToInt(), 0) }
+                .size(knob)
+                .graphicsLayer {
+                    alpha = (1f - lift.value * 1.6f).coerceIn(0f, 1f)
+                    val k = 1f + 0.3f * lift.value
+                    scaleX = k
+                    scaleY = k
+                    shadowElevation = 2.dp.toPx() * alpha
+                    shape = CapsuleShape
+                    clip = true
+                }
+                .drawBehind {
+                    drawRect(knobFill)
+                    if (knobRing != null) {
+                        val w = 3.dp.toPx()
+                        drawCircle(knobRing, size.minDimension / 2f - w / 2f, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+                    }
+                },
+        )
+        if (lift.value > 0.01f) {
+            // the lens at its full size, centred on the knob (it grows out of it)
+            Box(
+                Modifier
+                    .layout { m, c ->
+                        val d = (knob * KnobLens).roundToPx()
+                        val p = m.measure(Constraints.fixed(d, d))
+                        layout(0, 0) {
+                            p.place((knobX() - d / 2f).roundToInt(), (c.maxHeight / 2f - d / 2f).roundToInt())
+                        }
+                    }
+                    .switchLens(behind, dark, surface, 1f / KnobLens, 1f / KnobLens) { lift.value },
+            )
+        }
+    }
+}
+
+/** The slider's lens against its knob: as much bigger as the switch's against its pill. */
+private const val KnobLens = 1.62f
 
 /** Bright along the top and the bottom, as iOS's; the sides stay dark. */
 private val LensRim = Highlight(

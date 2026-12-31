@@ -413,14 +413,38 @@ class InkSession {
     /** The selection is one inserted text: it can be edited. */
     val textSelected: InkStroke? get() = selection.singleOrNull()?.takeIf { it.text != null }
 
-    /** [s] says [t] from now on (same place, size, turn and colour): one undo step, still selected. */
-    fun editText(s: InkStroke, t: InkText) {
-        val i = strokes.indexOf(s)
+    /** The text mark as it was when its dialog opened, and as it is shown now (see [previewText]). */
+    private var textOrig: InkStroke? = null
+    private var textNow: InkStroke? = null
+
+    /** [s] shows [t] for now (same place, size, turn and colour), still selected; [endText] keeps or undoes it. */
+    fun previewText(s: InkStroke, t: InkText) {
+        if (textOrig !== s) { textOrig = s; textNow = s }
+        val cur = textNow ?: return
+        val i = strokes.indexOf(cur)
         if (i < 0) return
-        val next = s.withText(t)
+        val next = cur.withText(t)
         strokes[i] = next
-        push(InkChange(listOf(s), listOf(next)))
-        selection = listOf(next)
+        textNow = next
+        showText(next)
+    }
+
+    /** The dialog closed: [keep] the text shown (one undo step) or put back what was there. */
+    fun endText(keep: Boolean) {
+        val orig = textOrig ?: return
+        val cur = textNow ?: orig
+        textOrig = null; textNow = null
+        if (cur === orig) return
+        val i = strokes.indexOf(cur)
+        if (i < 0) return
+        val same = cur.text?.text == orig.text?.text && cur.text?.weight == orig.text?.weight
+        if (keep && !same) push(InkChange(listOf(orig), listOf(cur)))
+        else { strokes[i] = orig; showText(orig) }
+    }
+
+    private fun showText(s: InkStroke) {
+        val t = s.text ?: return
+        selection = listOf(s)
         // a turned box keeps its turn, round the new text's middle
         frame = frame?.let { f ->
             val (cx, cy) = t.centre()

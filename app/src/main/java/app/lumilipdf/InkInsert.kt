@@ -58,6 +58,7 @@ import com.kyant.backdrop.backdrops.LayerBackdrop
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 enum class ShapeKind(@androidx.annotation.StringRes val label: Int) {
@@ -101,8 +102,12 @@ fun shapeStrokes(kind: ShapeKind, page: Int, cx: Float, cy: Float, size: Float, 
     }
 }
 
-/** Weights for inserted text (system font; [InkText.font] stays 0, kept for a typeface choice later). */
-val TextWeights = intArrayOf(300, 400, 700)
+/**
+ * Weights for inserted text, stepless (the system font is variable on recent phones; elsewhere the
+ * nearest weight it has). [InkText.font] stays 0, kept for a typeface choice later.
+ */
+const val TextWeightMin = 100
+const val TextWeightMax = 900
 
 /**
  * Inserted text: what it says, its typeface ([font], see [TextFonts]) and [weight], its font size
@@ -345,12 +350,14 @@ fun TextDialog(
     modifier: Modifier,
     onDone: (text: String, weight: Int) -> Unit,
     onCancel: () -> Unit,
+    /** The weight while it is being dragged: the mark on the page shows it too. */
+    onPreview: (weight: Int) -> Unit = {},
 ) {
     var text by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(initial?.text ?: "", androidx.compose.ui.text.TextRange(initial?.text?.length ?: 0))) }
     var weight by remember { mutableIntStateOf(initial?.weight ?: 400) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    // the panel's glass, for the weight switch's lens to look through
+    // the panel's glass, for the slider's lens to look through
     val under = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
     Column(
         modifier
@@ -374,12 +381,27 @@ fun TextDialog(
             textStyle = TextStyle(color = style.content, fontSize = 17.sp, fontWeight = FontWeight(weight)),
             cursorBrush = SolidColor(accentColor(style.dark)),
         )
-        // the same switch as the colour panel's tabs
-        Segmented(
-            style,
-            listOf(stringResource(R.string.weight_light), stringResource(R.string.weight_regular), stringResource(R.string.weight_bold)),
-            TextWeights.indexOf(weight).coerceAtLeast(0), under,
-        ) { weight = TextWeights[it] }
+        // weight, stepless: a thin A at one end, a heavy one at the other
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Txt("A", style.content, size = 16.sp, weight = FontWeight(TextWeightMin))
+            Spacer(Modifier.width(12.dp))
+            GlassSlider(
+                (weight - TextWeightMin) / (TextWeightMax - TextWeightMin).toFloat(),
+                {
+                    val w = (TextWeightMin + it * (TextWeightMax - TextWeightMin)).roundToInt() / 10 * 10
+                    if (w != weight) { weight = w; onPreview(w) }
+                },
+                style.dark,
+                Modifier.weight(1f).height(36.dp),
+                under = under,
+            ) { x, r ->
+                val y = size.height / 2
+                drawLine(style.separator, Offset(r, y), Offset(size.width - r, y), 4.dp.toPx(), StrokeCap.Round)
+                drawLine(accentColor(style.dark), Offset(r, y), Offset(x, y), 4.dp.toPx(), StrokeCap.Round)
+            }
+            Spacer(Modifier.width(12.dp))
+            Txt("A", style.content, size = 16.sp, weight = FontWeight(TextWeightMax))
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DialogButton(stringResource(R.string.cancel), style.content, style.separator, Modifier.weight(1f), onCancel)
             DialogButton(stringResource(if (initial == null) R.string.add else R.string.pages_done), Color.White, accentColor(style.dark), Modifier.weight(1f)) {
@@ -624,48 +646,29 @@ fun RadiusSlider(style: GlassStyle, value: Float, max: Float, onChange: (Float) 
 
 /** A signature's line weight, from 0.4 to 6 points (an even step per doubling). */
 @Composable
-fun SigWeightSlider(style: GlassStyle, value: Float, onChange: (Float) -> Unit, onEnd: () -> Unit) {
+fun SigWeightSlider(style: GlassStyle, value: Float, onChange: (Float) -> Unit, onEnd: () -> Unit, under: com.kyant.backdrop.Backdrop? = null) {
     val lo = 0.4f; val hi = 6f
     val f = (kotlin.math.ln(value.coerceIn(lo, hi) / lo) / kotlin.math.ln(hi / lo))
-    BarSlider(style, stringResource(R.string.line_weight), f, 1f, { onChange(lo * Math.pow((hi / lo).toDouble(), it.toDouble()).toFloat()) }, onEnd)
+    BarSlider(style, stringResource(R.string.line_weight), f, 1f, { onChange(lo * Math.pow((hi / lo).toDouble(), it.toDouble()).toFloat()) }, onEnd, under)
 }
 
 /** A labelled slider for the strip above the selection bar: [value] from 0 to [max]. */
 @Composable
-fun BarSlider(style: GlassStyle, label: String, value: Float, max: Float, onChange: (Float) -> Unit, onEnd: () -> Unit) {
+fun BarSlider(style: GlassStyle, label: String, value: Float, max: Float, onChange: (Float) -> Unit, onEnd: () -> Unit, under: com.kyant.backdrop.Backdrop? = null) {
     Row(Modifier.width(290.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Txt(label, style.content, size = 15.sp, weight = FontWeight.Medium)
         Spacer(Modifier.width(12.dp))
-        Canvas(
-            Modifier
-                .weight(1f)
-                .height(36.dp)
-                .pointerInput(max) {
-                    awaitEachGesture {
-                        val d = awaitFirstDown()
-                        val knob = size.height * 0.36f
-                        fun set(x: Float) = onChange(((x - knob) / (size.width - 2 * knob)).coerceIn(0f, 1f) * max)
-                        set(d.position.x)
-                        d.consume()
-                        while (true) {
-                            val e = awaitPointerEvent()
-                            val ch = e.changes.firstOrNull { it.id == d.id } ?: break
-                            if (!ch.pressed) break
-                            set(ch.position.x)
-                            ch.consume()
-                        }
-                        onEnd()
-                    }
-                },
-        ) {
-            val knob = size.height * 0.36f
+        GlassSlider(
+            if (max > 0f) (value / max).coerceIn(0f, 1f) else 0f,
+            { onChange(it * max) },
+            style.dark,
+            Modifier.weight(1f).height(36.dp),
+            onEnd = onEnd,
+            under = under,
+        ) { x, r ->
             val y = size.height / 2
-            val f = if (max > 0f) (value / max).coerceIn(0f, 1f) else 0f
-            val x = knob + (size.width - 2 * knob) * f
-            drawLine(style.separator, Offset(knob, y), Offset(size.width - knob, y), 4.dp.toPx(), StrokeCap.Round)
-            drawLine(accentColor(style.dark), Offset(knob, y), Offset(x, y), 4.dp.toPx(), StrokeCap.Round)
-            drawCircle(Color.White, knob, Offset(x, y))
-            drawCircle(Color(0x22000000), knob, Offset(x, y), style = Stroke(0.8.dp.toPx()))
+            drawLine(style.separator, Offset(r, y), Offset(size.width - r, y), 4.dp.toPx(), StrokeCap.Round)
+            drawLine(accentColor(style.dark), Offset(r, y), Offset(x, y), 4.dp.toPx(), StrokeCap.Round)
         }
     }
 }
