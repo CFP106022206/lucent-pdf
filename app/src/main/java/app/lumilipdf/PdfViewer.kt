@@ -678,8 +678,6 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.transfor
     val tracker = VelocityTracker()
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
-        // TEMP (scrubber response test): a touch on the scrubber's strip that the pages got instead
-        if (down.position.x > size.width - 52f * density) android.util.Log.d("LumiliScrub", "page got  touch y=%.0f (scrubber hidden or not over it)".format(down.position.y))
         fling.stop()
         fling.catch(state)
         tracker.resetTracking()
@@ -748,10 +746,10 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.transfor
 
 /**
  * A fling or glide [v] px/s running into an end: the speed it goes on past it at, against the
- * spring (signed as the bounce). Boosted (×1.6, to 8000) so a throw carries well past the end, as
+ * spring (signed as the bounce). Boosted (×2, to 10000) so a throw carries well past the end, as
  * iOS's does, the spring itself unchanged (it comes back as quickly).
  */
-private fun hitSpeed(v: Float): Float = -sign(v) * (abs(v) * 1.6f).coerceIn(450f, 8000f)
+private fun hitSpeed(v: Float): Float = -sign(v) * (abs(v) * 2f).coerceIn(450f, 10000f)
 
 /** The spring back, as iOS's (as worked out by others): critically damped, 0.575 s response. */
 private val BounceSpring = androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = 119.4f)
