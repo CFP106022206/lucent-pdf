@@ -49,7 +49,9 @@
     <string name="version">版本 %1$s</string>
     <string name="about_footer">开源许可：Apache-2.0。文件只在本机打开和保存，不会上传。</string>
     <string name="theme_color">主题颜色</string>
-    <string name="theme_footer">用于勾选标记、选中的按钮、按钮文字和文字光标等。浅色的颜色在白色背景上可能不够清楚。</string>
+    <string name="theme_footer">用于勾选标记、选中的按钮、按钮文字和文字光标等。太浅或太深的颜色可由「提升可视度」自动修正。</string>
+    <string name="accent_fix">提升可视度</string>
+    <string name="accent_fix_sub">主题颜色在深色模式下太暗、浅色模式下太浅时，自动调整到看得清</string>
     <string name="restore_default">恢复默认</string>
     <string name="default_value">默认</string>
     <string name="custom">自定义</string>

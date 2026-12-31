@@ -571,6 +571,7 @@ private fun WallpaperGroup(c: Palette, prefs: Prefs, push: (String) -> Unit, ask
                 value = if (themeAccent == 0) stringResource(R.string.default_value) else stringResource(R.string.custom),
                 chevron = true,
             ) { push("theme") },
+            Item(stringResource(R.string.accent_fix), sub = stringResource(R.string.accent_fix_sub), switch = accentFix, onSwitch = { prefs.fixAccent = it }),
         ),
     )
 }
@@ -583,7 +584,8 @@ private fun ThemePage(c: Palette, prefs: Prefs) {
     Spacer(Modifier.height(22.dp))
     ColorPicker(
         style,
-        color = c.blue.toArgb(),
+        // the colour as chosen (not as mended for this screen), so the picker shows what was picked
+        color = if (themeAccent != 0) themeAccent else c.blue.toArgb(),
         mode = mode,
         onMode = { mode = it },
         modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.cell).padding(16.dp),

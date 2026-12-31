@@ -12,9 +12,58 @@ internal var themeAccent by androidx.compose.runtime.mutableIntStateOf(0)
 
 /** The theme colour on a light / dark screen (the system blue is a shade lighter on dark). */
 internal fun accentColor(dark: Boolean): androidx.compose.ui.graphics.Color = when {
-    themeAccent != 0 -> androidx.compose.ui.graphics.Color(themeAccent)
+    themeAccent != 0 -> androidx.compose.ui.graphics.Color(if (accentFix) legibleAccent(themeAccent, dark) else themeAccent)
     dark -> androidx.compose.ui.graphics.Color(0xFF0A84FF)
     else -> androidx.compose.ui.graphics.Color(0xFF007AFF)
+}
+
+/** 设置 → 提升可视度 (on by default): a theme colour too dark on dark screens, or too light on light ones, is mended. */
+internal var accentFix by androidx.compose.runtime.mutableStateOf(true)
+    private set
+
+/**
+ * [argb] lighter (on a dark screen) or darker (on a light one), hue and saturation kept, by just
+ * enough to stand 3 : 1 against the grey of cells and glass there (WCAG's least for controls).
+ * Colours that already do are left as they are (the system blues do, either way).
+ */
+internal fun legibleAccent(argb: Int, dark: Boolean): Int {
+    // relative luminance and contrast ratio as WCAG 2 measures them
+    fun lin(v: Int): Double { val c = v / 255.0; return if (c <= 0.04045) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4) }
+    fun lum(x: Int) = 0.2126 * lin(x shr 16 and 255) + 0.7152 * lin(x shr 8 and 255) + 0.0722 * lin(x and 255)
+    val bgLum = lum(if (dark) 0x2C2C2E else 0xF2F2F7)
+    fun ok(x: Int): Boolean { val l = lum(x); return (maxOf(l, bgLum) + 0.05) / (minOf(l, bgLum) + 0.05) >= 3.0 }
+    val c = argb or (0xFF shl 24)
+    if (ok(c)) return c
+    // to hue / saturation / lightness and back
+    val r = (c shr 16 and 255) / 255f; val g = (c shr 8 and 255) / 255f; val b = (c and 255) / 255f
+    val mx = maxOf(r, g, b); val mn = minOf(r, g, b); val d = mx - mn
+    val l0 = (mx + mn) / 2
+    val sat = if (d == 0f) 0f else d / (1 - kotlin.math.abs(2 * l0 - 1))
+    val hue = when {
+        d == 0f -> 0f
+        mx == r -> 60 * (((g - b) / d) % 6)
+        mx == g -> 60 * ((b - r) / d + 2)
+        else -> 60 * ((r - g) / d + 4)
+    }.let { if (it < 0) it + 360 else it }
+    fun withL(l: Float): Int {
+        val ch = (1 - kotlin.math.abs(2 * l - 1)) * sat
+        val x = ch * (1 - kotlin.math.abs((hue / 60) % 2 - 1))
+        val m = l - ch / 2
+        val (r1, g1, b1) = when ((hue / 60).toInt()) {
+            0 -> Triple(ch, x, 0f); 1 -> Triple(x, ch, 0f); 2 -> Triple(0f, ch, x)
+            3 -> Triple(0f, x, ch); 4 -> Triple(x, 0f, ch); else -> Triple(ch, 0f, x)
+        }
+        fun q(v: Float) = ((v + m) * 255 + 0.5f).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (q(r1) shl 16) or (q(g1) shl 8) or q(b1)
+    }
+    // between the colour (too faint) and white or black (enough): the least change that is enough
+    var lo = l0
+    var hi = if (dark) 1f else 0f
+    repeat(20) {
+        val mid = (lo + hi) / 2
+        if (ok(withL(mid))) hi = mid else lo = mid
+    }
+    return withL(hi)
 }
 
 /** 设置 → 壁纸模糊: the home screen's wallpaper drawn blurred. */
@@ -40,6 +89,7 @@ class Prefs(context: Context) {
         readableGlass = sp.getBoolean("glass_readable", false)
         glassFollowsSystem = sp.getBoolean("glass_follow_system", true)
         themeAccent = sp.getInt("accent", 0)
+        accentFix = sp.getBoolean("accent_fix", true)
         wallBlur = sp.getBoolean("wall_blur", false)
         Stylus.load(context)
         PageGap.load(context)
@@ -59,6 +109,13 @@ class Prefs(context: Context) {
         set(v) {
             themeAccent = v
             sp.edit().putInt("accent", v).apply()
+        }
+
+    var fixAccent: Boolean
+        get() = accentFix
+        set(v) {
+            accentFix = v
+            sp.edit().putBoolean("accent_fix", v).apply()
         }
 
     var blurWallpaper: Boolean
