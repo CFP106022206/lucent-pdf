@@ -550,7 +550,7 @@ class FlingController(private val scope: CoroutineScope) {
      * finger's): they go on at the speed they were moving then (the finger's through the band's
      * slope there) against the spring, and come back, as iOS's do; not a dead stop.
      */
-    fun letGo(state: ViewerState, v: Offset) {
+    fun letGo(state: ViewerState, v: androidx.compose.ui.unit.Velocity) {
         // moving back in: no faster than lets the spring just reach the end (a critically damped
         // one starting faster than ω × how far out it is goes on past the end, onto the other side)
         fun speed(b: Float, raw: Float, h: Float, vf: Float): Float {
