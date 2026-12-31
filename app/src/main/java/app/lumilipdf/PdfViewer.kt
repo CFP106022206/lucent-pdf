@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
@@ -143,6 +144,10 @@ fun PdfViewer(
     var tiles by remember(doc) { mutableStateOf<List<DetailTile>>(emptyList()) }
     var tilesGen by remember(doc) { mutableStateOf(0) }
     val fling = remember { FlingController(scope) }
+    androidx.compose.runtime.DisposableEffect(state, fling) {
+        state.fling = fling
+        onDispose { if (state.fling === fling) state.fling = null }
+    }
     if (sampler != null) {
         sampler.state = state
         sampler.cache = cache
@@ -295,6 +300,7 @@ fun PdfViewer(
                 // marks reaching past their own page (or dragged past it) and the lasso's line: drawn
                 // on the pages they reach too, each page cutting off what is not on it
                 if (ink != null) { ink.liveVersion; ink.xformVersion }
+                painter.accent = accentColor(dark).toArgb()
                 val cross = ink?.crossing().orEmpty()
                 val liveReach = ink?.liveReach() ?: IntRange.EMPTY
                 val movingSel = if (ink != null && ink.moving) ink.selection.toHashSet() else emptySet()
@@ -418,7 +424,7 @@ fun PdfViewer(
                         val box = android.graphics.Path().apply {
                             moveTo(pts[0], pts[1]); lineTo(pts[2], pts[3]); lineTo(pts[4], pts[5]); lineTo(pts[6], pts[7]); close()
                         }
-                        painter.drawDashed(nc, box, 0xFF0A84FF.toInt(), unit)
+                        painter.drawDashed(nc, box, painter.accent, unit)
                         painter.drawRotateHandle(nc, pts[8], pts[9], pts[10], pts[11], unit)
                         for (k in 0 until 4) painter.drawHandle(nc, pts[k * 2], pts[k * 2 + 1], unit)
                         nc.restore()
@@ -610,6 +616,29 @@ class FlingController(private val scope: CoroutineScope) {
         }
     }
 
+    /**
+     * The scrubber let go while moving at [v] px/s: its thumb glides on along the track ([track]
+     * px for the whole document) and slows as a fling would, stopping at either end. [onEnd]: when
+     * it is still (or stopped by a touch).
+     */
+    fun glide(state: ViewerState, v: Float, track: Float, density: Float, onEnd: () -> Unit) {
+        stop()
+        job = scope.launch {
+            try {
+                val decay = splineBasedDecay<Float>(androidx.compose.ui.unit.Density(density))
+                var prev = 0f
+                AnimationState(0f, v).animateDecay(decay) {
+                    val f = state.scrollFraction + (value - prev) / track
+                    prev = value
+                    state.scrollToFraction(f)
+                    if (f <= 0f || f >= 1f) cancelAnimation()
+                }
+            } finally {
+                onEnd()
+            }
+        }
+    }
+
     fun settleZoom(state: ViewerState, focus: Offset) {
         if (state.zoom >= state.minZoom) return
         stop()
@@ -760,6 +789,8 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
         var erasing = ink.tool == InkTool.Eraser
         /** The tool to go back to once the stylus's eraser end or side button has erased. */
         var putBack: InkTool? = null
+        /** When the pages last scrolled for the finger being near the edge (0: not near it). */
+        var edgeAt = 0L
 
         fun scaleOf(p: Int) = state.pageW * state.zoom / state.ptsW(p)
         fun eraseR(p: Int) = ink.width(InkTool.Eraser) * density / 2f / scaleOf(p)
@@ -853,12 +884,17 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
             val event = if (canSnap) withTimeoutOrNull(wait.coerceAtLeast(1L)) { awaitPointerEvent() }
                 else if (edge != 0f) withTimeoutOrNull(16L) { awaitPointerEvent() }
                 else awaitPointerEvent()
-            if (event == null && edge != 0f) {
-                // the finger rests near the edge: the pages scroll under it, the mark stays with it
-                state.transform(lastPos, Offset(0f, edge), 1f)
+            val now = android.os.SystemClock.uptimeMillis()
+            if (edge == 0f) edgeAt = 0L
+            else if (event == null || now - edgeAt >= 16L) {
+                // the finger near the edge, resting or moving: the pages scroll under it (by the
+                // time gone, so evenly however often touches come), the mark stays with it
+                val dt = if (edgeAt == 0L) 16f else (now - edgeAt).coerceIn(1L, 40L).toFloat()
+                edgeAt = now
+                state.transform(lastPos, Offset(0f, edge * dt / 16f), 1f)
                 val pt = pointOf(lastPos)
                 ink.extend(pt.x, pt.y, 1.2f * density / scaleOf(page), eraseR(page))
-                continue
+                if (event == null) continue
             }
             if (event == null) {
                 val pt = toPage(lastPos, page)

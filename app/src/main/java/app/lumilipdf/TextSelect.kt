@@ -323,8 +323,6 @@ class TextSelector(private val doc: PdfDoc, private val scope: CoroutineScope) {
     }
 }
 
-private val SelTint = Color(0xFF0A84FF)
-private val SelFill = Color(0x400A84FF)
 private val LoupeW = 124.dp
 private val LoupeH = 82.dp
 /** From the point being looked at up to the loupe's centre. */
@@ -358,10 +356,12 @@ fun TextSelectionLayer(
     fun DrawScope.paintSelection() {
         val cur = selector.sel ?: return
         val p = cur.page
+        val selTint = accentColor(style.dark) // the theme colour
+        val selFill = selTint.copy(alpha = 0.25f)
         for (r in cur.rects) {
             val a = toScreen(p, r.left, r.top)
             val b = toScreen(p, r.right, r.bottom)
-            drawRect(SelFill, a, Size(b.x - a.x, b.y - a.y))
+            drawRect(selFill, a, Size(b.x - a.x, b.y - a.y))
         }
         val first = cur.rects.first()
         val last = cur.rects.last()
@@ -370,12 +370,12 @@ fun TextSelectionLayer(
         // start: bar on the left edge with the knob on top; end: right edge, knob below
         val sTop = toScreen(p, first.left, first.top)
         val sBot = toScreen(p, first.left, first.bottom)
-        drawRect(SelTint, Offset(sTop.x - w / 2, sTop.y), Size(w, sBot.y - sTop.y))
-        drawCircle(SelTint, dot, Offset(sTop.x, sTop.y - dot + 1f))
+        drawRect(selTint, Offset(sTop.x - w / 2, sTop.y), Size(w, sBot.y - sTop.y))
+        drawCircle(selTint, dot, Offset(sTop.x, sTop.y - dot + 1f))
         val eTop = toScreen(p, last.right, last.top)
         val eBot = toScreen(p, last.right, last.bottom)
-        drawRect(SelTint, Offset(eTop.x - w / 2, eTop.y), Size(w, eBot.y - eTop.y))
-        drawCircle(SelTint, dot, Offset(eBot.x, eBot.y + dot - 1f))
+        drawRect(selTint, Offset(eTop.x - w / 2, eTop.y), Size(w, eBot.y - eTop.y))
+        drawCircle(selTint, dot, Offset(eBot.x, eBot.y + dot - 1f))
     }
 
     // glass loupe shown while a handle is dragged: page under [loupeAt], magnified, above the finger

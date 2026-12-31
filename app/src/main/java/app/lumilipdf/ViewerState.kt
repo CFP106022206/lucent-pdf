@@ -45,6 +45,9 @@ class ViewerState(initialPageCount: Int, firstPageW: Float, firstPageH: Float) {
      */
     var bounce by mutableFloatStateOf(0f)
 
+    /** The pages' fling, set by the PdfViewer showing them: the scrubber stops it and glides with it. */
+    var fling: FlingController? = null
+
     /** The same sideways, past the left (> 0) or the right edge (< 0): only when zoomed in past the screen's width. */
     var bounceX by mutableFloatStateOf(0f)
 

@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -70,6 +71,8 @@ fun BoxScope.Scrubber(
     var visible by remember { mutableStateOf(false) }
     var grabbed by remember { mutableStateOf(false) }
     LaunchedEffect(grabbed) { onGrabbed(grabbed) }
+    /** Counts glides: one ending lets go of the thumb only if no touch has caught it since. */
+    val glides = remember { intArrayOf(0) }
 
     LaunchedEffect(state) {
         var first = true
@@ -120,10 +123,15 @@ fun BoxScope.Scrubber(
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
+                    // a touch stops the pages where they are (a fling going on would move the thumb
+                    // away from the finger and fight the drag); the thumb gliding is caught at once
+                    val gliding = grabbed
+                    glides[0]++
+                    state.fling?.stop()
                     val y0 = thumbY()
-                    val onThumb = down.position.y in (y0 - 36.dp.toPx())..(y0 + thumbH + 36.dp.toPx())
-                    var outcome = if (onThumb) PENDING else NOT_THUMB
-                    if (onThumb) {
+                    val onThumb = gliding || down.position.y in (y0 - 36.dp.toPx())..(y0 + thumbH + 36.dp.toPx())
+                    var outcome = if (gliding) HELD else if (onThumb) PENDING else NOT_THUMB
+                    if (outcome == PENDING) {
                         // Member withTimeoutOrNull of AwaitPointerEventScope.
                         withTimeoutOrNull(HOLD_MS) {
                             while (true) {
@@ -137,28 +145,41 @@ fun BoxScope.Scrubber(
                     when (outcome) {
                         HELD -> {
                             grabbed = true
-                            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            if (!gliding) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                             val startFrac = state.scrollFraction
                             val startY = down.position.y
+                            val tracker = VelocityTracker()
+                            tracker.addPosition(down.uptimeMillis, down.position)
                             while (true) {
                                 val c = awaitPointerEvent().changes.first()
                                 if (!c.pressed) break
                                 c.consume()
+                                tracker.addPosition(c.uptimeMillis, c.position)
                                 state.scrollToFraction(startFrac + (c.position.y - startY) / trackLen())
                             }
-                            grabbed = false
+                            // thrown: the thumb glides on (the page bubble showing till it stops)
+                            val v = tracker.calculateVelocity().y
+                            val f = state.fling
+                            val n = ++glides[0]
+                            if (f != null && kotlin.math.abs(v) > 400f) f.glide(state, v, trackLen(), density.density) { if (glides[0] == n) grabbed = false }
+                            else grabbed = false
                         }
                         UP -> onTap()
                         else -> {
                             // Not a hold: act like the page underneath (scroll, or tap to toggle the bars).
                             var lastPos = down.position
                             var movedAny = outcome == MOVED
+                            val tracker = VelocityTracker()
+                            tracker.addPosition(down.uptimeMillis, down.position)
                             while (true) {
                                 val c = awaitPointerEvent().changes.first()
                                 if (!c.pressed) {
                                     if (!movedAny) onTap()
+                                    // flung as the page would be
+                                    else tracker.calculateVelocity().let { v -> state.fling?.fling(state, -v.x, -v.y, density.density) }
                                     break
                                 }
+                                tracker.addPosition(c.uptimeMillis, c.position)
                                 if (!movedAny && (c.position - down.position).getDistance() <= slop) continue
                                 movedAny = true
                                 val d: Offset = c.position - lastPos

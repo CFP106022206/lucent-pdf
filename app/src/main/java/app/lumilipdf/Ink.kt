@@ -1324,6 +1324,11 @@ class InkPainter {
 
     private val stalk = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF0A84FF.toInt() }
 
+    /** The selection's colour (box, handles, a photo's crop frame): the theme colour. */
+    var accent: Int
+        get() = stalk.color
+        set(c) { stalk.color = c; handleRing.color = c }
+
     /** The turning handle: a short line up from the box's top edge to a knob with a dot. */
     fun drawRotateHandle(canvas: Canvas, fromX: Float, fromY: Float, x: Float, y: Float, unit: Float) {
         stalk.strokeWidth = 1.4f * unit
