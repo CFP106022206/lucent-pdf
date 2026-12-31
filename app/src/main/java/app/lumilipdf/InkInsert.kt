@@ -388,7 +388,7 @@ fun TextDialog(
             GlassSlider(
                 (weight - TextWeightMin) / (TextWeightMax - TextWeightMin).toFloat(),
                 {
-                    val w = (TextWeightMin + it * (TextWeightMax - TextWeightMin)).roundToInt() / 10 * 10
+                    val w = (TextWeightMin + it * (TextWeightMax - TextWeightMin)).roundToInt()
                     if (w != weight) { weight = w; onPreview(w) }
                 },
                 style.dark,
@@ -396,8 +396,8 @@ fun TextDialog(
                 under = under,
             ) { x, r ->
                 val y = size.height / 2
-                drawLine(style.separator, Offset(r, y), Offset(size.width - r, y), 4.dp.toPx(), StrokeCap.Round)
-                drawLine(accentColor(style.dark), Offset(r, y), Offset(x, y), 4.dp.toPx(), StrokeCap.Round)
+                drawLine(style.separator, Offset(r, y), Offset(size.width - r, y), TrackLine.toPx(), StrokeCap.Round)
+                drawLine(accentColor(style.dark), Offset(r, y), Offset(x, y), TrackLine.toPx(), StrokeCap.Round)
             }
             Spacer(Modifier.width(12.dp))
             Txt("A", style.content, size = 16.sp, weight = FontWeight(TextWeightMax))
@@ -667,8 +667,8 @@ fun BarSlider(style: GlassStyle, label: String, value: Float, max: Float, onChan
             under = under,
         ) { x, r ->
             val y = size.height / 2
-            drawLine(style.separator, Offset(r, y), Offset(size.width - r, y), 4.dp.toPx(), StrokeCap.Round)
-            drawLine(accentColor(style.dark), Offset(r, y), Offset(x, y), 4.dp.toPx(), StrokeCap.Round)
+            drawLine(style.separator, Offset(r, y), Offset(size.width - r, y), TrackLine.toPx(), StrokeCap.Round)
+            drawLine(accentColor(style.dark), Offset(r, y), Offset(x, y), TrackLine.toPx(), StrokeCap.Round)
         }
     }
 }

@@ -378,7 +378,9 @@ fun GlassSlider(
     val end by rememberUpdatedState(onEnd)
     var widthPx by remember { mutableFloatStateOf(0f) }
     val r = with(density) { ThumbW.toPx() / 2f }
-    fun knobX() = r + (widthPx - 2 * r).coerceAtLeast(0f) * f
+    /** Where the finger has the knob while dragging: it follows the finger, not the (rounded) value. */
+    var held by remember { mutableFloatStateOf(-1f) }
+    fun knobX() = r + (widthPx - 2 * r).coerceAtLeast(0f) * (if (held >= 0f) held else f)
     Box(
         modifier
             .onSizeChanged { widthPx = it.width.toFloat() }
@@ -387,7 +389,11 @@ fun GlassSlider(
                     val d = awaitFirstDown()
                     d.consume()
                     scope.launch { lift.animateTo(1f, Swell) }
-                    fun set(x: Float) = change(((x - r) / (size.width - 2 * r).coerceAtLeast(1f)).coerceIn(0f, 1f))
+                    fun set(x: Float) {
+                        val v = ((x - r) / (size.width - 2 * r).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        held = v
+                        change(v)
+                    }
                     set(d.position.x)
                     while (true) {
                         val e = awaitPointerEvent()
@@ -396,6 +402,7 @@ fun GlassSlider(
                         set(ch.position.x)
                         ch.consume()
                     }
+                    held = -1f
                     end()
                     scope.launch {
                         delay(60)
@@ -511,6 +518,8 @@ half4 main(float2 coord) {
 private val TrackW = 63.dp
 private val TrackH = 28.dp
 private val Pad = 2.dp
+/** How thick the line is that a GlassSlider runs along (the blue fill and the grey rest). */
+val TrackLine = 6.dp
 private val ThumbW = 37.dp
 private val ThumbH = 24.dp
 /** The lens: standing out of the track above and below. */

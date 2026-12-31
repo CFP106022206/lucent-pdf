@@ -476,15 +476,15 @@ private fun WidthSlider(style: GlassStyle, tool: InkTool, value: Float, dot: Col
             frac(value),
             { f ->
                 val w = width(f)
-                onChange(if (w < 2f) (w * 20).roundToInt() / 20f else (w * 4).roundToInt() / 4f)
+                onChange((w * 100).roundToInt() / 100f)
             },
             style.dark,
             Modifier.weight(1f).height(36.dp),
             under = under,
         ) { x, r ->
             val y = size.height / 2
-            drawLine(style.separator, Offset(r, y), Offset(size.width - r, y), 4.dp.toPx(), StrokeCap.Round)
-            drawLine(Color(0xFF0A84FF), Offset(r, y), Offset(x, y), 4.dp.toPx(), StrokeCap.Round)
+            drawLine(style.separator, Offset(r, y), Offset(size.width - r, y), TrackLine.toPx(), StrokeCap.Round)
+            drawLine(Color(0xFF0A84FF), Offset(r, y), Offset(x, y), TrackLine.toPx(), StrokeCap.Round)
         }
         Spacer(Modifier.width(8.dp))
         Txt(
