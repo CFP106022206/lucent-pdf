@@ -89,7 +89,7 @@ fun BoxScope.Scrubber(
     }
 
     val alpha by animateFloatAsState(if (visible || grabbed) 1f else 0f, tween(if (visible) 120 else 350), label = "scrubAlpha")
-    val thumbW by animateDpAsState(if (grabbed) 9.dp else if (touched) 6.5.dp else 4.5.dp, spring(0.6f, 1500f), label = "thumbW")
+    val thumbW by animateDpAsState(if (grabbed || touched) 9.dp else 4.5.dp, spring(0.6f, 1500f), label = "thumbW")
     if (alpha == 0f && !visible) return
 
     val edge = with(density) { 6.dp.toPx() }
