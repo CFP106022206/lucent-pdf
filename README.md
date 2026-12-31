@@ -67,14 +67,16 @@ Everything below follows from that:
 
 ## Download
 
-Download the APK from [Releases](../../releases):
+Tap a file name to download the latest version:
 
 | File | For | Text recognition (OCR) |
 | --- | --- | --- |
-| `LumiliPDF-N.apk` | Phones with Google Play services | Google Play services downloads the recognition model once after installing; the APK is about 4 MB |
-| `LumiliPDF-N-full.apk` | Phones without Google services | The recognition model is inside the APK, about 17 MB |
+| [**LumiliPDF.apk**](https://github.com/CFP106022206/lumili-pdf/releases/latest/download/LumiliPDF.apk) | Phones with Google Play services | Google Play services downloads the recognition model once after installing; the APK is about 4 MB |
+| [**LumiliPDF-full.apk**](https://github.com/CFP106022206/lumili-pdf/releases/latest/download/LumiliPDF-full.apk) | Phones without Google services | The recognition model is inside the APK, about 17 MB |
 
 Either one can be installed over the other, and your data stays.
+
+What's new in each version: [Changelog](CHANGELOG.md)
 
 **Requires Android 15 or later.** Tested on HyperOS 4 (Android 17). It installs on Android 15 and 16, but hasn't been tested on a real device there yet.
 
@@ -84,7 +86,7 @@ Either one can be installed over the other, and your data stays.
 
 - Tap the page: hide or show all buttons, together with the status bar and the navigation bar (full screen)
 - Continuous vertical scrolling, pinch to zoom (up to 8×), double-tap to zoom in or back
-- A draggable scrollbar: it appears on the right while scrolling. Hold it for a moment and it buzzes to say it is grabbed; drag to jump anywhere, with the page number beside it
+- A draggable scrollbar: it appears on the right while scrolling. Hold it for a moment and it buzzes to say it is grabbed; drag to jump anywhere, with the page number beside it. Let go while moving and it glides on
 - Dark background: in the … menu, tap “Background: Light” to switch to dark. Page brightness is inverted but colours are kept, the background turns dark grey, easy on the eyes at night. Each file remembers its own background, and its thumbnail on the home screen shows it. Pages that are already dark stay as they are. Only the page changes, not the system
 - Remembers where you stopped in each file
 
@@ -103,6 +105,7 @@ Either one can be installed over the other, and your data stays.
   - Colour: tap the colour ring for the palette: presets (30 colours), spectrum and RGB sliders, or type a value (such as `#FF3B30`)
   - Each pen remembers its own colour and width
 - **Clean shapes**: after drawing, keep holding and the stroke turns into a clean line, circle, ellipse, triangle, rectangle or square, still adjustable afterwards
+- **Writing across pages**: a line written past the bottom of a page carries on into the next one
 - **Eraser**: whole strokes or just parts, showing what it covers while held
 - **Lasso**: circle markup to move it, scale it from a corner (proportions can be locked), recolour, copy or delete it, or drag it to another page: crossing the edge between two pages, the part past it shows on the next one, and the pages scroll when you drag near the top or bottom of the screen. Rounded rectangles have an adjustable corner radius
 - **+ menu**:
@@ -136,6 +139,7 @@ Either one can be installed over the other, and your data stays.
 - Hold a file: info, rename, duplicate, remove from the list, delete the file
 - Default PDF reader: while Lumili PDF isn't the default, a bar at the top of the home screen says so. Tap it and pick Lumili PDF → “Always” in the system's “Open with”; if another app is the default, a tap takes you to its settings to clear it. The bar goes away once it's done
 - A wallpaper of your own behind it
+- **Theme colour** (Settings): the colour of check marks, chosen buttons and the text cursor. “Boost Visibility” lightens a colour too dark for dark mode, or darkens one too light for light mode
 
 ## Languages
 

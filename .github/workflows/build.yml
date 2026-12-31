@@ -96,4 +96,17 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.apk --title "$GITHUB_REF_NAME" --generate-notes
+        run: |
+          # fixed names, so the README's links to releases/latest/download/ always find them
+          mkdir -p release
+          cp "dist/LumiliPDF-${GITHUB_RUN_NUMBER}.apk" release/LumiliPDF.apk
+          cp "dist/LumiliPDF-${GITHUB_RUN_NUMBER}-full.apk" release/LumiliPDF-full.apk
+          mb() { awk -v b="$(stat -c %s "$1")" 'BEGIN { printf "%.1f", b / 1048576 }'; }
+          V="${GITHUB_REF_NAME#v}"
+          # the page: download links in three languages, what changed is in CHANGELOG (heading "## 0.3.0" -> #030)
+          sed -e "s|{TAG}|$GITHUB_REF_NAME|g" -e "s|{ANCHOR}|${V//./}|g" \
+              -e "s|{SIZE}|$(mb release/LumiliPDF.apk)|g" -e "s|{SIZE_FULL}|$(mb release/LumiliPDF-full.apk)|g" \
+              .github/release-body.md > release/body.md
+          cat release/body.md
+          gh release create "$GITHUB_REF_NAME" release/LumiliPDF.apk release/LumiliPDF-full.apk \
+            --title "流璃PDF $V · Lumili PDF $V" --notes-file release/body.md
