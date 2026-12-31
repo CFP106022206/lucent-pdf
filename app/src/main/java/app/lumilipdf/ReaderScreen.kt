@@ -343,6 +343,8 @@ private fun Reader(
     var widthOpen by remember { mutableStateOf(false) }
     /** Colour picker for the selected marks (from the selection bar). */
     var selColorOpen by remember { mutableStateOf(false) }
+    /** The line-weight strip over the selection bar, for a selected signature. */
+    var sigWeightOpen by remember { mutableStateOf(false) }
     var selBarRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     LaunchedEffect(ink.selection.isEmpty()) { if (ink.selection.isEmpty()) { selColorOpen = false; sigWeightOpen = false } }
     var plusOpen by remember { mutableStateOf(false) }
@@ -353,8 +355,6 @@ private fun Reader(
     var textOpen by remember { mutableStateOf(false) }
     /** The text mark being edited (from the selection bar's pencil); null: adding new text. */
     var textTarget by remember { mutableStateOf<InkStroke?>(null) }
-    /** The line-weight strip over the selection bar, for a selected signature. */
-    var sigWeightOpen by remember { mutableStateOf(false) }
     var shapeOpen by remember { mutableStateOf(false) }
     var sigPopOpen by remember { mutableStateOf(false) }
     var sigManageOpen by remember { mutableStateOf(false) }
