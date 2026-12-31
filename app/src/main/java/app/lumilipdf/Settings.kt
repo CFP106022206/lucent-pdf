@@ -397,7 +397,7 @@ private fun Cell(c: Palette, it: Item, first: Boolean) {
                 Box(
                     Modifier.size(30.dp).clip(iconShape(30.dp)).background(it.tile ?: c.blue),
                     contentAlignment = Alignment.Center,
-                ) { Glyph(it.icon, Color.White, size = 19.dp) }
+                ) { Glyph(it.icon, onColor(it.tile ?: c.blue), size = 19.dp) }
                 Spacer(Modifier.width(14.dp))
             }
             Column(Modifier.weight(1f)) {

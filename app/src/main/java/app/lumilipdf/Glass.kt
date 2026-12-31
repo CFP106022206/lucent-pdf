@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.isSpecified
@@ -72,11 +73,13 @@ data class GlassStyle(
     /** What the glass sits over: the page's colour (dark glass can sit over white pages, see ReaderScreen). */
     val behind: Color = if (dark) Color(0xFF161618) else Color.White,
 ) {
-    /** What this glass looks like: its tint over [behind]. */
-    private val looks: Color get() = tint.compositeOver(behind)
 
-    /** The theme colour for things on this glass, mended (设置 › 提升可视度) for how the glass looks. */
-    val accent: Color get() = mendAccent(rawAccent(dark), looks)
+    /**
+     * The theme colour for things on this glass, mended (设置 › 提升可视度) for the glass's own tone
+     * (its tint over a dark or white page): on dark glass only ever lighter, on light only darker,
+     * as its text is white / black whatever page shows through.
+     */
+    val accent: Color get() = mendAccent(rawAccent(dark), tint.compositeOver(if (dark) Color(0xFF161618) else Color.White), if (dark) 1 else -1)
 
     /** The theme colour for things on the page behind the glass (text selection). */
     val pageAccent: Color get() = mendAccent(rawAccent(dark), behind)
@@ -747,15 +750,23 @@ fun StatusBarGlass(backdrop: LayerBackdrop, tint: Color, visible: Boolean, modif
 }
 
 /** [argb] mended for [bg] when 提升可视度 is on (see [legibleOn]); as it is when off. */
-internal fun mendAccent(argb: Int, bg: Color): Color =
-    Color(if (accentMending()) legibleOn(argb, bg.toArgb()) else argb)
+internal fun mendAccent(argb: Int, bg: Color, way: Int = 0): Color =
+    Color(if (accentMending()) legibleOn(argb, bg.toArgb(), way) else argb)
+
+/**
+ * White or black for a glyph on [bg]: white as iOS keeps it (on orange, green, mid blues…), black
+ * only on a really light colour (yellow, a pale theme colour), where white would hardly show.
+ */
+internal fun onColor(bg: Color): Color = if (bg.luminance() > 0.5f) Color.Black else Color.White
 
 /**
  * [argb] made lighter or darker, hue and saturation kept, by just enough to stand 3 : 1 against
  * [bg] (WCAG's least for controls); whichever way needs the smaller change, or if neither gets
- * there, whichever gets furthest. Colours that already do are left as they are.
+ * there, whichever gets furthest. Colours that already do are left as they are. [way] 1 / −1:
+ * only lighter / only darker (on dark / light glass: the way its own white / black text stands out
+ * from it, whatever page is behind).
  */
-internal fun legibleOn(argb: Int, bg: Int): Int {
+internal fun legibleOn(argb: Int, bg: Int, way: Int = 0): Int {
     // relative luminance and contrast ratio as WCAG 2 measures them
     fun lin(v: Int): Double { val c = v / 255.0; return if (c <= 0.04045) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4) }
     fun lum(x: Int) = 0.2126 * lin(x shr 16 and 255) + 0.7152 * lin(x shr 8 and 255) + 0.0722 * lin(x and 255)
@@ -799,6 +810,8 @@ internal fun legibleOn(argb: Int, bg: Int): Int {
     val up = toward(1f); val down = toward(0f)
     val upOk = ratio(withL(up)) >= 3.0; val downOk = ratio(withL(down)) >= 3.0
     val l = when {
+        way > 0 -> up
+        way < 0 -> down
         upOk && downOk -> if (up - l0 <= l0 - down) up else down
         upOk -> up
         downOk -> down
