@@ -116,7 +116,7 @@ fun BoxScope.Scrubber(
         Modifier
             .align(Alignment.TopEnd)
             .fillMaxHeight()
-            .width(44.dp)
+            .width(52.dp)
             .alpha(alpha)
             .pointerInput(state) {
                 val slop = viewConfiguration.touchSlop
@@ -129,7 +129,7 @@ fun BoxScope.Scrubber(
                     glides[0]++
                     state.fling?.stop()
                     val y0 = thumbY()
-                    val onThumb = gliding || down.position.y in (y0 - 36.dp.toPx())..(y0 + thumbH + 36.dp.toPx())
+                    val onThumb = gliding || down.position.y in (y0 - 44.dp.toPx())..(y0 + thumbH + 44.dp.toPx())
                     var outcome = if (gliding) HELD else if (onThumb) PENDING else NOT_THUMB
                     if (outcome == PENDING) {
                         // Member withTimeoutOrNull of AwaitPointerEventScope.
@@ -137,7 +137,8 @@ fun BoxScope.Scrubber(
                             while (true) {
                                 val c = awaitPointerEvent().changes.first()
                                 if (!c.pressed) { outcome = UP; break }
-                                if ((c.position - down.position).getDistance() > slop) { outcome = MOVED; break }
+                                // a finger held still still wobbles a little: twice the slop before it counts as a drag
+                                if ((c.position - down.position).getDistance() > slop * 2) { outcome = MOVED; break }
                             }
                         }
                         if (outcome == PENDING) outcome = HELD

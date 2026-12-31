@@ -811,8 +811,11 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
             return Offset((pos.x - left) / (state.pageW * z / state.ptsW(p)), (pos.y - top) / (state.heights[p] * z / state.ptsH(p)))
         }
 
-        /** Points of [page] for the finger at [pos]: free while dragging a selection or drawing the lasso. */
-        fun pointOf(pos: Offset) = if (ink.moving || (ink.tool == InkTool.Lasso && !erasing)) toPageFree(pos, page) else toPage(pos, page)
+        /**
+         * Points of [page] for the finger at [pos]: free of the page (a line written on over its edge
+         * goes on into the next page, not along the edge), except the eraser's, held to the page.
+         */
+        fun pointOf(pos: Offset) = if (erasing && !ink.moving) toPage(pos, page) else toPageFree(pos, page)
 
         /**
          * Dragging a selection or drawing the lasso near the top or bottom of the screen scrolls
@@ -897,7 +900,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
                 if (event == null) continue
             }
             if (event == null) {
-                val pt = toPage(lastPos, page)
+                val pt = pointOf(lastPos)
                 if (ink.liveLength() * scaleOf(page) > 18f * density && ink.snap(pt.x, pt.y)) {
                     onSnap()
                 } else {
