@@ -82,7 +82,7 @@
     <string name="reading">Reading</string>
     <!-- 检查更新 -->
     <string name="update_auto">Check for Updates Automatically</string>
-    <string name="update_auto_sub">You\'re told about a new version; nothing downloads by itself</string>
+    <string name="update_auto_sub">Only tells you about new versions; doesn\'t download</string>
     <string name="version_code">Version %1$s (%2$d)</string>
     <string name="update_checking">Checking…</string>
     <string name="update_latest">Up to Date</string>

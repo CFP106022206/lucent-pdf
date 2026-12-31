@@ -94,6 +94,8 @@ private class Item(
     val value: String? = null,
     /** The value's colour (secondary when null): the theme's blue for something to tap. */
     val valueColor: Color? = null,
+    /** The value a size smaller (a status, as 有新版本！). */
+    val valueSmall: Boolean = false,
     val sub: String? = null,
     val color: Color? = null,
     val chevron: Boolean = false,
@@ -413,7 +415,7 @@ private fun Cell(c: Palette, it: Item, first: Boolean) {
                 BasicText(
                     it.value,
                     Modifier.padding(start = 10.dp).widthIn(max = 200.dp),
-                    style = TextStyle(color = it.valueColor ?: c.secondary, fontSize = 17.sp),
+                    style = TextStyle(color = it.valueColor ?: c.secondary, fontSize = if (it.valueSmall) 15.sp else 17.sp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -770,6 +772,7 @@ private fun UpdateGroup(c: Palette, ask: (SettingsAsk) -> Unit) {
                 sub = stringResource(R.string.version_code, name, code),
                 value = status,
                 valueColor = if (toTap) c.blue else null,
+                valueSmall = true,
                 onClick = {
                     when {
                         Updater.ready -> (context as? android.app.Activity)?.let { Updater.install(it) }
