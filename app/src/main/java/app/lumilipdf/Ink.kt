@@ -419,6 +419,10 @@ class InkSession {
     private var anchorY = 0f
     private var cornerX = 0f
     private var cornerY = 0f
+    /** The box's half sides when the drag began, and the smallest side it may be scaled down to (points). */
+    private var startHw = 0f
+    private var startHh = 0f
+    private var minSide = 0f
     private var gestureRemoved = ArrayList<InkStroke>()
     private var gestureAdded = ArrayList<InkStroke>()
 
@@ -654,12 +658,22 @@ class InkSession {
                     xformVersion++
                     return
                 }
-                // corners clockwise from the box's own top left; the opposite one stays put
+                // corners clockwise from the box's own top left; the opposite one stays put. On a
+                // small box the corners' reach overlaps: the nearest one is taken, and the middle
+                // (moving) wins where the finger is nearer to it than to any corner.
                 val c = f.corners(0f)
-                val grab = (0 until 4).indexOfFirst { k -> hypot(x - c[k * 2], y - c[k * 2 + 1]) <= touchR }
+                var grab = -1
+                var near = touchR
+                for (k in 0 until 4) {
+                    val dk = hypot(x - c[k * 2], y - c[k * 2 + 1])
+                    if (dk <= near) { near = dk; grab = k }
+                }
+                if (grab >= 0 && hypot(x - f.cx, y - f.cy) < near) grab = -1
                 val (lx, ly) = f.toLocal(x, y)
                 val inside = kotlin.math.abs(lx) <= f.hw + touchR / 2 && kotlin.math.abs(ly) <= f.hh + touchR / 2
                 if (grab >= 0 || inside) {
+                    startHw = f.hw; startHh = f.hh
+                    minSide = MinSelSide * dp
                     moving = true
                     moveX = x; moveY = y
                     if (grab >= 0) {
@@ -715,7 +729,8 @@ class InkSession {
                 val ex = cornerX - anchorX
                 val ey = cornerY - anchorY
                 val l2 = ex * ex + ey * ey
-                val k = if (l2 < 0.25f) 1f else (((x - anchorX) * ex + (y - anchorY) * ey) / l2).coerceAtLeast(0.1f)
+                val k = if (l2 < 0.25f) 1f else (((x - anchorX) * ex + (y - anchorY) * ey) / l2)
+                    .coerceAtLeast(floorOf(kotlin.math.max(startHw, startHh)))
                 dragKx = k; dragKy = k
                 xform.setScale(k, k, anchorX, anchorY)
             } else {
@@ -724,9 +739,9 @@ class InkSession {
                 val cs = kotlin.math.cos(r).toFloat(); val sn = kotlin.math.sin(r).toFloat()
                 fun lx(px: Float, py: Float) = (px - anchorX) * cs - (py - anchorY) * sn
                 fun ly(px: Float, py: Float) = (px - anchorX) * sn + (py - anchorY) * cs
-                fun k(cur: Float, c: Float) = if (kotlin.math.abs(c) < 0.5f) 1f else (cur / c).coerceAtLeast(0.1f)
-                dragKx = k(lx(x, y), lx(cornerX, cornerY))
-                dragKy = k(ly(x, y), ly(cornerX, cornerY))
+                fun k(cur: Float, c: Float, half: Float) = if (kotlin.math.abs(c) < 0.5f) 1f else (cur / c).coerceAtLeast(floorOf(half))
+                dragKx = k(lx(x, y), lx(cornerX, cornerY), startHw)
+                dragKy = k(ly(x, y), ly(cornerX, cornerY), startHh)
                 xform.setRotate(-frameAngle, anchorX, anchorY)
                 xform.postScale(dragKx, dragKy, anchorX, anchorY)
                 xform.postRotate(frameAngle, anchorX, anchorY)
@@ -781,6 +796,12 @@ class InkSession {
         cropLive = c
         cropVersion++
     }
+
+    /**
+     * The least scale for a side [half] long (half its length): down to [minSide], no further; a
+     * side already shorter (a thin line's height) is not made shorter still.
+     */
+    private fun floorOf(half: Float): Float = if (2 * half <= minSide) 1f else minSide / (2 * half)
 
     /** Length of the live stroke so far, in points. */
     fun liveLength(): Float {
@@ -1171,6 +1192,12 @@ fun photoFrame(q: FloatArray): SelFrame? {
     val angle = Math.toDegrees(kotlin.math.atan2(uy, ux).toDouble()).toFloat()
     return SelFrame((q[0] + q[4]) / 2, (q[1] + q[5]) / 2, lu / 2 + 1f, lv / 2 + 1f, angle)
 }
+
+/**
+ * A selection is scaled down to no less than this many dp a side (at the zoom it is dragged at):
+ * its corner handles stay apart enough to grab each one. Zoomed in it can be made smaller.
+ */
+private const val MinSelSide = 28f
 
 /** The turning handle's distance from the selection box, in dp. */
 const val RotateGap = 26f
