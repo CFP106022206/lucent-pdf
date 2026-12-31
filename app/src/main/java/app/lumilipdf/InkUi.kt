@@ -877,10 +877,25 @@ fun ColorSpectrum(color: Int, modifier: Modifier = Modifier, onPick: (Int) -> Un
         val hsv = if (xx < 0.5f) floatArrayOf(h, xx * 2f, 1f) else floatArrayOf(h, 1f, 1f - (xx - 0.5f) * 2f)
         return android.graphics.Color.HSVToColor(hsv)
     }
-    // where the current colour sits (so the marker shows it even when it came from elsewhere)
+    // Where the current colour sits (so the marker shows it even when it came from elsewhere). The
+    // spectrum holds only colours of white and a hue, or a hue and black: one with both in it (a
+    // preset such as 5E5CE6) is not on it, so the marker goes where along its hue's row the
+    // colour is nearest to it.
     val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(color, it) }
-    val fx = if (hsv[2] >= 0.995f) hsv[1] / 2f else 0.5f + (1f - hsv[2]) / 2f
     val fy = hsv[0] / 360f
+    val fx = remember(color) {
+        val cr = (color shr 16) and 0xFF; val cg = (color shr 8) and 0xFF; val cb = color and 0xFF
+        var best = 0.5f
+        var bestD = Int.MAX_VALUE
+        for (i in 0..400) {
+            val x = i / 400f
+            val c = at(x, fy)
+            val dr = ((c shr 16) and 0xFF) - cr; val dg = ((c shr 8) and 0xFF) - cg; val db = (c and 0xFF) - cb
+            val d = dr * dr + dg * dg + db * db
+            if (d < bestD) { bestD = d; best = x }
+        }
+        best
+    }
     Canvas(
         modifier
             .clip(com.kyant.shapes.RoundedRectangle(16.dp))
