@@ -137,15 +137,18 @@ fun PdfViewer(
     val view = androidx.compose.ui.platform.LocalView.current
     val painter = remember { InkPainter() }
     /** [st] being dragged by [m]: a line drawn at its own width however it is scaled (see InkStroke.keepsWidth). */
+    // A line moved or scaled: its points are moved (the canvas is not scaled), so it keeps its
+    // width exactly while dragged, however unevenly the box is stretched, as it does once let go.
+    val movedPath = remember { android.graphics.Path() }
     fun drawMoving(nc: android.graphics.Canvas, st: InkStroke, m: android.graphics.Matrix) {
+        if (st.keepsWidth) {
+            st.path.transform(m, movedPath)
+            painter.draw(nc, movedPath, st.tool, st.color, st.width, dark, st.fill)
+            return
+        }
         nc.save()
         nc.concat(m)
-        if (st.keepsWidth) {
-            val v = FloatArray(9).also { m.getValues(it) }
-            val k = kotlin.math.sqrt(kotlin.math.abs(v[android.graphics.Matrix.MSCALE_X] * v[android.graphics.Matrix.MSCALE_Y] -
-                v[android.graphics.Matrix.MSKEW_X] * v[android.graphics.Matrix.MSKEW_Y])).coerceAtLeast(1e-3f)
-            painter.draw(nc, st.path, st.tool, st.color, st.width / k, dark, st.fill)
-        } else painter.draw(nc, st, dark)
+        painter.draw(nc, st, dark)
         nc.restore()
     }
     // Render generation of each cached page bitmap (see PdfDoc.editGen).
