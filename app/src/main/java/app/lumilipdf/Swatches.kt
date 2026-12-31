@@ -33,6 +33,16 @@ object Swatches {
         }
     }
 
+    /** Any slot changed from the built-in colours. */
+    val changed: Boolean get() = colors.toList() != InkSwatches
+
+    /** The built-in colours back in every slot. */
+    fun reset() {
+        colors.clear()
+        colors.addAll(InkSwatches)
+        sp?.edit()?.remove("swatches")?.apply()
+    }
+
     /** Slot [i] gets [color]. */
     fun set(i: Int, color: Int) {
         if (i !in colors.indices) return

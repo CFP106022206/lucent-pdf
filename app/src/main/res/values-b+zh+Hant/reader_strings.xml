@@ -135,6 +135,7 @@
     <string name="color_presets">預設</string>
     <string name="color_spectrum">光譜</string>
     <string name="color_saturation">飽和度</string>
+    <string name="color_reset_presets">恢復預設顏色</string>
     <string name="color_sliders">滑桿</string>
     <string name="color_red">紅色</string>
     <string name="color_green">綠色</string>

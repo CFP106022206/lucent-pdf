@@ -503,6 +503,14 @@ fun ColorPicker(
                             }
                         }
                     }
+                    // only once a slot has a colour of the user's: the built-in ones back
+                    if (Swatches.changed) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Txt(
+                            stringResource(R.string.color_reset_presets), style.accent,
+                            Modifier.pointerInput(Unit) { detectTapGestures { Swatches.placing = null; Swatches.reset() } },
+                            size = 13.sp,
+                        )
+                    }
                 }
             }
         }
