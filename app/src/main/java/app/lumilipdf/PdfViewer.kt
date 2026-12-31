@@ -635,7 +635,9 @@ class FlingController(private val scope: CoroutineScope) {
         stop()
         job = scope.launch {
             try {
-                val decay = splineBasedDecay<Float>(androidx.compose.ui.unit.Density(density))
+                // As iOS (decelerationRate .normal, 0.998 a ms: speed falls to e^-2 a second, a long
+                // soft tail); Compose's exponential decay is e^(-4.2 × multiplier) a second.
+                val decay = androidx.compose.animation.core.exponentialDecay<Float>(frictionMultiplier = 2f / 4.2f)
                 var prev = 0f
                 AnimationState(0f, v).animateDecay(decay) {
                     val f = state.scrollFraction + (value - prev) / track
