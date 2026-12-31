@@ -545,6 +545,25 @@ class FlingController(private val scope: CoroutineScope) {
         state.bounceX = band(rawX, state.viewportW)
     }
 
+    /**
+     * The finger lifts while the pages are past an end (or a side) moving at [v] px/s (the
+     * finger's): they go on at the speed they were moving then (the finger's through the band's
+     * slope there) against the spring, and come back, as iOS's do; not a dead stop.
+     */
+    fun letGo(state: ViewerState, v: Offset) {
+        // moving back in: no faster than lets the spring just reach the end (a critically damped
+        // one starting faster than ω × how far out it is goes on past the end, onto the other side)
+        fun speed(b: Float, raw: Float, h: Float, vf: Float): Float {
+            if (b == 0f) return 0f
+            val sv = vf * bandSlope(raw, h)
+            return if (sign(sv) == sign(b)) sv else sign(sv) * abs(sv).coerceAtMost(BounceOmega * abs(b))
+        }
+        val vy = speed(state.bounce, raw, state.viewportH, v.y)
+        val vx = speed(state.bounceX, rawX, state.viewportW, v.x)
+        release(state, vy)
+        releaseX(state, vx)
+    }
+
     /** Sideways as [release]. */
     fun releaseX(state: ViewerState, velocity: Float = 0f) {
         rawX = 0f
@@ -730,9 +749,8 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.transfor
                 fling.settleZoom(state, lastCentroid)
                 fling.release(state)
             } else if (state.bounce != 0f || state.bounceX != 0f) {
-                // let go past an end: straight back, no fling (as iOS)
-                fling.release(state)
-                fling.releaseX(state)
+                // let go past an end: on at the speed it moved, then back (as iOS)
+                fling.letGo(state, tracker.calculateVelocity())
             } else {
                 val v = tracker.calculateVelocity()
                 fling.fling(state, -v.x, -v.y, density)
@@ -754,9 +772,19 @@ private fun hitSpeed(v: Float): Float = -sign(v) * (abs(v) * 2f).coerceIn(450f, 
 /** The spring back, as iOS's (as worked out by others): critically damped, 0.575 s response. */
 private val BounceSpring = androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = 119.4f)
 
+/** [BounceSpring]'s ω, 1/s (√stiffness). */
+private const val BounceOmega = 10.93f
+
 private fun band(d: Float, h: Float): Float {
     val hh = h.coerceAtLeast(1f)
     return kotlin.math.sign(d) * (1f - 1f / (abs(d) * 0.55f / hh + 1f)) * hh
+}
+
+/** How far the band moves for a px more of pull at [d] px pulled ([band]'s slope): 0.55 at first, less as it stretches. */
+private fun bandSlope(d: Float, h: Float): Float {
+    val hh = h.coerceAtLeast(1f)
+    val q = abs(d) * 0.55f / hh + 1f
+    return 0.55f / (q * q)
 }
 
 private fun unband(s: Float, h: Float): Float {
