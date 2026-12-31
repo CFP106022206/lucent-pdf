@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -135,8 +136,8 @@ fun BoxScope.Scrubber(
                     val t0 = down.uptimeMillis
                     fun log(what: String) = android.util.Log.d(
                         "LumiliScrub",
-                        "%-9s +%3d ms  touch y=%.0f  thumb y=%.0f..%.0f  alpha=%.2f visible=%b gliding=%b".format(
-                            what, android.os.SystemClock.uptimeMillis() - t0, down.position.y, y0, y0 + thumbH, alpha, visible, gliding,
+                        "%-9s +%3d ms  touch x=%.0f/%d y=%.0f  thumb y=%.0f..%.0f  alpha=%.2f visible=%b gliding=%b".format(
+                            what, android.os.SystemClock.uptimeMillis() - t0, down.position.x, size.width, down.position.y, y0, y0 + thumbH, alpha, visible, gliding,
                         ),
                     )
                     log(if (gliding) "catch" else if (onThumb) "down" else "off-thumb")
@@ -204,6 +205,18 @@ fun BoxScope.Scrubber(
                 }
             },
     ) {
+        // Where the thumb can be taken hold of is kept out of the system's back gesture (the right
+        // edge with gesture navigation): else the system holds every touch there ~150 ms to see
+        // whether it is a swipe back before the app gets it. Only while the scrubber shows; the
+        // system allows 200 dp of such room per edge.
+        Box(
+            Modifier
+                .align(Alignment.TopEnd)
+                .offset { IntOffset(0, (thumbY() - with(density) { 44.dp.toPx() }).roundToInt()) }
+                .width(52.dp)
+                .height(132.dp)
+                .systemGestureExclusion(),
+        )
         Box(
             Modifier
                 .align(Alignment.TopEnd)
