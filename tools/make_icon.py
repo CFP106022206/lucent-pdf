@@ -194,7 +194,8 @@ img = over(img, accent, m * 0.97)
 # Pixels are bent radially from the capsule's middle line, so the ends act like a round lens and the
 # long sides like a cylinder: nearly flat in the middle, a strong bend in a narrow band at the rim.
 # (LW = LH gives a round lens.)
-lx, ly, LW, LH = 0.5 + 0.073 * PS, 0.5 + 0.160 * PS, 0.190, 0.113
+LY = float(next((a.split("=")[1] for a in sys.argv if a.startswith("--lens-y=")), "0.140"))  # lens middle below the centre, × PS
+lx, ly, LW, LH = 0.5 + 0.073 * PS, 0.5 + LY * PS, 0.190, 0.113
 qx = np.clip(xx, lx - (LW - LH), lx + (LW - LH))
 qy = np.full_like(yy, ly)
 dx, dy = xx - qx, yy - qy
