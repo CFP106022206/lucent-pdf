@@ -43,7 +43,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.roundToInt
 
-private const val HOLD_MS = 260L
+private const val HOLD_MS = 200L
 private const val PENDING = 0
 private const val HELD = 1
 private const val UP = 2
@@ -71,6 +71,8 @@ fun BoxScope.Scrubber(
     val view = LocalView.current
     var visible by remember { mutableStateOf(false) }
     var grabbed by remember { mutableStateOf(false) }
+    /** A finger on the thumb, not yet held long enough: the thumb shows it at once. */
+    var touched by remember { mutableStateOf(false) }
     LaunchedEffect(grabbed) { onGrabbed(grabbed) }
     /** Counts glides: one ending lets go of the thumb only if no touch has caught it since. */
     val glides = remember { intArrayOf(0) }
@@ -87,7 +89,7 @@ fun BoxScope.Scrubber(
     }
 
     val alpha by animateFloatAsState(if (visible || grabbed) 1f else 0f, tween(if (visible) 120 else 350), label = "scrubAlpha")
-    val thumbW by animateDpAsState(if (grabbed) 9.dp else 4.5.dp, spring(0.6f), label = "thumbW")
+    val thumbW by animateDpAsState(if (grabbed) 9.dp else if (touched) 6.5.dp else 4.5.dp, spring(0.6f, 1500f), label = "thumbW")
     if (alpha == 0f && !visible) return
 
     val thumbH = with(density) { 44.dp.toPx() }
@@ -142,6 +144,7 @@ fun BoxScope.Scrubber(
                     )
                     log(if (gliding) "catch" else if (onThumb) "down" else "off-thumb")
                     if (outcome == PENDING) {
+                        touched = true
                         // Member withTimeoutOrNull of AwaitPointerEventScope.
                         withTimeoutOrNull(HOLD_MS) {
                             while (true) {
@@ -152,6 +155,7 @@ fun BoxScope.Scrubber(
                             }
                         }
                         if (outcome == PENDING) outcome = HELD
+                        touched = false
                         log(when (outcome) { HELD -> "held"; UP -> "lifted"; else -> "moved" })
                     }
                     when (outcome) {
@@ -226,7 +230,7 @@ fun BoxScope.Scrubber(
                 // iOS-like: dark thumb on light pages (light on dark ones), one even colour (no
                 // lighter outline round a darker middle)
                 .background(
-                    (if (pageDark) Color.White else Color.Black).copy(alpha = if (grabbed) 0.72f else 0.42f),
+                    (if (pageDark) Color.White else Color.Black).copy(alpha = if (grabbed) 0.72f else if (touched) 0.6f else 0.42f),
                     CapsuleShape,
                 ),
         )
