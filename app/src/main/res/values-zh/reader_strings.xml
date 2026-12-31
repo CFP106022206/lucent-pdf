@@ -10,8 +10,6 @@
     <string name="copied">已拷贝</string>
     <string name="search">搜索</string>
     <string name="select_all">全选</string>
-    <string name="cut">剪切</string>
-    <string name="paste">粘贴</string>
     <string name="unknown">未知</string>
     <string name="not_supported_here">这个位置不支持</string>
     <string name="switch_on">开</string>
