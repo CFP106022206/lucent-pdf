@@ -182,7 +182,8 @@ halo = blur(m, W * 0.012)
 halo = halo / max(halo.max(), 1e-6)
 glow = shift(blur(m, W * 0.048), 0.014, 0.022)
 glow = glow / max(glow.max(), 1e-6)
-img = over(img, spill, np.clip(glow * 0.85 + halo * 0.15, 0, 1) * cover)
+# (on the light icon much less: there it read as a stain on the white glass)
+img = over(img, spill, np.clip(glow * 0.85 + halo * 0.15, 0, 1) * cover * (0.35 if VAR == "light" else 1.0))
 img = over(img, (0, 0, 0), shift(m, 0.0050, 0.0072) * (0.18 if VAR == "light" else 0.30))         # needle shadow, scaled to the strokes
 img = over(img, accent, m * 0.97)
 
