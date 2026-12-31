@@ -604,7 +604,7 @@ class FlingController(private val scope: CoroutineScope) {
                             val v = velocity
                             cancelAnimation()
                             // zoomed in: off the side edge as off the ends
-                            if (state.maxOffX >= 1f) releaseX(state, -sign(v) * abs(v).coerceIn(450f, 5000f))
+                            if (state.maxOffX >= 1f) releaseX(state, hitSpeed(v))
                         }
                     }
                 }
@@ -618,7 +618,7 @@ class FlingController(private val scope: CoroutineScope) {
                             // springs back (the spring takes over where the scroll stopped)
                             val v = velocity
                             cancelAnimation()
-                            release(state, -sign(v) * abs(v).coerceIn(450f, 5000f))
+                            release(state, hitSpeed(v))
                         }
                     }
                 }
@@ -649,7 +649,7 @@ class FlingController(private val scope: CoroutineScope) {
                         // the pages were moving (the thumb's speed × pages per thumb px)
                         val vp = velocity * (state.maxOffY - state.minOffY) / track
                         cancelAnimation()
-                        if (abs(vp) > 1f) release(state, -sign(vp) * abs(vp).coerceIn(450f, 5000f))
+                        if (abs(vp) > 1f) release(state, hitSpeed(vp))
                     }
                 }
             } finally {
@@ -745,6 +745,13 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.transfor
         }
     }
 }
+
+/**
+ * A fling or glide [v] px/s running into an end: the speed it goes on past it at, against the
+ * spring (signed as the bounce). Boosted (×1.6, to 8000) so a throw carries well past the end, as
+ * iOS's does, the spring itself unchanged (it comes back as quickly).
+ */
+private fun hitSpeed(v: Float): Float = -sign(v) * (abs(v) * 1.6f).coerceIn(450f, 8000f)
 
 /** The spring back, as iOS's (as worked out by others): critically damped, 0.575 s response. */
 private val BounceSpring = androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = 119.4f)
