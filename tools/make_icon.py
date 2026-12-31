@@ -175,7 +175,7 @@ tb = d.textbbox((0, 0), text, font=font)
 if font is not None:
     font = pdf_font(W * 0.090 * W * TEXT_W / (tb[2] - tb[0]))
     tb = d.textbbox((0, 0), text, font=font)
-d.text((cx * W - (tb[2] - tb[0]) / 2 - tb[0], (cy - 0.085 * PS) * W - (tb[3] - tb[1]) / 2 - tb[1]), text, fill=255, font=font)
+d.text((cx * W - (tb[2] - tb[0]) / 2 - tb[0], (cy - 0.060 * PS) * W - (tb[3] - tb[1]) / 2 - tb[1]), text, fill=255, font=font)
 m = np.asarray(mark, np.float32) / 255
 accent = np.array({"dark": [0.78, 0.70, 1.0], "light": [0.45, 0.30, 0.98]}[VAR])
 spill = np.array({"dark": [0.56, 0.40, 1.0], "light": [0.62, 0.50, 1.0]}[VAR])   # the colour it casts: deeper, so the letters stay the brightest
