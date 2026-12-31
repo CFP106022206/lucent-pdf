@@ -630,6 +630,11 @@ fun Modifier.morphPanel(
     origin: androidx.compose.ui.graphics.TransformOrigin,
     radius: Dp = 26.dp,
     export: LayerBackdrop? = null,
+    /**
+     * Where it grows from when that is not on it (a button outside it): from its middle to the
+     * button's middle, in px. It starts there, button-sized, and moves into place as it opens.
+     */
+    from: (() -> androidx.compose.ui.geometry.Offset)? = null,
 ): Modifier {
     var sz by remember { mutableStateOf(androidx.compose.ui.unit.IntSize(1, 1)) }
     val density = LocalDensity.current
@@ -650,6 +655,11 @@ fun Modifier.morphPanel(
             scaleX = btn / size.width.coerceAtLeast(1f) + (1f - btn / size.width.coerceAtLeast(1f)) * v
             scaleY = btn / size.height.coerceAtLeast(1f) + (1f - btn / size.height.coerceAtLeast(1f)) * v
             alpha = (v * 4f).coerceIn(0f, 1f)
+            if (from != null) {
+                val d = from()
+                translationX = d.x * (1f - v)
+                translationY = d.y * (1f - v)
+            }
         }
         .graphicsLayer { alpha = ((p() - 0.45f) / 0.4f).coerceIn(0f, 1f) }
 }

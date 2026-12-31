@@ -86,6 +86,17 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 class MainActivity : ComponentActivity() {
 
+    // the app icon picked in Settings changes as the app is left (changing it closes the app)
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        AppIcon.applyPending(this)
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) AppIcon.applyPending(this)
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AColor.TRANSPARENT),

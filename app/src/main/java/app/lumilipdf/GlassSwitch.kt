@@ -417,7 +417,10 @@ fun GlassSlider(
                     val k = 1f + 0.3f * lift.value
                     scaleX = k
                     scaleY = k
-                    shadowElevation = 2.dp.toPx() * alpha
+                    // a tight shadow: on the thin track a switch's (2 dp) spreads too far
+                    shadowElevation = 0.8.dp.toPx() * alpha
+                    ambientShadowColor = Color.Black.copy(alpha = 0.5f)
+                    spotShadowColor = Color.Black.copy(alpha = 0.35f)
                     shape = CapsuleShape
                     clip = true
                 }

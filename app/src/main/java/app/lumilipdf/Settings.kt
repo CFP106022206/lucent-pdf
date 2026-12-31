@@ -244,14 +244,14 @@ private fun MainPage(c: Palette, prefs: Prefs, push: (String) -> Unit, ask: (Set
 @Composable
 private fun AppIconGroup(c: Palette) {
     val context = LocalContext.current
-    var light by remember { mutableStateOf(AppIcon.isLight(context)) }
+    var light by remember { mutableStateOf(AppIcon.chosenLight(context)) }
     ChoiceGroup(
         c, header = stringResource(R.string.app_icon),
         labels = listOf(stringResource(R.string.icon_dark), stringResource(R.string.icon_light)),
         selected = if (light) 1 else 0,
         onSelect = { i ->
             light = i == 1
-            AppIcon.setLight(context, light)
+            AppIcon.choose(context, light)
         },
         footer = stringResource(R.string.app_icon_footer),
     ) { i, _ ->

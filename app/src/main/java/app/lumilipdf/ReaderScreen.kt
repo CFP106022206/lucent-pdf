@@ -354,6 +354,7 @@ private fun Reader(
     }
     /** The pencil's middle (window px), for the strip to grow out of. */
     var sigPenX by remember { mutableFloatStateOf(0f) }
+    var sigPenY by remember { mutableFloatStateOf(0f) }
     var selBarRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     LaunchedEffect(ink.selection.isEmpty()) { if (ink.selection.isEmpty()) { selColorOpen = false; sigWeightOpen = false } }
     var plusOpen by remember { mutableStateOf(false) }
@@ -1506,16 +1507,24 @@ private fun Reader(
             // a signature's line weight, from the pencil in the bar
             if ((sigWeightOpen || sigAnim.value > 0.001f) && ink.sigSelected) {
                 var stripLeft by remember { mutableFloatStateOf(0f) }
+                var stripTop by remember { mutableFloatStateOf(0f) }
                 var stripW by remember { mutableFloatStateOf(1f) }
+                var stripH by remember { mutableFloatStateOf(1f) }
                 val stripUnder = rememberLayerBackdrop()
                 Box(
                     Modifier
                         .height(48.dp)
-                        .onGloballyPositioned { stripLeft = it.boundsInRoot().left; stripW = it.size.width.toFloat().coerceAtLeast(1f) }
+                        .onGloballyPositioned {
+                            val b = it.boundsInRoot()
+                            stripLeft = b.left; stripTop = b.top
+                            stripW = it.size.width.toFloat().coerceAtLeast(1f); stripH = it.size.height.toFloat().coerceAtLeast(1f)
+                        }
+                        // grows out of the pencil itself (below the strip), as the "…" menu out of its button
                         .morphPanel(
                             backdrop, style, { sigAnim.value },
-                            TransformOrigin(((sigPenX - stripLeft) / stripW).coerceIn(0f, 1f), 1f),
+                            TransformOrigin.Center,
                             radius = 24.dp, export = stripUnder,
+                            from = { Offset(sigPenX - (stripLeft + stripW / 2), sigPenY - (stripTop + stripH / 2)) },
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1572,7 +1581,7 @@ private fun Reader(
                     // inserted text: its words, typeface and weight again
                     ink.textSelected?.let { t -> ToolbarItem(style, Glyphs.Pencil, { textTarget = t; textOpen = true }, width = itemW) }
                     // a signature: its line weight
-                    if (ink.sigSelected) Box(Modifier.onGloballyPositioned { sigPenX = it.boundsInRoot().center.x }) {
+                    if (ink.sigSelected) Box(Modifier.onGloballyPositioned { it.boundsInRoot().center.let { c -> sigPenX = c.x; sigPenY = c.y } }) {
                         ToolbarItem(style, Glyphs.Pencil, { sigWeightOpen = !sigWeightOpen }, active = sigWeightOpen, width = itemW)
                     }
                     ToolbarItem(style, Glyphs.Copy, ink::copySelection, width = itemW)

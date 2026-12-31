@@ -94,19 +94,21 @@ img = over(img, (1, 1, 1), glow * (0x14 / 255))
 # See-through glass paper: a faint tint in the middle (the tile shows through), a crisp bright
 # edge with a soft glow round it; the folded corner is a brighter, nearly solid flap, and the page
 # body's edge runs round it (the curve from the top edge, round the flap, into the right edge).
-cx, cy, hx, hy, rr = 0.500, 0.500, 0.175, 0.230, 0.036
+# PS: how big the page is (the "PDF" mark keeps its size)
+PS = float(next((a.split("=")[1] for a in sys.argv if a.startswith("--page=")), "1.0"))
+cx, cy, hx, hy, rr = 0.500, 0.500, 0.175 * PS, 0.230 * PS, 0.036 * PS
 left, right, topy = cx - hx, cx + hx, cy - hy
-ear = 0.100
+ear = 0.100 * PS
 page = sd_round_rect(cx, cy, hx, hy, rr)
 # dog-ear: cut the triangle above the diagonal (right-ear, top) → (right, top+ear)
 diag = ((xx - (right - ear)) - (yy - topy)) / np.sqrt(2)  # >0 above the diagonal
-page = smax(page, diag, 0.034)  # the paper rolls over here: round where the fold meets the edges
+page = smax(page, diag, 0.034 * PS)  # the paper rolls over here: round where the fold meets the edges
 cover = aa(page)
 # the flap: the corner folded over along the diagonal, its tip rounded down-left; the page body
 # left over around it has filleted joins, so its outline is one continuous curve
-quad = smax((right - ear) - xx, yy - (topy + ear), 0.050)          # flap quadrant, round tip
+quad = smax((right - ear) - xx, yy - (topy + ear), 0.050 * PS)          # flap quadrant, round tip
 box = sd_round_rect(cx, cy, hx, hy, rr)
-body_sd = smax(box, -quad, 0.040)                                   # page body, filleted joins
+body_sd = smax(box, -quad, 0.040 * PS)                                   # page body, filleted joins
 body = aa(body_sd) * cover
 flap_sd = smax(page, -body_sd, 0.004)
 fold = aa(flap_sd)
@@ -136,8 +138,8 @@ img = over(img, (1, 1, 1), np.exp(-np.abs(diag + 0.004) * W / 3.0) * fold * 0.18
 img = over(img, (1, 1, 1), aa(np.abs(flap_sd) - 0.0025) * cover * 0.35)            # its own thin edge
 
 # text lines (grey bars) — they run under the lens so the refraction shows
-for i, (y, w) in enumerate([(cy + 0.056, 0.250), (cy + 0.106, 0.250), (cy + 0.156, 0.250), (cy + 0.206, 0.215)]):
-    bar = sd_round_rect(left + 0.055 + w / 2, y, w / 2, 0.0100, 0.0100)
+for i, (y, w) in enumerate([(cy + 0.056 * PS, 0.250 * PS), (cy + 0.106 * PS, 0.250 * PS), (cy + 0.156 * PS, 0.250 * PS), (cy + 0.206 * PS, 0.215 * PS)]):
+    bar = sd_round_rect(left + 0.055 * PS + w / 2, y, w / 2, 0.0100, 0.0100)
     img = over(img, P["bars"], aa(bar) * 0.55)
 
 # "PDF" in bright lavender (Bold, a little over half the page wide), lit like Lumili Browser's needle: a thin
@@ -173,7 +175,7 @@ tb = d.textbbox((0, 0), text, font=font)
 if font is not None:
     font = pdf_font(W * 0.090 * W * TEXT_W / (tb[2] - tb[0]))
     tb = d.textbbox((0, 0), text, font=font)
-d.text((cx * W - (tb[2] - tb[0]) / 2 - tb[0], (cy - 0.085) * W - (tb[3] - tb[1]) / 2 - tb[1]), text, fill=255, font=font)
+d.text((cx * W - (tb[2] - tb[0]) / 2 - tb[0], (cy - 0.085 * PS) * W - (tb[3] - tb[1]) / 2 - tb[1]), text, fill=255, font=font)
 m = np.asarray(mark, np.float32) / 255
 accent = np.array({"dark": [0.78, 0.70, 1.0], "light": [0.45, 0.30, 0.98]}[VAR])
 spill = np.array({"dark": [0.56, 0.40, 1.0], "light": [0.62, 0.50, 1.0]}[VAR])   # the colour it casts: deeper, so the letters stay the brightest
@@ -192,7 +194,7 @@ img = over(img, accent, m * 0.97)
 # Pixels are bent radially from the capsule's middle line, so the ends act like a round lens and the
 # long sides like a cylinder: nearly flat in the middle, a strong bend in a narrow band at the rim.
 # (LW = LH gives a round lens.)
-lx, ly, LW, LH = 0.573, 0.660, 0.190, 0.113
+lx, ly, LW, LH = 0.5 + 0.073 * PS, 0.5 + 0.160 * PS, 0.190, 0.113
 qx = np.clip(xx, lx - (LW - LH), lx + (LW - LH))
 qy = np.full_like(yy, ly)
 dx, dy = xx - qx, yy - qy

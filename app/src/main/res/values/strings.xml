@@ -76,6 +76,6 @@
     <string name="app_icon">App Icon</string>
     <string name="icon_dark">Dark</string>
     <string name="icon_light">Light</string>
-    <string name="app_icon_footer">The home screen can take a few seconds to show the new icon. Some launchers take it off the home screen: it is still in the app list.</string>
+    <string name="app_icon_footer">The icon changes when you leave Lumili PDF. The home screen can take a few seconds to show it, and some launchers take it off the home screen: it is still in the app list.</string>
     <string name="reading">Reading</string>
 </resources>
