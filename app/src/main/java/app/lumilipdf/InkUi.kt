@@ -433,18 +433,24 @@ fun ColorPicker(
                 1 -> Column(Modifier.fillMaxSize()) {
                     // The saturation the spectrum shows at: the user's, or for a colour from
                     // elsewhere (a preset, the sliders, the hex code) the one that has it
+                    // and where the marker is: the user's (a grey at 0 % has no hue to find it by),
+                    // or for a colour from elsewhere where the spectrum has it
                     var own by remember { mutableIntStateOf(color) }
                     var satChoice by remember { mutableFloatStateOf(spectrumSatFor(color)) }
-                    val sat = if (color == own) satChoice else spectrumSatFor(color)
-                    val fy = spectrumY(color)
-                    val fx = remember(color, sat) { spectrumX(color, sat) }
-                    ColorSpectrum(color, sat, fx, fy, Modifier.fillMaxWidth().weight(1f)) { c ->
-                        own = c; satChoice = sat; onPick(c)
+                    var ownX by remember { mutableFloatStateOf(spectrumX(color, spectrumSatFor(color))) }
+                    var ownY by remember { mutableFloatStateOf(spectrumY(color)) }
+                    val mine = color == own
+                    val sat = if (mine) satChoice else spectrumSatFor(color)
+                    val fy = if (mine) ownY else spectrumY(color)
+                    val foundX = remember(color, sat) { spectrumX(color, sat) }
+                    val fx = if (mine) ownX else foundX
+                    ColorSpectrum(color, sat, fx, fy, Modifier.fillMaxWidth().weight(1f)) { c, x, y ->
+                        own = c; satChoice = sat; ownX = x; ownY = y; onPick(c)
                     }
                     Spacer(Modifier.height(10.dp))
-                    SaturationSlider(style, sat, spectrumAt(fx, fy, 0f), spectrumAt(fx, fy, 1f), color, under) { v ->
+                    SaturationSlider(style, sat, spectrumAt(fx, fy, 0f), spectrumAt(fx, fy, 1f), under) { v ->
                         val c = spectrumAt(fx, fy, v)
-                        own = c; satChoice = v; onPick(c)
+                        own = c; satChoice = v; ownX = fx; ownY = fy; onPick(c)
                     }
                     Spacer(Modifier.height(10.dp))
                     HexField(style, color, onPick)
@@ -927,21 +933,28 @@ internal fun spectrumX(color: Int, sat: Float): Float {
  * where the marker is.
  */
 @Composable
-fun ColorSpectrum(color: Int, sat: Float, fx: Float, fy: Float, modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
+fun ColorSpectrum(color: Int, sat: Float, fx: Float, fy: Float, modifier: Modifier = Modifier, onPick: (color: Int, x: Float, y: Float) -> Unit) {
     val satNow by androidx.compose.runtime.rememberUpdatedState(sat)
+    // the gesture is set up once: it calls the latest [onPick] (its saturation, its marker)
+    val pickNow by androidx.compose.runtime.rememberUpdatedState(onPick)
     Canvas(
         modifier
             .clip(com.kyant.shapes.RoundedRectangle(16.dp))
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val d = awaitFirstDown()
-                    onPick(spectrumAt(d.position.x / size.width, d.position.y / size.height, satNow))
+                    fun pick(p: Offset) {
+                        val x = (p.x / size.width).coerceIn(0f, 1f)
+                        val y = (p.y / size.height).coerceIn(0f, 1f)
+                        pickNow(spectrumAt(x, y, satNow), x, y)
+                    }
+                    pick(d.position)
                     d.consume()
                     while (true) {
                         val e = awaitPointerEvent()
                         val ch = e.changes.firstOrNull { it.id == d.id } ?: break
                         if (!ch.pressed) break
-                        onPick(spectrumAt(ch.position.x / size.width, ch.position.y / size.height, satNow))
+                        pick(ch.position)
                         ch.consume()
                     }
                 }
@@ -964,9 +977,12 @@ fun ColorSpectrum(color: Int, sat: Float, fx: Float, fy: Float, modifier: Modifi
     }
 }
 
-/** The spectrum's saturation: grey to the full colour where the marker is; percent at the right. */
+/**
+ * The spectrum's saturation: its bar (a little thinner than the knob) runs from grey to the full
+ * colour where the marker is, so it shows what each place gives; the knob as the width slider's.
+ */
 @Composable
-private fun SaturationSlider(style: GlassStyle, sat: Float, from: Int, to: Int, current: Int, under: com.kyant.backdrop.Backdrop?, onValue: (Float) -> Unit) {
+private fun SaturationSlider(style: GlassStyle, sat: Float, from: Int, to: Int, under: com.kyant.backdrop.Backdrop?, onValue: (Float) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Txt(stringResource(R.string.color_saturation), style.secondary, size = 13.sp)
         Spacer(Modifier.width(10.dp))
@@ -975,11 +991,14 @@ private fun SaturationSlider(style: GlassStyle, sat: Float, from: Int, to: Int, 
             { onValue(it.coerceIn(0f, 1f)) },
             style.dark,
             Modifier.weight(1f).height(30.dp),
-            knobFill = Color(current),
-            knobRing = Color.White,
             under = under,
         ) { _, _ ->
-            drawRoundRect(Brush.horizontalGradient(listOf(Color(from), Color(to))), cornerRadius = CornerRadius(size.height / 2))
+            val h = 16.dp.toPx()
+            drawRoundRect(
+                Brush.horizontalGradient(listOf(Color(from), Color(to))),
+                topLeft = Offset(0f, (size.height - h) / 2), size = androidx.compose.ui.geometry.Size(size.width, h),
+                cornerRadius = CornerRadius(h / 2),
+            )
         }
         Spacer(Modifier.width(10.dp))
         Box(
