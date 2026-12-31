@@ -189,7 +189,7 @@ object Updater {
         dir(c).listFiles()?.forEach { it.delete() }
     }
 
-    fun setAuto(on: Boolean) {
+    fun turnAuto(on: Boolean) {
         auto = on
         sp?.edit()?.putBoolean("update_auto", on)?.apply()
     }

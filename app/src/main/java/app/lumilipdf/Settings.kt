@@ -787,7 +787,7 @@ private fun UpdateGroup(c: Palette, ask: (SettingsAsk) -> Unit) {
                     }
                 },
             ),
-            Item(stringResource(R.string.update_auto), sub = stringResource(R.string.update_auto_sub), switch = Updater.auto, onSwitch = { Updater.setAuto(it) }),
+            Item(stringResource(R.string.update_auto), sub = stringResource(R.string.update_auto_sub), switch = Updater.auto, onSwitch = { Updater.turnAuto(it) }),
         ),
         footer = stringResource(R.string.about_footer),
     )
