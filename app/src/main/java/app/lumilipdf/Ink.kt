@@ -120,6 +120,12 @@ class InkStroke(
     /** Same mark, as part of a signature. */
     fun signed() = InkStroke(page, tool, color, width, pts, smooth, shape, fill, round, image, true, crop, text)
 
+    /** The same mark on page [p], [m] taking it there (from this page's points to [p]'s). */
+    fun onPage(p: Int, m: android.graphics.Matrix, sig: Boolean = this.sig): InkStroke {
+        val t = transformed(m)
+        return InkStroke(p, t.tool, t.color, t.width, t.pts, t.smooth, t.shape, t.fill, t.round, t.image, sig, t.crop, t.text)
+    }
+
     /** Same line, [w] wide. */
     fun withWidth(w: Float) = copy(pts, w, shape, round)
 
@@ -509,7 +515,14 @@ class InkSession {
             val q = s.fullQuad
             return RectF(q[0], q[1], q[0], q[1]).also { r -> for (k in 1 until 4) r.union(q[k * 2], q[k * 2 + 1]) }
         }
-        return RectF(sel[0].bounds).also { r -> sel.forEach { r.union(it.bounds) } }
+        val sp = sel[0].page
+        val s = laidOut()
+        return RectF(sel[0].bounds).also { r ->
+            sel.forEach { st ->
+                if (st.page == sp || s == null) r.union(st.bounds)
+                else r.union(RectF(st.bounds).also { b -> s.map(st.page, sp).mapRect(b) })
+            }
+        }
     }
 
     /** The selection's box: turned as far as it has been turned, else upright round the strokes. */
@@ -664,6 +677,121 @@ class InkSession {
     }
 
     /**
+     * What a touch at [x], [y] (the selection's own page's points) takes hold of: a corner (0–3,
+     * clockwise from the box's own top left), the whole box ([GrabMove]), the turning handle
+     * ([GrabTurn]), or nothing (-1). On a small box the corners' reach overlaps: the nearest one is
+     * taken, and the middle (moving) wins where the finger is nearer to it than to any corner.
+     */
+    private fun grabAt(f: SelFrame, x: Float, y: Float, touchR: Float, pageW: Float): Int {
+        val h = f.handle(touchR / 22f, pageW)
+        if (hypot(x - h[2], y - h[3]) <= touchR) return GrabTurn
+        val c = f.corners(0f)
+        var grab = -1
+        var near = touchR
+        for (k in 0 until 4) {
+            val dk = hypot(x - c[k * 2], y - c[k * 2 + 1])
+            if (dk <= near) { near = dk; grab = k }
+        }
+        if (grab >= 0 && hypot(x - f.cx, y - f.cy) < near) grab = -1
+        if (grab >= 0) return grab
+        val (lx, ly) = f.toLocal(x, y)
+        val inside = kotlin.math.abs(lx) <= f.hw + touchR / 2 && kotlin.math.abs(ly) <= f.hh + touchR / 2
+        return if (inside) GrabMove else -1
+    }
+
+    /** A touch at [x], [y] of [page] would take hold of the selection (see [grabAt]). */
+    fun grabs(page: Int, x: Float, y: Float, touchR: Float, pageW: Float): Boolean {
+        if (selection.isEmpty() || cropping) return false
+        val f = selectionFrame() ?: return false
+        val sp = selPage
+        if (sp != page && laidOut() == null) return false
+        val q = mapPt(page, sp, x, y)
+        return grabAt(f, q[0], q[1], touchR, pageW) >= 0
+    }
+
+    // ---- marks past their own page
+
+    /** The pages as laid out, for marks reaching past their own page; null: each page on its own. */
+    var space: PageSpace? = null
+    private fun laidOut() = space?.takeIf { it.ready() }
+
+    /** The page the drag's points come in (see [begin]); the selection's box is on [selPage]. */
+    private var movePage = 0
+
+    /** Page [from]'s point [x], [y] in page [to]'s points. */
+    private fun mapPt(from: Int, to: Int, x: Float, y: Float): FloatArray {
+        val p = floatArrayOf(x, y)
+        if (from != to) laidOut()?.map(from, to)?.mapPoints(p)
+        return p
+    }
+
+    /** The page the selection's box is measured on: its first mark's (-1: nothing selected). */
+    val selPage: Int get() = selection.firstOrNull()?.page ?: -1
+
+    /** What the drag does to [st], in its own page's points: [xform] carried over from [selPage]. */
+    fun moveMatrix(st: InkStroke): android.graphics.Matrix {
+        val sel = selPage
+        val s = laidOut()
+        if (st.page == sel || s == null) return xform
+        return android.graphics.Matrix(s.map(st.page, sel)).apply { postConcat(xform); postConcat(s.map(sel, st.page)) }
+    }
+
+    /** Pages [st] (with bounds [b]) reaches past its own, in page order; empty when it stays on its page. */
+    fun reach(st: InkStroke, b: RectF = st.bounds): IntRange {
+        val s = laidOut() ?: return IntRange.EMPTY
+        if (b.top >= 0f && b.bottom <= s.height(st.page)) return IntRange.EMPTY
+        return s.pagesAt(st.page, b.top, b.bottom)
+    }
+
+    /** Marks shown on pages besides their own just now (where they are being dragged to, while dragged), with the pages they reach. */
+    fun crossing(): List<Pair<InkStroke, IntRange>> {
+        if (laidOut() == null) return emptyList()
+        val sel = if (moving) selection.toHashSet() else emptySet()
+        val out = ArrayList<Pair<InkStroke, IntRange>>()
+        for (st in strokes) {
+            val b = if (st in sel) RectF(st.bounds).also { moveMatrix(st).mapRect(it) } else st.bounds
+            val r = reach(st, b)
+            if (!r.isEmpty()) out += st to r
+        }
+        return out
+    }
+
+    /** Pages the live stroke (the lasso's line) reaches, its own included. */
+    fun liveReach(): IntRange {
+        val s = laidOut() ?: return IntRange.EMPTY
+        if (livePage < 0) return IntRange.EMPTY
+        val b = RectF().also { livePath.computeBounds(it, true) }
+        return s.pagesAt(livePage, b.top, b.bottom)
+    }
+
+    /**
+     * [st] as written into the other pages it reaches: each page gets a copy, which shows the part
+     * on it (the page cuts off the rest), so any reader sees the mark go over. Read back, a copy
+     * is told by its middle lying on another page ([isCopy]) and left out: the mark itself is on
+     * that page. Never part of a signature (a signature's strokes share one stamp).
+     */
+    fun ghostsOf(st: InkStroke): List<InkStroke> {
+        val s = laidOut() ?: return emptyList()
+        return reach(st).filter { it != st.page }.map { q -> st.onPage(q, s.map(st.page, q), sig = false) }
+    }
+
+    /** A mark read back from page [st].page is a copy of one on another page (see [ghostsOf]). */
+    fun isCopy(st: InkStroke): Boolean = homeOf(st) != st.page
+
+    /** The page holding [st]'s middle: where it belongs. */
+    fun homeOf(st: InkStroke): Int {
+        val s = laidOut() ?: return st.page
+        return s.pageAt(st.page, st.bounds.centerY()).coerceIn(0, s.count() - 1)
+    }
+
+    /** [st] on the page holding its middle (the same place on the screen). */
+    private fun rehome(st: InkStroke): InkStroke {
+        val s = laidOut() ?: return st
+        val h = homeOf(st)
+        return if (h == st.page) st else st.onPage(h, s.map(st.page, h))
+    }
+
+    /**
      * [touchR]: how close (points) a touch must be to a selection corner to grab it (22 dp: a dp
      * in points is touchR / 22, for where the turning handle sits); [pageW]: the page's width in points.
      */
@@ -699,52 +827,39 @@ class InkSession {
             // a touch away from the photo: done cropping (and on as any touch beside the selection)
             commitCrop()
         }
-        // A selection (lasso, inserted, or a shape just drawn) can be moved or scaled with any tool.
+        // A selection (lasso, inserted, or a shape just drawn) can be moved or scaled with any tool,
+        // from wherever its box is (on another page too: measured on the selection's own page).
         if (selection.isNotEmpty()) {
             val f = selectionFrame()
-            if (f != null && selection[0].page == page) {
-                val dp = touchR / 22f
+            val sp = selPage
+            val q = if (f != null && (sp == page || laidOut() != null)) mapPt(page, sp, x, y) else null
+            val hit = if (f != null && q != null) grabAt(f, q[0], q[1], touchR, pageW) else -1
+            if (f != null && q != null && hit >= 0) {
+                val gx = q[0]; val gy = q[1]
+                movePage = page
                 dragTurn = 0f; dragKx = 1f; dragKy = 1f
                 frameAngle = f.angle
-                val h = f.handle(dp, pageW)
-                if (hypot(x - h[2], y - h[3]) <= touchR) {
-                    moving = true
+                moving = true
+                if (hit == GrabTurn) {
                     rotating = true
                     rotSnapped = false
                     anchorX = f.cx; anchorY = f.cy
-                    startAngle = Math.toDegrees(kotlin.math.atan2(y - anchorY, x - anchorX).toDouble()).toFloat()
-                    xform.reset()
-                    xformVersion++
-                    return
-                }
-                // corners clockwise from the box's own top left; the opposite one stays put. On a
-                // small box the corners' reach overlaps: the nearest one is taken, and the middle
-                // (moving) wins where the finger is nearer to it than to any corner.
-                val c = f.corners(0f)
-                var grab = -1
-                var near = touchR
-                for (k in 0 until 4) {
-                    val dk = hypot(x - c[k * 2], y - c[k * 2 + 1])
-                    if (dk <= near) { near = dk; grab = k }
-                }
-                if (grab >= 0 && hypot(x - f.cx, y - f.cy) < near) grab = -1
-                val (lx, ly) = f.toLocal(x, y)
-                val inside = kotlin.math.abs(lx) <= f.hw + touchR / 2 && kotlin.math.abs(ly) <= f.hh + touchR / 2
-                if (grab >= 0 || inside) {
+                    startAngle = Math.toDegrees(kotlin.math.atan2(gy - anchorY, gx - anchorX).toDouble()).toFloat()
+                } else {
                     startHw = f.hw; startHh = f.hh
-                    minSide = MinSelSide * dp
-                    moving = true
-                    moveX = x; moveY = y
-                    if (grab >= 0) {
-                        val o = (grab + 2) % 4
-                        cornerX = c[grab * 2]; cornerY = c[grab * 2 + 1]; anchorX = c[o * 2]; anchorY = c[o * 2 + 1]
+                    minSide = MinSelSide * touchR / 22f
+                    moveX = gx; moveY = gy
+                    if (hit < 4) {
+                        val c = f.corners(0f)
+                        val o = (hit + 2) % 4
+                        cornerX = c[hit * 2]; cornerY = c[hit * 2 + 1]; anchorX = c[o * 2]; anchorY = c[o * 2 + 1]
                     } else {
                         anchorX = Float.NaN
                     }
-                    xform.reset()
-                    xformVersion++
-                    return
                 }
+                xform.reset()
+                xformVersion++
+                return
             }
             clearSelection()
             dismissTouch = tool != InkTool.Lasso
@@ -763,10 +878,14 @@ class InkSession {
         liveVersion++
     }
 
-    fun extend(x: Float, y: Float, minStep: Float, eraseR: Float) {
+    fun extend(xIn: Float, yIn: Float, minStep: Float, eraseR: Float) {
+        var x = xIn
+        var y = yIn
         if (livePage < 0) return
         if (cropDrag >= 0) { dragCrop(x, y); return }
         if (moving) {
+            // the finger's page to the selection's own
+            if (movePage != selPage) mapPt(movePage, selPage, x, y).let { x = it[0]; y = it[1] }
             if (rotating) {
                 val a = Math.toDegrees(kotlin.math.atan2(y - anchorY, x - anchorX).toDouble()).toFloat()
                 var turn = a - startAngle
@@ -949,7 +1068,8 @@ class InkSession {
             val sel = selection
             if (!xform.isIdentity) {
                 val f = selectionFrame()
-                val moved = sel.map { it.transformed(xform) }
+                val from = selPage
+                val moved = sel.map { rehome(it.transformed(moveMatrix(it))) }
                 sel.forEachIndexed { k, st ->
                     val i = strokes.indexOf(st)
                     if (i >= 0) strokes[i] = moved[k]
@@ -959,7 +1079,11 @@ class InkSession {
                 // the box goes along: moved, scaled along its sides, turned
                 frame = f?.let {
                     val c = floatArrayOf(it.cx, it.cy).also { p -> xform.mapPoints(p) }
-                    SelFrame(c[0], c[1], it.hw * dragKx, it.hh * dragKy, it.angle + dragTurn)
+                    // measured on the first mark's page, which may have changed with it
+                    val to = moved.first().page
+                    val k = if (to == from) 1f else laidOut()?.map(from, to)?.mapRadius(1f) ?: 1f
+                    val c2 = mapPt(from, to, c[0], c[1])
+                    SelFrame(c2[0], c2[1], it.hw * dragKx * k, it.hh * dragKy * k, it.angle + dragTurn)
                 }
             }
             moving = false
@@ -1014,25 +1138,48 @@ class InkSession {
             j += 2
         }
         val samples = line.toArray()
-        return strokes.filter { st ->
-            if (st.page != page || st.savedGen != 0) return@filter false
+        // pages the lasso reaches: marks there are measured on the lasso's page (and those of the
+        // lasso's page reaching over to them too), so one mark over two pages is taken whole
+        val s = laidOut()
+        val lassoB = RectF(poly[0], poly[1], poly[0], poly[1]).also { r -> var i = 2; while (i + 1 < poly.size) { r.union(poly[i], poly[i + 1]); i += 2 } }
+        val reached = s?.pagesAt(page, lassoB.top, lassoB.bottom) ?: page..page
+        fun taken(st: InkStroke, toLasso: android.graphics.Matrix?, toStroke: android.graphics.Matrix?): Boolean {
             if (poly.size >= 6) {
-                val pp = st.probe
+                val pp = st.probe.copyOf()
+                toLasso?.mapPoints(pp)
                 var i = 0
-                while (i < pp.size) { if (inPolygon(poly, pp[i], pp[i + 1])) return@filter true; i += 2 }
+                while (i < pp.size) { if (inPolygon(poly, pp[i], pp[i + 1])) return true; i += 2 }
             }
+            val sm = if (toStroke == null) samples else samples.copyOf().also { toStroke.mapPoints(it) }
             var i = 0
-            while (i < samples.size) { if (st.hit(samples[i], samples[i + 1], 1f)) return@filter true; i += 2 }
-            false
+            while (i < sm.size) { if (st.hit(sm[i], sm[i + 1], 1f)) return true; i += 2 }
+            return false
         }
+        return strokes.filter { st ->
+            if (st.savedGen != 0) return@filter false
+            if (st.page == page) return@filter taken(st, null, null)
+            if (s == null || (st.page !in reached && page !in reach(st))) return@filter false
+            taken(st, s.map(st.page, page), s.map(page, st.page))
+        }.sortedBy { if (it.page == page) 0 else 1 } // the box is measured on the lasso's page
     }
 
     private fun erase(x: Float, y: Float, r: Float) {
         // a photo stays: erasing what was written over it must not take it away (delete it from its menu)
-        val hit = strokes.filter { it.savedGen == 0 && it.page == livePage && it.image == null && it.hit(x, y, r) }
+        // marks reaching over from other pages are erased where they show here, in their own points
+        val sp = laidOut()
+        val hit = ArrayList<Pair<InkStroke, FloatArray>>()
+        for (st in strokes) {
+            if (st.savedGen != 0 || st.image != null) continue
+            val at = if (st.page == livePage) floatArrayOf(x, y, r)
+            else if (sp != null && livePage in reach(st)) {
+                val m = sp.map(livePage, st.page)
+                floatArrayOf(x, y).also { m.mapPoints(it) }.let { floatArrayOf(it[0], it[1], m.mapRadius(r)) }
+            } else continue
+            if (st.hit(at[0], at[1], at[2])) hit += st to at
+        }
         if (hit.isEmpty()) return
-        for (s in hit) {
-            val pieces = if (pixelEraser) s.cut(x, y, r) else emptyList()
+        for ((s, at) in hit) {
+            val pieces = if (pixelEraser) s.cut(at[0], at[1], at[2]) else emptyList()
             val i = strokes.indexOf(s)
             strokes.removeAt(i)
             strokes.addAll(i, pieces)
@@ -1111,6 +1258,23 @@ class InkSession {
         if (strokes.none { it.page == page && it.savedGen in 1..gen }) return
         strokes.removeAll { it.page == page && it.savedGen in 1..gen }
     }
+}
+
+/**
+ * Where the pages lie relative to each other (one under another), for marks that reach past their
+ * own page: drawn on the next page too, moved over, written into both.
+ */
+interface PageSpace {
+    fun ready(): Boolean
+    fun count(): Int
+    /** Page [p]'s height in points. */
+    fun height(p: Int): Float
+    /** From page [from]'s points to page [to]'s. */
+    fun map(from: Int, to: Int): android.graphics.Matrix
+    /** Pages that page [from]'s heights [y0] to [y1] (its points, maybe past it) lie on. */
+    fun pagesAt(from: Int, y0: Float, y1: Float): IntRange
+    /** The page page [from]'s height [y] lies on (a gap between pages split halfway). */
+    fun pageAt(from: Int, y: Float): Int
 }
 
 /** Draws ink in page coordinates onto a canvas already translated/scaled to the page. */
@@ -1261,6 +1425,10 @@ fun photoFrame(q: FloatArray): SelFrame? {
  * its corner handles stay apart enough to grab each one. Zoomed in it can be made smaller.
  */
 private const val MinSelSide = 28f
+
+/** [InkSession.grabAt]: the whole box, the turning handle (corners are 0–3). */
+private const val GrabMove = 4
+private const val GrabTurn = 5
 
 /** The turning handle's distance from the selection box, in dp. */
 const val RotateGap = 26f

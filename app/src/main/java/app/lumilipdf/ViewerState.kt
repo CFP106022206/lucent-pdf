@@ -266,3 +266,39 @@ class ViewerState(initialPageCount: Int, firstPageW: Float, firstPageH: Float) {
         offY = minOffY + f.coerceIn(0f, 1f) * (maxOffY - minOffY)
     }
 }
+
+/** The laid-out pages as [PageSpace]: one under another, all as wide as [ViewerState.pageW]. */
+class ViewerSpace(private val st: ViewerState) : PageSpace {
+    /** Document units per page point on page [i]. */
+    private fun s(i: Int) = st.pageW / st.ptsW(i)
+
+    override fun ready() = st.isReady && st.pageW > 0f && st.pageCount > 0
+
+    override fun count() = st.pageCount
+
+    override fun height(p: Int) = st.ptsH(p)
+
+    override fun map(from: Int, to: Int): android.graphics.Matrix {
+        val k = s(from) / s(to)
+        return android.graphics.Matrix().apply {
+            setScale(k, k)
+            postTranslate(0f, (st.tops[from] - st.tops[to]) / s(to))
+        }
+    }
+
+    override fun pagesAt(from: Int, y0: Float, y1: Float): IntRange {
+        val d0 = st.tops[from] + y0 * s(from)
+        val d1 = st.tops[from] + y1 * s(from)
+        val first = st.pageAtDocY(d0)
+        var last = st.pageAtDocY(d1)
+        if (last > 0 && st.tops[last] > d1) last--
+        return if (first > last) IntRange.EMPTY else first..last
+    }
+
+    override fun pageAt(from: Int, y: Float): Int {
+        val d = st.tops[from] + y * s(from)
+        val i = st.pageAtDocY(d)
+        // in the gap above page i: the nearer page
+        return if (i > 0 && d < st.tops[i] - st.gap / 2) i - 1 else i
+    }
+}

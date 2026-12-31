@@ -329,6 +329,11 @@ private fun Reader(
             texts = TextBook(prefs.texts(uri)) { prefs.saveTexts(uri, it) }
         }
     }
+    // marks reaching past their page: drawn on the next page too, moved over, written into both
+    remember(ink, state) {
+        ink.space = ViewerSpace(state)
+        doc.ghostsOf = ink::ghostsOf
+    }
     // last used tool, colours and widths come back next time
     LaunchedEffect(ink) {
         snapshotFlow { ink.dump() }.collectLatest { delay(400); prefs.inkTools = it }
@@ -815,11 +820,20 @@ private fun Reader(
         if (!ink.active) return@LaunchedEffect
         snapshotFlow { state.visibleRange() }.collect { range ->
             var changed = false
-            for (i in range) {
-                if (i in ink.loadedPages) continue
-                val list = runCatching { doc.takeInk(i) }.getOrDefault(emptyList())
-                ink.loaded(i, list)
-                if (list.isNotEmpty()) changed = true
+            // A mark reaching onto the next page is written there too, as a copy (see
+            // InkSession.ghostsOf): the copies are left out, and both pages are taken out together
+            // (else the copy stays in the file while the mark moves, or is dropped with no mark to
+            // write it again).
+            val queue = ArrayDeque(range.toList())
+            while (queue.isNotEmpty()) {
+                val i = queue.removeFirst()
+                if (i in ink.loadedPages || i !in 0 until doc.pageCount) continue
+                val got = runCatching { doc.takeInk(i) }.getOrDefault(emptyList())
+                val (copies, own) = got.partition { ink.isCopy(it) }
+                ink.loaded(i, own)
+                if (got.isNotEmpty()) changed = true
+                copies.forEach { queue += ink.homeOf(it) }
+                own.forEach { st -> ink.reach(st).forEach { queue += it } }
             }
             if (changed) doc.editGen += 1
         }

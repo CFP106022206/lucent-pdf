@@ -830,7 +830,12 @@ class PdfDoc private constructor(
     }
 
     @SuppressLint("NewApi")
-    private fun applyInk(strokes: List<InkStroke>) {
+    /** Copies of a mark for the other pages it reaches (see InkSession.ghostsOf), written along with it. */
+    @Volatile var ghostsOf: ((InkStroke) -> List<InkStroke>)? = null
+
+    private fun applyInk(strokes0: List<InkStroke>) {
+        val g = ghostsOf
+        val strokes = if (g == null) strokes0 else strokes0 + strokes0.flatMap { runCatching { g(it) }.getOrDefault(emptyList()) }
         for ((index, list) in strokes.groupBy { it.page }) {
             renderer.openPage(index).use { page ->
                 val toPdf = Matrix()

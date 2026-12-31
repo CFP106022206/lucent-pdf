@@ -292,6 +292,12 @@ fun PdfViewer(
                 val oy = state.offY
                 val range = state.visibleRange()
                 val tileList = tiles
+                // marks reaching past their own page (or dragged past it) and the lasso's line: drawn
+                // on the pages they reach too, each page cutting off what is not on it
+                if (ink != null) { ink.liveVersion; ink.xformVersion }
+                val cross = ink?.crossing().orEmpty()
+                val liveReach = ink?.liveReach() ?: IntRange.EMPTY
+                val movingSel = if (ink != null && ink.moving) ink.selection.toHashSet() else emptySet()
                 for (i in range) {
                     val left = state.margin * z - ox
                     val top = state.tops[i] * z - oy
@@ -342,9 +348,12 @@ fun PdfViewer(
                         ink.xformVersion
                         ink.cropVersion
                         val strokes = ink.strokes
-                        val sel = ink.selection
                         val live = ink.livePage == i
-                        if (live || strokes.any { it.page == i }) {
+                        val g0 = cacheGen[i] ?: 0
+                        // (once this page is rendered with the copy written onto it, the copy shows)
+                        val over = cross.filter { (st, r) -> st.page != i && i in r && !(st.savedGen != 0 && g0 >= st.savedGen) }
+                        val liveOver = !live && ink.livePage >= 0 && i in liveReach
+                        if (live || liveOver || over.isNotEmpty() || strokes.any { it.page == i }) {
                             val nc = drawContext.canvas.nativeCanvas
                             val unit = density.density / (w / state.ptsW(i)) // one dp in points
                             nc.save()
@@ -356,33 +365,61 @@ fun PdfViewer(
                                 if (st.page != i || (st.savedGen != 0 && g >= st.savedGen)) continue
                                 if (ink.cropping && st === ink.cropTarget) {
                                     painter.drawCropping(nc, st, ink.liveCrop(), unit)
-                                } else if (ink.moving && st in sel) {
-                                    nc.save(); nc.concat(ink.xform)
+                                } else if (ink.moving && st in movingSel) {
+                                    nc.save(); nc.concat(ink.moveMatrix(st))
                                     painter.draw(nc, st, dark)
                                     nc.restore()
                                 } else {
                                     painter.draw(nc, st, dark)
                                 }
                             }
+                            val space = ink.space
+                            if (space != null) for ((st, _) in over) {
+                                nc.save()
+                                nc.concat(space.map(st.page, i))
+                                if (ink.moving && st in movingSel) nc.concat(ink.moveMatrix(st))
+                                painter.draw(nc, st, dark)
+                                nc.restore()
+                            }
+                            if (liveOver && space != null && ink.tool == InkTool.Lasso && !ink.moving) {
+                                nc.save(); nc.concat(space.map(ink.livePage, i))
+                                painter.drawDashed(nc, ink.livePath, 0xFF8E8E93.toInt(), unit)
+                                nc.restore()
+                            }
                             if (live && ink.tool == InkTool.Lasso && !ink.moving) {
                                 painter.drawDashed(nc, ink.livePath, 0xFF8E8E93.toInt(), unit)
                             } else if (live && !ink.moving && ink.tool != InkTool.Eraser && ink.tool != InkTool.Lasso) {
                                 painter.draw(nc, ink.livePath, ink.tool, ink.color(), ink.width(), dark)
                             }
-                            // selection: dashed box with corner handles (scale from a corner) and a
-                            // handle beside it (right) to turn it; the box turns along while turning
-                            ink.selectionFrame()?.takeIf { sel[0].page == i }?.let { f ->
-                                val pts = f.corners(3f * unit) + f.handle(unit, state.ptsW(i))
-                                if (ink.moving) ink.xform.mapPoints(pts)
-                                val box = android.graphics.Path().apply {
-                                    moveTo(pts[0], pts[1]); lineTo(pts[2], pts[3]); lineTo(pts[4], pts[5]); lineTo(pts[6], pts[7]); close()
-                                }
-                                painter.drawDashed(nc, box, 0xFF0A84FF.toInt(), unit)
-                                painter.drawRotateHandle(nc, pts[8], pts[9], pts[10], pts[11], unit)
-                                for (k in 0 until 4) painter.drawHandle(nc, pts[k * 2], pts[k * 2 + 1], unit)
-                            }
                             nc.restore()
                         }
+                    }
+                }
+                // selection: dashed box with corner handles (scale from a corner) and a handle beside
+                // it (right) to turn it; the box turns along while turning. Drawn over all the
+                // pages: it may reach past its own.
+                if (ink != null) {
+                    ink.xformVersion
+                    val sp = ink.selPage
+                    if (sp in 0 until state.pageCount) ink.selectionFrame()?.let { f ->
+                        val nc = drawContext.canvas.nativeCanvas
+                        val left = state.margin * z - ox
+                        val top = state.tops[sp] * z - oy
+                        val w = state.pageW * z
+                        val h = state.heights[sp] * z
+                        val unit = density.density / (w / state.ptsW(sp))
+                        nc.save()
+                        nc.translate(left, top)
+                        nc.scale(w / state.ptsW(sp), h / state.ptsH(sp))
+                        val pts = f.corners(3f * unit) + f.handle(unit, state.ptsW(sp))
+                        if (ink.moving) ink.xform.mapPoints(pts)
+                        val box = android.graphics.Path().apply {
+                            moveTo(pts[0], pts[1]); lineTo(pts[2], pts[3]); lineTo(pts[4], pts[5]); lineTo(pts[6], pts[7]); close()
+                        }
+                        painter.drawDashed(nc, box, 0xFF0A84FF.toInt(), unit)
+                        painter.drawRotateHandle(nc, pts[8], pts[9], pts[10], pts[11], unit)
+                        for (k in 0 until 4) painter.drawHandle(nc, pts[k * 2], pts[k * 2 + 1], unit)
+                        nc.restore()
                     }
                 }
                 // Eraser (either mode): show its reach under the finger.
@@ -733,15 +770,47 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
             return Offset(x.coerceIn(0f, state.ptsW(p)), y.coerceIn(0f, state.ptsH(p)))
         }
 
+        /** As [toPage], not held to the page: a selection dragged over, or the lasso, go past it. */
+        fun toPageFree(pos: Offset, p: Int): Offset {
+            val z = state.zoom
+            val left = state.margin * z - state.shownOffX
+            val top = state.tops[p] * z - state.shownOffY
+            return Offset((pos.x - left) / (state.pageW * z / state.ptsW(p)), (pos.y - top) / (state.heights[p] * z / state.ptsH(p)))
+        }
+
+        /** Points of [page] for the finger at [pos]: free while dragging a selection or drawing the lasso. */
+        fun pointOf(pos: Offset) = if (ink.moving || (ink.tool == InkTool.Lasso && !erasing)) toPageFree(pos, page) else toPage(pos, page)
+
+        /**
+         * Dragging a selection or drawing the lasso near the top or bottom of the screen scrolls
+         * the pages (px per frame, > 0 shows what is above), so a mark can be taken to a page out
+         * of sight. 0 elsewhere.
+         */
+        fun edgeSpeed(y: Float): Float {
+            if (!(ink.moving || (ink.tool == InkTool.Lasso && ink.livePage >= 0))) return 0f
+            val topZone = 130f * density
+            val bottomZone = 170f * density // above the palette
+            val max = 14f * density
+            return when {
+                y < topZone -> max * ((topZone - y) / topZone).coerceIn(0f, 1f)
+                y > size.height - bottomZone -> -max * ((y - (size.height - bottomZone)) / bottomZone).coerceIn(0f, 1f)
+                else -> 0f
+            }
+        }
+
         /** A stroke from where [c] came down, if that is on a page; [rubber]: as the eraser, for this stroke. */
         fun start(c: androidx.compose.ui.input.pointer.PointerInputChange, rubber: Boolean): Boolean {
             val z = state.zoom
-            val p = state.pageAtDocY((c.position.y + state.shownOffY) / z)
+            // a selection is taken hold of wherever its box is: on its page, past it, or between pages
+            val sp = ink.selPage
+            val grab = sp in 0 until state.pageCount && !rubber &&
+                toPageFree(c.position, sp).let { q -> ink.grabs(sp, q.x, q.y, 22f * density / scaleOf(sp), state.ptsW(sp)) }
+            val p = if (grab) sp else state.pageAtDocY((c.position.y + state.shownOffY) / z)
             val left = state.margin * z - state.shownOffX
             val top = state.tops[p] * z - state.shownOffY
             val inside = c.position.x in left..(left + state.pageW * z) &&
                 c.position.y in top..(top + state.heights[p] * z)
-            if (!inside) return false
+            if (!inside && !grab) return false
             if (rubber && ink.tool != InkTool.Eraser) {
                 putBack = ink.tool
                 ink.clearSelection()
@@ -755,7 +824,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
             lastPos = c.position
             anchor = c.position
             anchorTime = c.uptimeMillis
-            val pt = toPage(c.position, p)
+            val pt = if (grab) toPageFree(c.position, p) else toPage(c.position, p)
             if (erasing) ink.eraserAt = c.position
             ink.begin(p, pt.x, pt.y, eraseR(p), touchR = 22f * density / scaleOf(p), pageW = state.ptsW(p))
             drawing = true
@@ -778,7 +847,17 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
             // While drawing, wake up when the finger has rested long enough to snap the line.
             val canSnap = drawing && !navigating && !ink.moving && !ink.straight && ink.tool != InkTool.Eraser && ink.tool != InkTool.Lasso
             val wait = holdMs - (android.os.SystemClock.uptimeMillis() - anchorTime)
-            val event = if (canSnap) withTimeoutOrNull(wait.coerceAtLeast(1L)) { awaitPointerEvent() } else awaitPointerEvent()
+            val edge = if (drawing && !navigating) edgeSpeed(lastPos.y) else 0f
+            val event = if (canSnap) withTimeoutOrNull(wait.coerceAtLeast(1L)) { awaitPointerEvent() }
+                else if (edge != 0f) withTimeoutOrNull(16L) { awaitPointerEvent() }
+                else awaitPointerEvent()
+            if (event == null && edge != 0f) {
+                // the finger rests near the edge: the pages scroll under it, the mark stays with it
+                state.transform(lastPos, Offset(0f, edge), 1f)
+                val pt = pointOf(lastPos)
+                ink.extend(pt.x, pt.y, 1.2f * density / scaleOf(page), eraseR(page))
+                continue
+            }
             if (event == null) {
                 val pt = toPage(lastPos, page)
                 if (ink.liveLength() * scaleOf(page) > 18f * density && ink.snap(pt.x, pt.y)) {
@@ -820,11 +899,11 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.inkGestu
                     val r = eraseR(page)
                     if (!ink.straight) {
                         for (h in ch.historical) {
-                            val pt = toPage(h.position, page)
+                            val pt = pointOf(h.position)
                             ink.extend(pt.x, pt.y, minStep, r)
                         }
                     }
-                    val pt = toPage(ch.position, page)
+                    val pt = pointOf(ch.position)
                     ink.extend(pt.x, pt.y, minStep, r)
                     if (erasing) ink.eraserAt = ch.position
                     lastPos = ch.position
