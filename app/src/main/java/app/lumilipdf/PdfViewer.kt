@@ -300,7 +300,7 @@ fun PdfViewer(
                 // marks reaching past their own page (or dragged past it) and the lasso's line: drawn
                 // on the pages they reach too, each page cutting off what is not on it
                 if (ink != null) { ink.liveVersion; ink.xformVersion }
-                painter.accent = accentColor(dark).toArgb()
+                painter.accent = mendAccent(rawAccent(dark), if (dark) Color(0xFF161618) else Color.White).toArgb()
                 val cross = ink?.crossing().orEmpty()
                 val liveReach = ink?.liveReach() ?: IntRange.EMPTY
                 val movingSel = if (ink != null && ink.moving) ink.selection.toHashSet() else emptySet()
@@ -659,6 +659,8 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.transfor
     val tracker = VelocityTracker()
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
+        // TEMP (scrubber response test): a touch on the scrubber's strip that the pages got instead
+        if (down.position.x > size.width - 52f * density) android.util.Log.d("LumiliScrub", "page got  touch y=%.0f (scrubber hidden or not over it)".format(down.position.y))
         fling.stop()
         fling.catch(state)
         tracker.resetTracking()

@@ -356,7 +356,7 @@ fun TextSelectionLayer(
     fun DrawScope.paintSelection() {
         val cur = selector.sel ?: return
         val p = cur.page
-        val selTint = accentColor(style.dark) // the theme colour
+        val selTint = style.pageAccent // the theme colour, as it shows on the page
         val selFill = selTint.copy(alpha = 0.25f)
         for (r in cur.rects) {
             val a = toScreen(p, r.left, r.top)

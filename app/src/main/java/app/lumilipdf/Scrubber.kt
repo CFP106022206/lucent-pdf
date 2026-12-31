@@ -131,6 +131,15 @@ fun BoxScope.Scrubber(
                     val y0 = thumbY()
                     val onThumb = gliding || down.position.y in (y0 - 44.dp.toPx())..(y0 + thumbH + 44.dp.toPx())
                     var outcome = if (gliding) HELD else if (onThumb) PENDING else NOT_THUMB
+                    // TEMP (scrubber response test): what a touch on the scrubber's strip became, and when
+                    val t0 = down.uptimeMillis
+                    fun log(what: String) = android.util.Log.d(
+                        "LumiliScrub",
+                        "%-9s +%3d ms  touch y=%.0f  thumb y=%.0f..%.0f  alpha=%.2f visible=%b gliding=%b".format(
+                            what, android.os.SystemClock.uptimeMillis() - t0, down.position.y, y0, y0 + thumbH, alpha, visible, gliding,
+                        ),
+                    )
+                    log(if (gliding) "catch" else if (onThumb) "down" else "off-thumb")
                     if (outcome == PENDING) {
                         // Member withTimeoutOrNull of AwaitPointerEventScope.
                         withTimeoutOrNull(HOLD_MS) {
@@ -142,6 +151,7 @@ fun BoxScope.Scrubber(
                             }
                         }
                         if (outcome == PENDING) outcome = HELD
+                        log(when (outcome) { HELD -> "held"; UP -> "lifted"; else -> "moved" })
                     }
                     when (outcome) {
                         HELD -> {

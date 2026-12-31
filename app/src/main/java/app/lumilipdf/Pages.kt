@@ -395,7 +395,7 @@ internal fun PageBoard(
         ) {
             if (selecting) {
                 GlassBox(backdrop, style, Modifier.height(50.dp), onClick = { selecting = false; chosen.clear() }) {
-                    Txt(stringResource(R.string.pages_done), accentColor(style.dark), Modifier.padding(horizontal = 18.dp), size = 16.sp, weight = FontWeight.SemiBold)
+                    Txt(stringResource(R.string.pages_done), style.accent, Modifier.padding(horizontal = 18.dp), size = 16.sp, weight = FontWeight.SemiBold)
                 }
                 Spacer(Modifier.weight(1f))
                 GlassBox(backdrop, style, Modifier.height(50.dp)) {

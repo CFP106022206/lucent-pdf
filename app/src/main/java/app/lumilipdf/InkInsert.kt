@@ -379,7 +379,7 @@ fun TextDialog(
                 .focusRequester(focus),
             // shown in the weight it will have
             textStyle = TextStyle(color = style.content, fontSize = 17.sp, fontWeight = FontWeight(weight)),
-            cursorBrush = SolidColor(accentColor(style.dark)),
+            cursorBrush = SolidColor(style.accent),
         )
         // weight, stepless: a thin A at one end, a heavy one at the other
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -397,7 +397,7 @@ fun TextDialog(
             ) { x, r ->
                 val y = size.height / 2
                 drawLine(style.separator, Offset(r, y), Offset(size.width - r, y), TrackLine.toPx(), StrokeCap.Round)
-                drawLine(accentColor(style.dark), Offset(r, y), Offset(x, y), TrackLine.toPx(), StrokeCap.Round)
+                drawLine(style.accent, Offset(r, y), Offset(x, y), TrackLine.toPx(), StrokeCap.Round)
             }
             Spacer(Modifier.width(12.dp))
             Txt("A", style.content, size = 16.sp, weight = FontWeight(TextWeightMax))
@@ -668,7 +668,7 @@ fun BarSlider(style: GlassStyle, label: String, value: Float, max: Float, onChan
         ) { x, r ->
             val y = size.height / 2
             drawLine(style.separator, Offset(r, y), Offset(size.width - r, y), TrackLine.toPx(), StrokeCap.Round)
-            drawLine(accentColor(style.dark), Offset(r, y), Offset(x, y), TrackLine.toPx(), StrokeCap.Round)
+            drawLine(style.accent, Offset(r, y), Offset(x, y), TrackLine.toPx(), StrokeCap.Round)
         }
     }
 }

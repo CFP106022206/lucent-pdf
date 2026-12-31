@@ -38,6 +38,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Shape
@@ -67,7 +69,18 @@ data class GlassStyle(
     val content: Color,
     val secondary: Color,
     val separator: Color,
+    /** What the glass sits over: the page's colour (dark glass can sit over white pages, see ReaderScreen). */
+    val behind: Color = if (dark) Color(0xFF161618) else Color.White,
 ) {
+    /** What this glass looks like: its tint over [behind]. */
+    private val looks: Color get() = tint.compositeOver(behind)
+
+    /** The theme colour for things on this glass, mended (设置 › 提升可视度) for how the glass looks. */
+    val accent: Color get() = mendAccent(rawAccent(dark), looks)
+
+    /** The theme colour for things on the page behind the glass (text selection). */
+    val pageAccent: Color get() = mendAccent(rawAccent(dark), behind)
+
     /** Fill shown under a pressed row or button (as the browser's). */
     val press: Color get() = if (dark) Color(0x1FFFFFFF) else Color(0x12000000)
 
@@ -443,7 +456,7 @@ fun ToolbarItem(
     ToolbarItem(style, onClick, enabled, width) { alpha ->
         Glyph(
             icon,
-            (tint ?: if (active) accentColor(style.dark) else style.content).copy(alpha = alpha),
+            (tint ?: if (active) style.accent else style.content).copy(alpha = alpha),
         )
     }
 }
@@ -731,4 +744,65 @@ fun StatusBarGlass(backdrop: LayerBackdrop, tint: Color, visible: Boolean, modif
                 },
             ),
     )
+}
+
+/** [argb] mended for [bg] when 提升可视度 is on (see [legibleOn]); as it is when off. */
+internal fun mendAccent(argb: Int, bg: Color): Color =
+    Color(if (accentMending()) legibleOn(argb, bg.toArgb()) else argb)
+
+/**
+ * [argb] made lighter or darker, hue and saturation kept, by just enough to stand 3 : 1 against
+ * [bg] (WCAG's least for controls); whichever way needs the smaller change, or if neither gets
+ * there, whichever gets furthest. Colours that already do are left as they are.
+ */
+internal fun legibleOn(argb: Int, bg: Int): Int {
+    // relative luminance and contrast ratio as WCAG 2 measures them
+    fun lin(v: Int): Double { val c = v / 255.0; return if (c <= 0.04045) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4) }
+    fun lum(x: Int) = 0.2126 * lin(x shr 16 and 255) + 0.7152 * lin(x shr 8 and 255) + 0.0722 * lin(x and 255)
+    val bgLum = lum(bg)
+    fun ratio(x: Int): Double { val l = lum(x); return (maxOf(l, bgLum) + 0.05) / (minOf(l, bgLum) + 0.05) }
+    val c = argb or (0xFF shl 24)
+    if (ratio(c) >= 3.0) return c
+    // to hue / saturation / lightness and back
+    val r = (c shr 16 and 255) / 255f; val g = (c shr 8 and 255) / 255f; val b = (c and 255) / 255f
+    val mx = maxOf(r, g, b); val mn = minOf(r, g, b); val d = mx - mn
+    val l0 = (mx + mn) / 2
+    val sat = if (d == 0f) 0f else d / (1 - kotlin.math.abs(2 * l0 - 1))
+    val hue = when {
+        d == 0f -> 0f
+        mx == r -> 60 * (((g - b) / d) % 6)
+        mx == g -> 60 * ((b - r) / d + 2)
+        else -> 60 * ((r - g) / d + 4)
+    }.let { if (it < 0) it + 360 else it }
+    fun withL(l: Float): Int {
+        val ch = (1 - kotlin.math.abs(2 * l - 1)) * sat
+        val x = ch * (1 - kotlin.math.abs((hue / 60) % 2 - 1))
+        val m = l - ch / 2
+        val (r1, g1, b1) = when ((hue / 60).toInt()) {
+            0 -> Triple(ch, x, 0f); 1 -> Triple(x, ch, 0f); 2 -> Triple(0f, ch, x)
+            3 -> Triple(0f, x, ch); 4 -> Triple(x, 0f, ch); else -> Triple(ch, 0f, x)
+        }
+        fun q(v: Float) = ((v + m) * 255 + 0.5f).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (q(r1) shl 16) or (q(g1) shl 8) or q(b1)
+    }
+    // the least change towards white, and towards black, that is enough (or that end itself)
+    fun toward(end: Float): Float {
+        var lo = l0
+        var hi = end
+        if (ratio(withL(end)) < 3.0) return end
+        repeat(20) {
+            val mid = (lo + hi) / 2
+            if (ratio(withL(mid)) >= 3.0) hi = mid else lo = mid
+        }
+        return hi
+    }
+    val up = toward(1f); val down = toward(0f)
+    val upOk = ratio(withL(up)) >= 3.0; val downOk = ratio(withL(down)) >= 3.0
+    val l = when {
+        upOk && downOk -> if (up - l0 <= l0 - down) up else down
+        upOk -> up
+        downOk -> down
+        else -> if (ratio(withL(up)) >= ratio(withL(down))) up else down
+    }
+    return withL(l)
 }

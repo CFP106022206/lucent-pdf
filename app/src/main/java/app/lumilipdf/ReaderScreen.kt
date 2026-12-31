@@ -281,7 +281,9 @@ private fun Reader(
     // Dark pages always get dark glass; with 设置 → 跟随系统深色模式 on, so does the system's dark mode.
     // Pages stay as chosen either way.
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
-    val style = if (dark || (glassFollowsSystem && systemDark)) GlassStyle.Dark else GlassStyle.Light
+    val style = (if (dark || (glassFollowsSystem && systemDark)) GlassStyle.Dark else GlassStyle.Light)
+        // dark glass over light pages looks mid grey: the theme colour is mended for that
+        .let { if (it.dark && !dark) it.copy(behind = Color.White) else it }
     var chrome by remember { mutableStateOf(true) }
     var menuOpen by remember { mutableStateOf(false) }
     var infoOpen by remember { mutableStateOf(false) }
@@ -1911,7 +1913,7 @@ private fun SearchBar(
                 Spacer(Modifier.width(8.dp))
                 Txt(pluralStringResource(R.plurals.ocr_pending, pending, pending), style.content, size = 14.sp, maxLines = 1)
                 Spacer(Modifier.width(8.dp))
-                Txt(stringResource(R.string.recognize), accentColor(style.dark), size = 14.sp, weight = FontWeight.SemiBold)
+                Txt(stringResource(R.string.recognize), style.accent, size = 14.sp, weight = FontWeight.SemiBold)
             }
         }
     }
@@ -1927,7 +1929,7 @@ private fun SearchBar(
                         onValueChange = { search.query = it },
                         singleLine = true,
                         textStyle = TextStyle(color = style.content, fontSize = 17.sp),
-                        cursorBrush = SolidColor(accentColor(style.dark)),
+                        cursorBrush = SolidColor(style.accent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); onNext() }),
                         modifier = Modifier.fillMaxWidth().focusRequester(focus),
@@ -2080,7 +2082,7 @@ private fun GoToDialog(
                 onValueChange = { v -> text = v.filter { it.isDigit() }.take(6) },
                 singleLine = true,
                 textStyle = TextStyle(color = style.content, fontSize = 18.sp),
-                cursorBrush = SolidColor(accentColor(style.dark)),
+                cursorBrush = SolidColor(style.accent),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { submit() }),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
