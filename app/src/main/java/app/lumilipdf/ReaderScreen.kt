@@ -680,7 +680,9 @@ private fun Reader(
     /** Writes pending strokes into the PDF. False when it could not (write access is then requested if [interactive]). */
     suspend fun saveInk(interactive: Boolean): Boolean {
         val list = ink.pending()
-        if (list.isEmpty() && !doc.pagesDirty) return true
+        // nothing left to write is not nothing changed: erasing every mark must still save the
+        // file (the marks were taken out of the document; the file still has them)
+        if (list.isEmpty() && !ink.dirty && !doc.pagesDirty) return true
         if (!ink.dirty && !doc.pagesDirty) {
             // Only loaded for editing, nothing changed: put it back in memory, leave the file alone.
             doc.putBackInk(list)
