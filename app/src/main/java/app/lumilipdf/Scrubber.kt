@@ -73,6 +73,8 @@ fun BoxScope.Scrubber(
     var visible by remember { mutableStateOf(false) }
     var grabbed by remember { mutableStateOf(false) }
     LaunchedEffect(grabbed) { onGrabbed(grabbed) }
+    /** A finger holds the thumb (grabbed also stays on while it glides after a throw): it shows wide. */
+    var held by remember { mutableStateOf(false) }
     /** Counts glides: one ending lets go of the thumb only if no touch has caught it since. */
     val glides = remember { intArrayOf(0) }
     /** Bumped by a touch on the strip, and when it lifts: the thumb shows again, 1.5 s from then. */
@@ -90,7 +92,7 @@ fun BoxScope.Scrubber(
     }
 
     val alpha by animateFloatAsState(if (visible || grabbed) 1f else 0f, tween(if (visible) 120 else 350), label = "scrubAlpha")
-    val thumbW by animateDpAsState(if (grabbed) 9.dp else 4.5.dp, spring(0.6f, 1500f), label = "thumbW")
+    val thumbW by animateDpAsState(if (held) 9.dp else 4.5.dp, spring(0.6f, 1500f), label = "thumbW")
     if (alpha == 0f && !visible) return
 
     val edge = with(density) { 6.dp.toPx() }
@@ -171,6 +173,7 @@ fun BoxScope.Scrubber(
                     when (outcome) {
                         HELD -> {
                             grabbed = true
+                            held = true
                             if (!gliding) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                             val startFrac = state.scrollFraction
                             val startY = down.position.y
@@ -183,6 +186,7 @@ fun BoxScope.Scrubber(
                                 tracker.addPosition(c.uptimeMillis, c.position)
                                 state.scrollToFraction(startFrac + (c.position.y - startY) / trackLen())
                             }
+                            held = false
                             // thrown: the thumb glides on (the page bubble showing till it stops)
                             val v = tracker.calculateVelocity().y
                             val f = state.fling
@@ -241,7 +245,7 @@ fun BoxScope.Scrubber(
                 // iOS-like: dark thumb on light pages (light on dark ones), one even colour (no
                 // lighter outline round a darker middle)
                 .background(
-                    (if (pageDark) Color.White else Color.Black).copy(alpha = if (grabbed) 0.72f else 0.42f),
+                    (if (pageDark) Color.White else Color.Black).copy(alpha = if (held) 0.72f else 0.42f),
                     CapsuleShape,
                 ),
         )
