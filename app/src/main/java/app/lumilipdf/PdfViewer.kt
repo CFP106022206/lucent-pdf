@@ -746,10 +746,10 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.transfor
 
 /**
  * A fling or glide [v] px/s running into an end: the speed it goes on past it at, against the
- * spring (signed as the bounce). Boosted (×2, to 10000) so a throw carries well past the end, as
+ * spring (signed as the bounce). Boosted (×2, to 18000: ~185 dp past at most, as iOS measured) so a throw carries well past the end, as
  * iOS's does, the spring itself unchanged (it comes back as quickly).
  */
-private fun hitSpeed(v: Float): Float = -sign(v) * (abs(v) * 2f).coerceIn(450f, 10000f)
+private fun hitSpeed(v: Float): Float = -sign(v) * (abs(v) * 2f).coerceIn(450f, 18000f)
 
 /** The spring back, as iOS's (as worked out by others): critically damped, 0.575 s response. */
 private val BounceSpring = androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = 119.4f)
