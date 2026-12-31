@@ -73,4 +73,5 @@
     <string name="icon_dark">深色</string>
     <string name="icon_light">淺色</string>
     <string name="app_icon_footer">換圖示後，桌面可能要幾秒才會顯示新圖示。有些桌面會把它從主畫面移走，在應用程式列表裡還找得到。</string>
+    <string name="reading">閱讀</string>
 </resources>

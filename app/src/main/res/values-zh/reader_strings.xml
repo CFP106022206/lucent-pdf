@@ -191,4 +191,6 @@
     <string name="stylus_only">仅用触控笔绘图</string>
     <string name="stylus_only_footer">打开后，标注时只有触控笔能画，手指照常滚动和缩放页面，手掌放在屏幕上也不会留下笔迹。用笔的橡皮擦端或按住侧键可以直接擦除。第一次检测到触控笔时会自动打开。</string>
     <string name="stylus_only_auto">检测到触控笔，已打开「仅用触控笔绘图」，可在设置里关闭</string>
+    <string name="compact_pages">紧凑页距</string>
+    <string name="compact_pages_footer">页与页之间只留一条细线，像一张连续的纸，适合连续书写和跨页标注。</string>
 </resources>

@@ -415,7 +415,7 @@ private fun Reader(
     val topInset = bars.getTop(density)
     val bottomInset = bars.getBottom(density)
     var size by remember { mutableStateOf(IntSize.Zero) }
-    LaunchedEffect(size, topInset, bottomInset) {
+    LaunchedEffect(size, topInset, bottomInset, PageGap.compact) {
         if (size.width == 0) return@LaunchedEffect
         with(density) {
             val wasReady = state.isReady
@@ -423,7 +423,7 @@ private fun Reader(
                 size.width.toFloat(), size.height.toFloat(),
                 topInset + (8.dp + BarHeight + BarGap).toPx(),
                 bottomInset + (BarGap + BarHeight + BarGap).toPx(),
-                4.dp.toPx(), 8.dp.toPx(),
+                4.dp.toPx(), PageGap.gap.toPx(),
             )
             if (!wasReady) prefs.position(basics.name, basics.size)?.let { state.restoreAnchor(it) }
         }

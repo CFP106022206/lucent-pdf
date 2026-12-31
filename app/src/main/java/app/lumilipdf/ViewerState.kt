@@ -68,7 +68,7 @@ class ViewerState(initialPageCount: Int, firstPageW: Float, firstPageH: Float) {
     val isReady get() = viewportW > 0f
 
     fun setViewport(w: Float, h: Float, top: Float, bottom: Float, marginPx: Float, gapPx: Float) {
-        if (w == viewportW && h == viewportH && top == padTop && bottom == padBottom) return
+        if (w == viewportW && h == viewportH && top == padTop && bottom == padBottom && gapPx == gap) return
         val first = !isReady
         val anchor = if (first) null else anchor()
         viewportW = w; viewportH = h; padTop = top; padBottom = bottom

@@ -191,4 +191,6 @@
     <string name="stylus_only">僅用觸控筆繪圖</string>
     <string name="stylus_only_footer">開啟後，標示時只有觸控筆能畫，手指照常捲動和縮放頁面，手掌放在螢幕上也不會留下筆跡。用筆的橡皮擦端或按住側鍵可以直接擦除。第一次偵測到觸控筆時會自動開啟。</string>
     <string name="stylus_only_auto">偵測到觸控筆，已開啟「僅用觸控筆繪圖」，可在設定中關閉</string>
+    <string name="compact_pages">緊湊頁距</string>
+    <string name="compact_pages_footer">頁與頁之間只留一條細線，像一張連續的紙，適合連續書寫和跨頁標註。</string>
 </resources>

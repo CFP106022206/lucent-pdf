@@ -42,6 +42,7 @@ class Prefs(context: Context) {
         themeAccent = sp.getInt("accent", 0)
         wallBlur = sp.getBoolean("wall_blur", false)
         Stylus.load(context)
+        PageGap.load(context)
         // 深色背景 was one setting for all files: the files listed then keep the look they had
         if (!sp.getBoolean("dark_per_file", false)) {
             val was = sp.getBoolean("dark", systemDark)

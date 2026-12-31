@@ -218,6 +218,11 @@ private fun MainPage(c: Palette, prefs: Prefs, push: (String) -> Unit, ask: (Set
             ),
         ),
     )
+    Group(
+        c, header = stringResource(R.string.reading),
+        footer = stringResource(R.string.compact_pages_footer),
+        items = listOf(Item(stringResource(R.string.compact_pages), switch = PageGap.compact, onSwitch = { PageGap.set(it) })),
+    )
     // 仅用触控笔绘图: turns on by itself the first time a stylus is used (see Stylus)
     Group(
         c, header = stringResource(R.string.stylus_header),
