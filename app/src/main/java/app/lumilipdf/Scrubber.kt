@@ -92,10 +92,24 @@ fun BoxScope.Scrubber(
     val thumbW by animateDpAsState(if (grabbed) 9.dp else if (touched) 6.5.dp else 4.5.dp, spring(0.6f, 1500f), label = "thumbW")
     if (alpha == 0f && !visible) return
 
-    val thumbH = with(density) { 44.dp.toPx() }
+    val minThumb = with(density) { 44.dp.toPx() }
+    /** Track the thumb runs along, end to end (thumb included). */
+    fun trackAll() = (state.viewportH - state.padBottom - edge - (state.padTop + edge)).coerceAtLeast(1f)
+    /**
+     * As iOS: as long as the part of the document on screen is of the whole (a short document a long
+     * thumb, zooming in a shorter one), never under 44 dp. A function: read when it is used, so the
+     * touch code (set up once) sees it change too.
+     */
+    fun thumbH(): Float {
+        val range = state.maxOffY - state.minOffY
+        val shown = state.viewportH / (range + state.viewportH).coerceAtLeast(1f)
+        return (trackAll() * shown).coerceIn(minThumb, trackAll())
+    }
     val edge = with(density) { 6.dp.toPx() }
     fun trackTop() = state.padTop + edge
-    fun trackLen() = (state.viewportH - state.padBottom - edge - trackTop() - thumbH).coerceAtLeast(1f)
+    fun trackLen() = (trackAll() - thumbH()).coerceAtLeast(1f)
+    /** The room round the thumb kept from the back gesture: 44 dp past each end, 200 dp at most (the system's limit). */
+    fun exclusionH() = with(density) { (thumbH() + 88.dp.toPx()).coerceAtMost(200.dp.toPx()) }
     fun thumbY() = trackTop() + state.scrollFraction * trackLen()
 
     // Page bubble while scrubbing.
@@ -132,14 +146,14 @@ fun BoxScope.Scrubber(
                     glides[0]++
                     state.fling?.stop()
                     val y0 = thumbY()
-                    val onThumb = gliding || down.position.y in (y0 - 44.dp.toPx())..(y0 + thumbH + 44.dp.toPx())
+                    val onThumb = gliding || down.position.y in (y0 - 44.dp.toPx())..(y0 + thumbH() + 44.dp.toPx())
                     var outcome = if (gliding) HELD else if (onThumb) PENDING else NOT_THUMB
                     // TEMP (scrubber response test): what a touch on the scrubber's strip became, and when
                     val t0 = down.uptimeMillis
                     fun log(what: String) = android.util.Log.d(
                         "LumiliScrub",
                         "%-9s +%3d ms  touch x=%.0f/%d y=%.0f  thumb y=%.0f..%.0f  alpha=%.2f visible=%b gliding=%b".format(
-                            what, android.os.SystemClock.uptimeMillis() - t0, down.position.x, size.width, down.position.y, y0, y0 + thumbH, alpha, visible, gliding,
+                            what, android.os.SystemClock.uptimeMillis() - t0, down.position.x, size.width, down.position.y, y0, y0 + thumbH(), alpha, visible, gliding,
                         ),
                     )
                     log(if (gliding) "catch" else if (onThumb) "down" else "off-thumb")
@@ -216,9 +230,9 @@ fun BoxScope.Scrubber(
         Box(
             Modifier
                 .align(Alignment.TopEnd)
-                .offset { IntOffset(0, (thumbY() - with(density) { 44.dp.toPx() }).roundToInt()) }
+                .offset { IntOffset(0, (thumbY() + thumbH() / 2 - exclusionH() / 2).roundToInt()) }
                 .width(52.dp)
-                .height(132.dp)
+                .height(with(density) { exclusionH().toDp() })
                 .systemGestureExclusion(),
         )
         Box(
@@ -226,7 +240,7 @@ fun BoxScope.Scrubber(
                 .align(Alignment.TopEnd)
                 .offset { IntOffset(-with(density) { 4.dp.roundToPx() }, thumbY().roundToInt()) }
                 .width(thumbW)
-                .height(44.dp)
+                .height(with(density) { thumbH().toDp() })
                 // iOS-like: dark thumb on light pages (light on dark ones), one even colour (no
                 // lighter outline round a darker middle)
                 .background(
