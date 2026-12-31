@@ -22,7 +22,7 @@ VAR = next((a.split("=")[1] for a in sys.argv if a.startswith("--variant=")), "d
 # the glass paper: its tint and how much, the glow and the bright line round it, the folded flap, the text bars
 PAPERS = {
     # cool silver-white frosted glass (it was a warm cream, which went khaki on the black tile)
-    "dark": dict(tint=(0.90, 0.91, 0.96), a=0.34, glow=(0.90, 0.92, 1.0), core=(0.96, 0.97, 1.0), flap=(0.90, 0.91, 0.96), bars=(0.78, 0.79, 0.86)),
+    "dark": dict(tint=(0.94, 0.95, 0.99), a=0.46, glow=(0.92, 0.94, 1.0), core=(0.96, 0.97, 1.0), flap=(0.90, 0.91, 0.96), bars=(0.78, 0.79, 0.86)),
     "light": dict(tint=(1.0, 1.0, 1.0), a=0.62, glow=(0.55, 0.52, 0.62), core=(1.0, 1.0, 1.0), flap=(0.93, 0.90, 0.99), bars=(0.62, 0.60, 0.70)),
 }
 P = PAPERS[VAR]
