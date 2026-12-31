@@ -323,6 +323,8 @@ class TextSelector(private val doc: PdfDoc, private val scope: CoroutineScope) {
     }
 }
 
+/** The selection handles' drops (Android's teardrop: 22 dp across). */
+private val HandleR = 11.dp
 private val LoupeW = 124.dp
 private val LoupeH = 82.dp
 /** From the point being looked at up to the loupe's centre. */
@@ -353,6 +355,12 @@ fun TextSelectionLayer(
     fun toScreen(p: Int, x: Float, y: Float) = Offset(left() + x * sx(p), top(p) + y * sy(p))
     fun toPage(p: Int, o: Offset) = Offset((o.x - left()) / sx(p), (o.y - top(p)) / sy(p))
 
+    // the middle of handle [h]'s drop, whose corner is on [corner]
+    fun dropCentre(h: Int, corner: Offset): Offset {
+        val r = HandleR.value * density.density
+        return Offset(corner.x + if (h == 1) -r else r, corner.y + r)
+    }
+
     fun DrawScope.paintSelection() {
         val cur = selector.sel ?: return
         val p = cur.page
@@ -365,17 +373,14 @@ fun TextSelectionLayer(
         }
         val first = cur.rects.first()
         val last = cur.rects.last()
-        val w = 2.dp.toPx()
-        val dot = 5.5.dp.toPx()
-        // start: bar on the left edge with the knob on top; end: right edge, knob below
-        val sTop = toScreen(p, first.left, first.top)
-        val sBot = toScreen(p, first.left, first.bottom)
-        drawRect(selTint, Offset(sTop.x - w / 2, sTop.y), Size(w, sBot.y - sTop.y))
-        drawCircle(selTint, dot, Offset(sTop.x, sTop.y - dot + 1f))
-        val eTop = toScreen(p, last.right, last.top)
-        val eBot = toScreen(p, last.right, last.bottom)
-        drawRect(selTint, Offset(eTop.x - w / 2, eTop.y), Size(w, eBot.y - eTop.y))
-        drawCircle(selTint, dot, Offset(eBot.x, eBot.y + dot - 1f))
+        // Android's teardrops hanging under the line, their square corner on the selection's end
+        val r = HandleR.toPx()
+        val s = toScreen(p, first.left, first.bottom)
+        drawCircle(selTint, r, Offset(s.x - r, s.y + r))
+        drawRect(selTint, Offset(s.x - r, s.y), Size(r, r))
+        val e = toScreen(p, last.right, last.bottom)
+        drawCircle(selTint, r, Offset(e.x + r, e.y + r))
+        drawRect(selTint, Offset(e.x, e.y), Size(r, r))
     }
 
     // glass loupe shown while a handle is dragged: page under [loupeAt], magnified, above the finger
@@ -426,7 +431,7 @@ fun TextSelectionLayer(
                         val o = frozen ?: run {
                             val cur = selector.sel ?: return@offset IntOffset(-10000, 0)
                             val r = if (handle == 1) cur.rects.first() else cur.rects.last()
-                            if (handle == 1) toScreen(cur.page, r.left, r.top) else toScreen(cur.page, r.right, r.bottom)
+                            dropCentre(handle, if (handle == 1) toScreen(cur.page, r.left, r.bottom) else toScreen(cur.page, r.right, r.bottom))
                         }
                         val h = hit.toPx()
                         IntOffset((o.x - h / 2).roundToInt(), (o.y - h / 2).roundToInt())
@@ -438,13 +443,14 @@ fun TextSelectionLayer(
                             down.consume()
                             val cur = selector.sel ?: return@awaitEachGesture
                             val r = if (handle == 1) cur.rects.first() else cur.rects.last()
-                            val anchor = if (handle == 1) toScreen(cur.page, r.left, r.top) else toScreen(cur.page, r.right, r.bottom)
-                            frozen = anchor
+                            val anchor = if (handle == 1) toScreen(cur.page, r.left, r.bottom) else toScreen(cur.page, r.right, r.bottom)
+                            val drop = dropCentre(handle, anchor)
+                            frozen = drop
                             val h = hit.toPx()
-                            val origin = Offset(anchor.x - h / 2, anchor.y - h / 2)
-                            // aim at the middle of the line, not at the knob
+                            val origin = Offset(drop.x - h / 2, drop.y - h / 2)
+                            // aim at the middle of the line, not at the drop
                             val lineH = (r.bottom - r.top) * sy(cur.page)
-                            val aim = Offset(0f, if (handle == 1) lineH / 2 else -lineH / 2)
+                            val aim = Offset(0f, -lineH / 2)
                             val grab = origin + down.position - anchor
                             selector.startDrag(handle)
                             while (true) {
@@ -542,7 +548,7 @@ fun TextSelectionLayer(
                         }
                         val gap = 18.dp.toPx()
                         var y = t - gap - menuSize.height
-                        if (y < topLimit) y = b + gap + 6.dp.toPx()
+                        if (y < topLimit) y = b + gap + 2 * HandleR.toPx() // under the handles
                         y = y.coerceIn(topLimit, maxOf(topLimit, bottomLimit - menuSize.height))
                         val m = 10.dp.toPx()
                         val x = ((l + rr) / 2 - menuSize.width / 2).coerceIn(m, maxOf(m, state.viewportW - m - menuSize.width))

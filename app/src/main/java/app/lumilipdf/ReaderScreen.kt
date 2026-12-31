@@ -1059,7 +1059,7 @@ private fun Reader(
     BackHandler(enabled = (ink.dirty || doc.pagesDirty) && !ink.active && !(selector.sel != null || protectOpen || menuOpen || infoOpen || gotoOpen || searchOpen)) { leave() }
 
     CompositionLocalProvider(LocalContentSampler provides sampler) {
-    GlassTextMenu(backdrop, style) {
+    GlassTextMenu(style) {
     Box(Modifier.fillMaxSize()) {
         PdfViewer(
             doc = doc,

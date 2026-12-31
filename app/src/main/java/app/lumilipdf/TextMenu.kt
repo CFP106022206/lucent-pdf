@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.LayerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.shapes.RoundedRectangle
 import kotlinx.coroutines.CompletableDeferred
 import kotlin.math.roundToInt
@@ -183,19 +185,20 @@ private fun classified(c: Any): Pair<String, () -> Unit>? = try {
 }
 
 /**
- * [content] with its text fields' edit menu in glass over [backdrop] (what the screen's glass
- * looks through), above all of it, instead of Android's own: 剪切 / 拷贝 / 粘贴 / 全选 (and 打开
+ * [content] with its text fields' edit menu in glass above all of it, instead of Android's own;
+ * its glass looks through everything under it, the screen's own glass panels too: 剪切 / 拷贝 / 粘贴 / 全选 (and 打开
  * for an address) on the bar, the apps that take text (问问 Gemini, 翻译…) behind ›. Fills its parent.
  */
 @Composable
-fun GlassTextMenu(backdrop: LayerBackdrop, style: GlassStyle, content: @Composable () -> Unit) {
+fun GlassTextMenu(style: GlassStyle, content: @Composable () -> Unit) {
     val menu = remember { GlassTextContextMenu() }
+    val behind = rememberLayerBackdrop()
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var width by remember { mutableIntStateOf(0) }
     CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides menu) {
         Box(Modifier.fillMaxSize().onGloballyPositioned { coords = it; width = it.size.width }) {
-            content()
-            FieldMenu(menu, coords, width, backdrop, style)
+            Box(Modifier.fillMaxSize().layerBackdrop(behind)) { content() }
+            FieldMenu(menu, coords, width, behind, style)
         }
     }
 }

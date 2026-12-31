@@ -419,7 +419,7 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
             else -> menuOpen = false
         }
     }
-    GlassTextMenu(backdrop, style) {
+    GlassTextMenu(style) {
     Box(Modifier.fillMaxSize().onSizeChanged { rootSize = it }.then(Modifier.onGloballyPositioned { Tiles.root = it })) {
         GlassBackground(backdrop, style.dark)
         Column(
@@ -589,7 +589,7 @@ fun PasswordScreen(name: String, wrong: Boolean, onBack: () -> Unit, onSubmit: (
     var text by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    GlassTextMenu(backdrop, style) {
+    GlassTextMenu(style) {
     Box(Modifier.fillMaxSize()) {
         GlassBackground(backdrop, style.dark)
         Column(
