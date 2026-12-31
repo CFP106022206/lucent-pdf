@@ -65,6 +65,13 @@
   - 结果按文档缓存，搜索和选字直接用
 - **文件信息**：PdfRenderer 不提供 PDF 版本和 `/Info` 字典，[`FileInfo.kt`](app/src/main/java/app/lumilipdf/FileInfo.kt) 自己读文件头和 trailer（字符串按 PDFDocEncoding 或 UTF-16 解码）
 - **文件访问**：只通过系统文件选择器（SAF）和「打开方式」拿到的 URI，最近文件保留持久授权；重命名、删除走 DocumentsProvider
+- **检查更新**（[`Updater.kt`](app/src/main/java/app/lumilipdf/Updater.kt)）：
+  - 读 GitHub API 的 `releases/latest`（不含 pre-release），标签 `v0.4.0` 和本机 `versionName` 按数字比较；装的是 `-full` 就取 `LumiliPDF-full.apk`，否则取 `LumiliPDF.apk`
+  - 更新内容：同一标签下按 App 语言读 `CHANGELOG*.md`（走 API 的 `contents`，大陆比 raw.githubusercontent 好连），取比本机新的各节，设置里的卡片按简单 Markdown 显示
+  - 开 App 时最多一天自动查一次（设置 → 自动检查更新，默认开），失败不提示；点版本那一行随时手动查
+  - 下载在前台服务 `UpdateService`（dataSync）里进行，通知显示进度和剩余时间（平滑后的实际速度）；完成后核对：包名相同、`longVersionCode` 更大、签名证书和已装的一致，才标为可安装，否则删除
+  - 安装不自动进行：点通知（`InstallActivity`）或版本行，经 `UpdateProvider` 把文件交给系统安装器（`ACTION_VIEW`）；没开「安装未知应用」时先跳去设置，回来后接着装
+  - 本机测试：电脑上起一个模仿 GitHub API 路径的服务器，`adb reverse tcp:8765 tcp:8765`，再 `adb shell am start -n app.lumilipdf/.MainActivity --es update_source http://127.0.0.1:8765`。只认 127.0.0.1（`network_security_config` 只对它放行明文），一小时后失效；下载的包照样要过签名核对。传空字符串可以提前取消
 
 ## 已知限制
 
@@ -99,6 +106,8 @@
 | `Protect.kt`、`PdfEncryptor.java`、`PdfRotate.java`、`PdfPages.java` | 密码对话框、PDF 解析和重写器（加密）、增量更新写入和页面几何、新建 PDF 和页面重排 |
 | `Pages.kt`、`GridDrag.kt` | 管理页面（缩略图网格、长按菜单、多选、拖动排序） |
 | `Prefs.kt` | 设置和最近文件的存储 |
+| `Updater.kt` | 检查更新：查 GitHub、更新内容、后台下载（`UpdateService`）、核对和交给安装器 |
+| `TextMenu.kt` | 玻璃编辑菜单（选文字和输入框共用） |
 
 ## 翻译
 

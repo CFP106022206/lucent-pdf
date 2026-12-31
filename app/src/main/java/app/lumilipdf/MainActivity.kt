@@ -43,6 +43,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -104,6 +106,10 @@ class MainActivity : ComponentActivity() {
         )
         window.isNavigationBarContrastEnforced = false
         super.onCreate(savedInstanceState)
+
+        // 检查更新: a test server's address from adb (see Updater.setTestSource), then once a day by itself
+        intent?.getStringExtra("update_source")?.let { Updater.setTestSource(this, it) }
+        Updater.autoCheck(applicationContext)
 
         val launchUri = intentUri(intent)
         // Our own sample PDF from the home screen's "set as default": nothing to open, just report.
@@ -283,6 +289,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // back from allowing 安装未知应用: the install that waited for it
+        Updater.onResume(this)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra("update_source")?.let { Updater.setTestSource(this, it) }
+    }
+
     private fun intentUri(intent: Intent?): Uri? = when (intent?.action) {
         Intent.ACTION_VIEW -> intent.data
         Intent.ACTION_SEND -> intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
@@ -431,7 +448,16 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Txt(stringResource(R.string.app_name), style.content, Modifier.weight(1f), size = 34.sp, weight = FontWeight.Bold)
-                GlassIconButton(backdrop, style, Glyphs.Gear, { settingsOpen = true }, size = 46.dp)
+                Box {
+                    GlassIconButton(backdrop, style, Glyphs.Gear, { settingsOpen = true }, size = 46.dp)
+                    // a newer version is out (设置 → the app's row)
+                    if (Updater.latest != null) {
+                        Box(
+                            Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 1.dp).size(11.dp)
+                                .background(Color(0xFFFF3B30), CircleShape),
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(24.dp))
             // new above open: the recent files list under it belongs with opening

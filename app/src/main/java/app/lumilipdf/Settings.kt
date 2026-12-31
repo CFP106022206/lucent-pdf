@@ -14,6 +14,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -91,6 +92,8 @@ private class Item(
     val icon: ImageVector? = null,
     val tile: Color? = null,
     val value: String? = null,
+    /** The value's colour (secondary when null): the theme's blue for something to tap. */
+    val valueColor: Color? = null,
     val sub: String? = null,
     val color: Color? = null,
     val chevron: Boolean = false,
@@ -172,7 +175,6 @@ private val HeaderH = 56.dp
 @Composable
 private fun MainPage(c: Palette, prefs: Prefs, push: (String) -> Unit, ask: (SettingsAsk) -> Unit, onRecentsCleared: () -> Unit) {
     val context = LocalContext.current
-    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "" }
 
     LargeTitle(c, stringResource(R.string.settings))
     ChoiceGroup(
@@ -233,11 +235,7 @@ private fun MainPage(c: Palette, prefs: Prefs, push: (String) -> Unit, ask: (Set
     AppIconGroup(c)
     StorageGroup(c, prefs, ask, onRecentsCleared)
     LanguageGroup(c)
-    Group(
-        c,
-        items = listOf(Item(stringResource(R.string.app_name), Glyphs.Info, Color(0xFF8E8E93), value = stringResource(R.string.version, version))),
-        footer = stringResource(R.string.about_footer),
-    )
+    UpdateGroup(c, ask)
 }
 
 /** The home screen icon: dark or light (see [AppIcon]), shown as they look there. */
@@ -415,7 +413,7 @@ private fun Cell(c: Palette, it: Item, first: Boolean) {
                 BasicText(
                     it.value,
                     Modifier.padding(start = 10.dp).widthIn(max = 200.dp),
-                    style = TextStyle(color = c.secondary, fontSize = 17.sp),
+                    style = TextStyle(color = it.valueColor ?: c.secondary, fontSize = 17.sp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -648,7 +646,15 @@ private fun StorageGroup(c: Palette, prefs: Prefs, ask: (SettingsAsk) -> Unit, o
 private class AskButton(val label: String, val danger: Boolean, val run: () -> Unit)
 
 /** Up on a glass card over the settings: what it asks, its buttons, then 取消. */
-private class SettingsAsk(val title: String, val message: String?, val buttons: List<AskButton>)
+private class SettingsAsk(
+    val title: String,
+    val message: String?,
+    val buttons: List<AskButton>,
+    /** Under the message (an update's notes). */
+    val body: (@Composable (GlassStyle) -> Unit)? = null,
+    /** The last button's words, 取消 when null. */
+    val cancel: String? = null,
+)
 
 /**
  * The question comes up from the bottom over the dimmed settings, in the same light glass as the
@@ -696,6 +702,10 @@ private fun AskCard(c: Palette, backdrop: com.kyant.backdrop.backdrops.LayerBack
                         style = TextStyle(color = style.secondary, fontSize = 15.sp, lineHeight = 21.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
                     )
                 }
+                a.body?.let { b ->
+                    Spacer(Modifier.height(14.dp))
+                    b(style)
+                }
                 Spacer(Modifier.height(12.dp))
                 a.buttons.forEach { b ->
                     Spacer(Modifier.height(8.dp))
@@ -709,8 +719,141 @@ private fun AskCard(c: Palette, backdrop: com.kyant.backdrop.backdrops.LayerBack
                 Box(
                     Modifier.fillMaxWidth().height(48.dp).pillPress(style.dark, insetX = 0.dp) { dismiss() },
                     contentAlignment = Alignment.Center,
-                ) { BasicText(stringResource(R.string.cancel), style = TextStyle(color = c.blue, fontSize = 17.sp)) }
+                ) { BasicText(a.cancel ?: stringResource(R.string.cancel), style = TextStyle(color = c.blue, fontSize = 17.sp)) }
             }
         }
     }
+}
+
+// ---- 检查更新 ------------------------------------------------------------------------------------
+
+/**
+ * The app's row (its version; what a check found, the download, 已下载，点此安装) and 自动检查更新.
+ * A tap on the row: checks, or shows what is new (下载并安装 / 稍后), or installs.
+ */
+@Composable
+private fun UpdateGroup(c: Palette, ask: (SettingsAsk) -> Unit) {
+    val context = LocalContext.current
+    remember { Updater.load(context) }
+    val name = remember { Updater.versionName(context) }
+    val code = remember { Updater.versionCode(context) }
+    fun start() {
+        Updater.download(context)
+        android.widget.Toast.makeText(context, context.getString(R.string.update_background), android.widget.Toast.LENGTH_SHORT).show()
+    }
+    // the download's notification needs leave to show; it downloads either way
+    val notify = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { start() }
+    fun begin() {
+        if (context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) start()
+        else notify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
+    val rel = Updater.latest
+    val p = Updater.progress
+    val status = when {
+        Updater.ready -> stringResource(R.string.update_ready)
+        p != null -> stringResource(R.string.update_downloading, p.percent)
+        Updater.checking -> stringResource(R.string.update_checking)
+        rel != null -> stringResource(R.string.update_new)
+        Updater.told == true -> stringResource(R.string.update_latest)
+        Updater.told == false -> stringResource(R.string.update_failed)
+        else -> null
+    }
+    val toTap = Updater.ready || (rel != null && p == null && !Updater.checking)
+    val title = stringResource(R.string.app_name)
+    Group(
+        c,
+        items = listOf(
+            Item(
+                title, Glyphs.Info, Color(0xFF8E8E93),
+                sub = stringResource(R.string.version_code, name, code),
+                value = status,
+                valueColor = if (toTap) c.blue else null,
+                onClick = {
+                    when {
+                        Updater.ready -> (context as? android.app.Activity)?.let { Updater.install(it) }
+                        p != null || Updater.checking -> {}
+                        rel != null -> ask(
+                            SettingsAsk(
+                                context.getString(R.string.update_title, title, rel.version),
+                                if (rel.size > 0) context.getString(R.string.update_size, String.format(java.util.Locale.ROOT, "%.1f", rel.size / 1048576.0)) else null,
+                                listOf(AskButton(context.getString(R.string.update_download), danger = false) { begin() }),
+                                body = { st -> UpdateNotes(Updater.notes, st) },
+                                cancel = context.getString(R.string.update_later),
+                            ),
+                        )
+                        else -> Updater.check(context, byTap = true)
+                    }
+                },
+            ),
+            Item(stringResource(R.string.update_auto), sub = stringResource(R.string.update_auto_sub), switch = Updater.auto, onSwitch = { Updater.setAuto(it) }),
+        ),
+        footer = stringResource(R.string.about_footer),
+    )
+}
+
+/** An update's notes: the CHANGELOG's Markdown, as headings, notes and (nested) points. */
+@Composable
+private fun UpdateNotes(md: String?, style: GlassStyle) {
+    Column(Modifier.fillMaxWidth().heightIn(max = 340.dp).verticalScroll(rememberScrollState()).padding(horizontal = 6.dp)) {
+        if (md == null) {
+            BasicText(
+                stringResource(R.string.update_notes_missing),
+                Modifier.fillMaxWidth(),
+                style = TextStyle(color = style.secondary, fontSize = 15.sp, lineHeight = 21.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+            )
+            return@Column
+        }
+        val lines = remember(md) { md.lines() }
+        // the version's own heading only when there are several (the card's title says the one)
+        val several = lines.count { it.startsWith("## ") } > 1
+        val body = TextStyle(color = style.content, fontSize = 15.sp, lineHeight = 21.sp)
+        for (raw in lines) {
+            val line = raw.trimEnd()
+            val t = line.trimStart()
+            when {
+                t.isEmpty() -> {}
+                line.startsWith("## ") -> if (several) BasicText(
+                    t.removePrefix("## "), Modifier.padding(top = 12.dp, bottom = 2.dp),
+                    style = body.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold),
+                )
+                line.startsWith("### ") -> BasicText(
+                    t.removePrefix("### "), Modifier.padding(top = 10.dp, bottom = 2.dp),
+                    style = body.copy(fontWeight = FontWeight.SemiBold),
+                )
+                // the release's date
+                Regex("""\d{4}-\d{2}-\d{2}""").matches(t) -> {}
+                t.startsWith(">") -> BasicText(
+                    inlineMd(t.removePrefix(">").trim()), Modifier.padding(top = 6.dp),
+                    style = body.copy(color = style.secondary, fontSize = 14.sp, lineHeight = 20.sp),
+                )
+                t.startsWith("- ") -> {
+                    val level = (line.length - t.length) / 2
+                    Row(Modifier.padding(start = (level * 16).dp, top = 4.dp)) {
+                        BasicText("•", Modifier.padding(end = 8.dp), style = body.copy(color = style.secondary))
+                        BasicText(inlineMd(t.removePrefix("- ")), style = body)
+                    }
+                }
+                else -> BasicText(inlineMd(t), Modifier.padding(top = 4.dp), style = body)
+            }
+        }
+    }
+}
+
+/** **bold** kept bold; links and `code` as their plain words. */
+private fun inlineMd(s: String) = androidx.compose.ui.text.buildAnnotatedString {
+    val token = Regex("""\*\*(.+?)\*\*|\[(.+?)]\((.+?)\)|`(.+?)`""")
+    var at = 0
+    for (m in token.findAll(s)) {
+        append(s.substring(at, m.range.first))
+        val (bold, link, _, code) = m.destructured
+        when {
+            bold.isNotEmpty() -> withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.SemiBold)) { append(bold) }
+            link.isNotEmpty() -> append(link)
+            else -> append(code)
+        }
+        at = m.range.last + 1
+    }
+    append(s.substring(at))
 }

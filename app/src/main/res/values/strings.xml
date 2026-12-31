@@ -80,4 +80,29 @@
     <string name="icon_light">Light</string>
     <string name="app_icon_footer">The icon changes when you leave Lumili PDF. The home screen can take a few seconds to show it, and some launchers take it off the home screen: it is still in the app list.</string>
     <string name="reading">Reading</string>
+    <!-- 检查更新 -->
+    <string name="update_auto">Check for Updates Automatically</string>
+    <string name="update_auto_sub">You\'re told about a new version; nothing downloads by itself</string>
+    <string name="version_code">Version %1$s (%2$d)</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_latest">Up to Date</string>
+    <string name="update_failed">Couldn\'t Check</string>
+    <string name="update_new">New Version!</string>
+    <string name="update_downloading">Downloading %1$d%%</string>
+    <string name="update_ready">Downloaded, Tap to Install</string>
+    <string name="update_title">%1$s %2$s</string>
+    <string name="update_size">About %1$s MB</string>
+    <string name="update_notes_missing">The notes couldn\'t be read this time; they are on the release page on GitHub.</string>
+    <string name="update_download">Download and Install</string>
+    <string name="update_install">Install</string>
+    <string name="update_later">Later</string>
+    <string name="update_background">Downloading in the background; you can keep using the app.</string>
+    <string name="update_channel">Updates</string>
+    <string name="update_notif_downloading">Downloading %1$s</string>
+    <string name="update_left_sec">About %1$d s left</string>
+    <string name="update_left_min">About %1$d min left</string>
+    <string name="update_notif_done">%1$s downloaded</string>
+    <string name="update_notif_tap">Tap to install</string>
+    <string name="update_notif_failed">Update download failed</string>
+    <string name="update_notif_failed_sub">You can try again in Settings</string>
 </resources>

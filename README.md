@@ -154,8 +154,9 @@ Want to help translate it into another language? See the [development notes](DEV
 - Files are opened and saved on the phone only, never uploaded
 - The wallpaper is picked with the system's photo picker: only the one picture you choose is copied into the app, with no permission to read your photos
 - Text recognition happens on the phone; neither page pictures nor recognized text are uploaded
-- **The full version (`-full`) can do everything without ever going online**: the recognition model is inside the APK. The regular version goes online once, for Google Play services to download the model
-- The “network” permission shown at install comes from Google's text recognition component (ML Kit). Under Google's terms, ML Kit sends usage statistics to Google (such as recognition time and error codes), not page content; see the [ML Kit data disclosure](https://developers.google.com/ml-kit/android-data-disclosure). You can turn off Lumili PDF's network access in the system settings; the app works the same
+- **The full version (`-full`) can do everything but the update check without ever going online**: the recognition model is inside the APK. The regular version goes online once, for Google Play services to download the model
+- **Update check**: at most once a day the app asks GitHub for the latest version number, sending no files and nothing about you. A new version is only announced; you tap to download and to install it. The downloaded package is checked first: it must be Lumili PDF itself, signed with the same key, and newer than the installed version, before it goes to the system's installer. You can turn off “Check for Updates Automatically” in Settings
+- The “network” permission is used to check for and download updates; the regular version's text recognition component (ML Kit) uses it too. Under Google's terms, ML Kit sends usage statistics to Google (such as recognition time and error codes), not page content; see the [ML Kit data disclosure](https://developers.google.com/ml-kit/android-data-disclosure). You can turn off Lumili PDF's network access in the system settings; everything but the update check works the same
 
 ## Development
 
