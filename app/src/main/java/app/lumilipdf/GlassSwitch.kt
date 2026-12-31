@@ -578,7 +578,7 @@ private val TrackW = 63.dp
 private val TrackH = 28.dp
 private val Pad = 2.dp
 /** How thick the line is that a GlassSlider runs along (the blue fill and the grey rest). */
-val TrackLine = 6.dp
+val TrackLine = 10.dp
 private val ThumbW = 37.dp
 private val ThumbH = 24.dp
 /** The lens: standing out of the track above and below. */

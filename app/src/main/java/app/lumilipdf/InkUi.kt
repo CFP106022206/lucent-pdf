@@ -426,6 +426,13 @@ fun ColorPicker(
     surface: Color = Color.Unspecified,
     onPick: (Int) -> Unit,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    remember { Swatches.load(context) }
+    // ＋ on the spectrum or sliders page: the colour waits to go into a 预设 slot (each ringed in
+    // the theme colour); a slot takes it, a tap beside them (or another page) lets it go
+    var placing by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(mode) { if (mode != 0) placing = null }
+    val save = { placing = color; onMode(0) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Segmented(style, listOf(stringResource(R.string.color_presets), stringResource(R.string.color_spectrum), stringResource(R.string.color_sliders)), mode, under, surface, onMode)
         Box(Modifier.fillMaxWidth().height(ColorTabH)) {
@@ -453,22 +460,39 @@ fun ColorPicker(
                         own = c; satChoice = v; ownX = fx; ownY = fy; onPick(c)
                     }
                     Spacer(Modifier.height(10.dp))
-                    HexField(style, color, onPick)
+                    HexField(style, color, onPick, onSave = save)
                 }
-                2 -> RgbSliders(style, color, onPick, Modifier.fillMaxSize(), under)
-                else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-                    InkSwatches.chunked(6).forEach { row ->
+                2 -> RgbSliders(style, color, onPick, Modifier.fillMaxSize(), under, onSave = save)
+                else -> Column(
+                    Modifier
+                        .fillMaxSize()
+                        // a tap beside the slots: not saving after all
+                        .pointerInput(Unit) { detectTapGestures { placing = null } },
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    val editing = placing
+                    Swatches.colors.chunked(6).forEachIndexed { r, row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            row.forEach { col ->
-                                val sel = color == col
+                            row.forEachIndexed { k, col ->
+                                val i = r * 6 + k
+                                val sel = editing == null && color == col
+                                val ring = editing != null || sel
                                 Box(
                                     Modifier
                                         .size(36.dp)
-                                        .border(if (sel) 2.5.dp else 0.dp, if (sel) style.content else Color.Transparent, CapsuleShape)
-                                        .padding(if (sel) 4.dp else 0.dp)
+                                        .border(if (ring) 2.5.dp else 0.dp, if (editing != null) style.accent else if (sel) style.content else Color.Transparent, CapsuleShape)
+                                        .padding(if (ring) 4.dp else 0.dp)
                                         .background(Color(col), CapsuleShape)
                                         .border(0.7.dp, style.separator, CapsuleShape)
-                                        .pointerInput(col) { detectTapGestures { onPick(col) } },
+                                        .pointerInput(i, editing) {
+                                            detectTapGestures {
+                                                if (editing != null) {
+                                                    Swatches.set(i, editing)
+                                                    placing = null
+                                                    onPick(editing)
+                                                } else onPick(col)
+                                            }
+                                        },
                                 )
                             }
                         }
@@ -1013,7 +1037,7 @@ private fun SaturationSlider(style: GlassStyle, sat: Float, from: Int, to: Int, 
 
 /** Red, green, blue sliders (each track shows the colour it would give) and an editable hex code. */
 @Composable
-fun RgbSliders(style: GlassStyle, color: Int, onPick: (Int) -> Unit, modifier: Modifier = Modifier, under: com.kyant.backdrop.Backdrop? = null) {
+fun RgbSliders(style: GlassStyle, color: Int, onPick: (Int) -> Unit, modifier: Modifier = Modifier, under: com.kyant.backdrop.Backdrop? = null, onSave: (() -> Unit)? = null) {
     val r = (color shr 16) and 0xFF
     val g = (color shr 8) and 0xFF
     val b = color and 0xFF
@@ -1022,7 +1046,7 @@ fun RgbSliders(style: GlassStyle, color: Int, onPick: (Int) -> Unit, modifier: M
         ChannelSlider(style, stringResource(R.string.color_red), r, argb(0, g, b), argb(255, g, b), color, under) { onPick(argb(it, g, b)) }
         ChannelSlider(style, stringResource(R.string.color_green), g, argb(r, 0, b), argb(r, 255, b), color, under) { onPick(argb(r, it, b)) }
         ChannelSlider(style, stringResource(R.string.color_blue), b, argb(r, g, 0), argb(r, g, 255), color, under) { onPick(argb(r, g, it)) }
-        HexField(style, color, onPick)
+        HexField(style, color, onPick, onSave = onSave)
     }
 }
 
@@ -1031,7 +1055,7 @@ fun RgbSliders(style: GlassStyle, color: Int, onPick: (Int) -> Unit, modifier: M
  * "Hex #RRGGBB" row at the right; typing six digits picks the colour.
  */
 @Composable
-fun HexField(style: GlassStyle, color: Int, onPick: (Int) -> Unit) {
+fun HexField(style: GlassStyle, color: Int, onPick: (Int) -> Unit, onSave: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
@@ -1039,6 +1063,18 @@ fun HexField(style: GlassStyle, color: Int, onPick: (Int) -> Unit) {
                 .background(Color(color), com.kyant.shapes.RoundedRectangle(16.dp))
                 .border(0.7.dp, style.separator, com.kyant.shapes.RoundedRectangle(16.dp)),
         )
+        val saveNow by androidx.compose.runtime.rememberUpdatedState(onSave)
+        if (onSave != null) {
+            // ＋: keep this colour in a 预设 slot (the presets page opens, a slot takes it)
+            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .background(if (style.dark) Color(0x66000000) else Color(0x14000000), CapsuleShape)
+                    .pointerInput(Unit) { detectTapGestures { saveNow?.invoke() } },
+                contentAlignment = Alignment.Center,
+            ) { Glyph(Glyphs.Plus, style.accent, size = 20.dp) }
+        }
         Spacer(Modifier.weight(1f))
         Txt("Hex #", style.accent, size = 15.sp)
         Spacer(Modifier.width(10.dp))
