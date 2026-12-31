@@ -136,6 +136,18 @@ fun PdfViewer(
     val inkOn = ink?.active == true
     val view = androidx.compose.ui.platform.LocalView.current
     val painter = remember { InkPainter() }
+    /** [st] being dragged by [m]: a line drawn at its own width however it is scaled (see InkStroke.keepsWidth). */
+    fun drawMoving(nc: android.graphics.Canvas, st: InkStroke, m: android.graphics.Matrix) {
+        nc.save()
+        nc.concat(m)
+        if (st.keepsWidth) {
+            val v = FloatArray(9).also { m.getValues(it) }
+            val k = kotlin.math.sqrt(kotlin.math.abs(v[android.graphics.Matrix.MSCALE_X] * v[android.graphics.Matrix.MSCALE_Y] -
+                v[android.graphics.Matrix.MSKEW_X] * v[android.graphics.Matrix.MSKEW_Y])).coerceAtLeast(1e-3f)
+            painter.draw(nc, st.path, st.tool, st.color, st.width / k, dark, st.fill)
+        } else painter.draw(nc, st, dark)
+        nc.restore()
+    }
     // Render generation of each cached page bitmap (see PdfDoc.editGen).
     val cacheGen = remember(doc) { HashMap<Int, Int>() }
     val scope = rememberCoroutineScope()
@@ -372,9 +384,7 @@ fun PdfViewer(
                                 if (ink.cropping && st === ink.cropTarget) {
                                     painter.drawCropping(nc, st, ink.liveCrop(), unit)
                                 } else if (ink.moving && st in movingSel) {
-                                    nc.save(); nc.concat(ink.moveMatrix(st))
-                                    painter.draw(nc, st, dark)
-                                    nc.restore()
+                                    drawMoving(nc, st, ink.moveMatrix(st))
                                 } else {
                                     painter.draw(nc, st, dark)
                                 }
@@ -383,8 +393,8 @@ fun PdfViewer(
                             if (space != null) for ((st, _) in over) {
                                 nc.save()
                                 nc.concat(space.map(st.page, i))
-                                if (ink.moving && st in movingSel) nc.concat(ink.moveMatrix(st))
-                                painter.draw(nc, st, dark)
+                                if (ink.moving && st in movingSel) drawMoving(nc, st, ink.moveMatrix(st))
+                                else painter.draw(nc, st, dark)
                                 nc.restore()
                             }
                             // the line being drawn, where it has gone on past its page (pen and highlighter as well)

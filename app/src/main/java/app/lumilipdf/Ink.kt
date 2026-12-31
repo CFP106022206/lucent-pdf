@@ -156,14 +156,20 @@ class InkStroke(
             floatArrayOf(q[0], q[1], q[2], q[3], rr), sig = sig)
     }
 
-    /** This stroke under [m] (move/scale/turn); the line gets thicker or thinner with the scale. */
+    /**
+     * Lines keep their width when scaled (the pen's width stays the one it was written with); text
+     * and photos scale whole.
+     */
+    val keepsWidth: Boolean get() = text == null && image == null
+
+    /** This stroke under [m] (move/scale/turn); see [keepsWidth]. */
     fun transformed(m: android.graphics.Matrix): InkStroke {
         val out = pts.copyOf()
         m.mapPoints(out)
         val v = FloatArray(9).also { m.getValues(it) }
         val det = v[android.graphics.Matrix.MSCALE_X] * v[android.graphics.Matrix.MSCALE_Y] -
             v[android.graphics.Matrix.MSKEW_X] * v[android.graphics.Matrix.MSKEW_Y]
-        val k = kotlin.math.sqrt(kotlin.math.abs(det))
+        val k = if (keepsWidth) 1f else kotlin.math.sqrt(kotlin.math.abs(det))
         val turned = kotlin.math.abs(v[android.graphics.Matrix.MSKEW_X]) > 1e-4f || kotlin.math.abs(v[android.graphics.Matrix.MSKEW_Y]) > 1e-4f
         // a turned rounded rectangle is just its outline from then on (its corners already round)
         if (turned) return copy(out, width * k, shape?.let { Path(it).apply { transform(m) } }, null, text?.placed(m))
