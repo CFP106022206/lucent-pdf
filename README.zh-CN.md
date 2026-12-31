@@ -26,20 +26,32 @@
 
 流璃PDF 是一款轻量的 Android PDF 阅读器，设计上让界面尽量不遮挡内容页面：页面铺满屏幕，按钮以液态玻璃风格悬浮在页面上，专注阅读时可以隐藏。功能包含阅读、搜索、离线文字识别、写进 PDF 的标注系统、页面管理（排序、旋转、复制、删除、加页）、密码保护。安装包约 4 MB，没有广告，不需要账号。界面语言包含简体中文、繁體中文、English。
 
-## 一览
+## 功能一览
 
 <table>
   <tr>
-    <td align="center" width="33%"><b>按钮悬浮在页面上</b><br><sub>页面从按钮下面滚过</sub><br><br><img src="docs/images/zh-CN/S1.jpg" width="100%"></td>
-    <td align="center" width="33%"><b>全屏阅读</b><br><sub>单击页面，按钮和系统栏一起隐藏</sub><br><br><img src="docs/images/zh-CN/S2.jpg" width="100%"></td>
-    <td align="center" width="33%"><b>深色背景</b><br><sub>反转亮度但保留色彩</sub><br><br><img src="docs/images/zh-CN/S3.jpg" width="100%"></td>
+    <td align="center" width="33%"><b>按钮悬浮在页面上</b><br><sub>页面不遮挡</sub><br><br><img src="docs/images/zh-CN/S1.jpg" width="100%"></td>
+    <td align="center" width="33%"><b>全屏阅读</b><br><sub>减去干扰，纯粹阅读</sub><br><br><img src="docs/images/zh-CN/S2.jpg" width="100%"></td>
+    <td align="center" width="33%"><b>深色背景</b><br><sub>黑暗环境不刺眼</sub><br><br><img src="docs/images/zh-CN/S3.jpg" width="100%"></td>
   </tr>
   <tr>
-    <td align="center"><b>标注</b><br><sub>直接写进 PDF，别的阅读器也看得到</sub><br><br><img src="docs/images/zh-CN/S4.jpg" width="100%"></td>
+    <td align="center"><b>标注</b><br><sub>别人也能看到</sub><br><br><img src="docs/images/zh-CN/S4.jpg" width="100%"></td>
     <td align="center"><b>管理页面</b><br><sub>拖动排序、旋转、复制、删除</sub><br><br><img src="docs/images/zh-CN/S5.jpg" width="100%"></td>
     <td align="center"><b>文字识别</b><br><sub>扫描件也能搜索、拷贝</sub><br><br><img src="docs/images/zh-CN/S6.jpg" width="100%"></td>
   </tr>
 </table>
+
+## 动起来看看
+
+<table>
+  <tr>
+    <td align="center" width="33%"><b>在玻璃下滚动</b><br><sub>页面从按钮下面滑过</sub><br><br><img src="docs/images/zh-CN/scroll.avif" width="100%"></td>
+    <td align="center" width="33%"><b>标注</b><br><sub>笔、荧光笔、图形</sub><br><br><img src="docs/images/zh-CN/markup.avif" width="100%"></td>
+    <td align="center" width="33%"><b>跨页移动</b><br><sub>选中的标注拖到下一页</sub><br><br><img src="docs/images/zh-CN/across.avif" width="100%"></td>
+  </tr>
+</table>
+
+<sub>手机实录，重新排过时间让速度均匀</sub>
 
 ## 为什么做这个
 

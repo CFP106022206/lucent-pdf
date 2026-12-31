@@ -26,20 +26,32 @@
 
 流璃PDF 是一款輕量的 Android PDF 閱讀器，設計上讓介面盡量不遮擋內容頁面：頁面鋪滿螢幕，按鈕以液態玻璃風格懸浮在頁面上，專心閱讀時可以隱藏。功能包含閱讀、搜尋、離線文字辨識、寫進 PDF 的標示系統、頁面管理（排序、旋轉、複製、刪除、加頁）、密碼保護。安裝檔約 4 MB，沒有廣告，不需要帳號。介面語言包含繁體中文、简体中文、English。
 
-## 一覽
+## 功能一覽
 
 <table>
   <tr>
-    <td align="center" width="33%"><b>按鈕懸浮在頁面上</b><br><sub>頁面從按鈕下面捲過</sub><br><br><img src="docs/images/zh-TW/S1.jpg" width="100%"></td>
-    <td align="center" width="33%"><b>全螢幕閱讀</b><br><sub>點一下頁面，按鈕和系統列一起隱藏</sub><br><br><img src="docs/images/zh-TW/S2.jpg" width="100%"></td>
-    <td align="center" width="33%"><b>深色背景</b><br><sub>反轉亮度但保留色彩</sub><br><br><img src="docs/images/zh-TW/S3.jpg" width="100%"></td>
+    <td align="center" width="33%"><b>按鈕懸浮在頁面上</b><br><sub>頁面不遮擋</sub><br><br><img src="docs/images/zh-TW/S1.jpg" width="100%"></td>
+    <td align="center" width="33%"><b>全螢幕閱讀</b><br><sub>減去干擾，純粹閱讀</sub><br><br><img src="docs/images/zh-TW/S2.jpg" width="100%"></td>
+    <td align="center" width="33%"><b>深色背景</b><br><sub>黑暗環境不刺眼</sub><br><br><img src="docs/images/zh-TW/S3.jpg" width="100%"></td>
   </tr>
   <tr>
-    <td align="center"><b>標示</b><br><sub>直接寫進 PDF，其他閱讀器也看得到</sub><br><br><img src="docs/images/zh-TW/S4.jpg" width="100%"></td>
+    <td align="center"><b>標示</b><br><sub>別人也能看到</sub><br><br><img src="docs/images/zh-TW/S4.jpg" width="100%"></td>
     <td align="center"><b>管理頁面</b><br><sub>拖曳排序、旋轉、複製、刪除</sub><br><br><img src="docs/images/zh-TW/S5.jpg" width="100%"></td>
     <td align="center"><b>文字辨識</b><br><sub>掃描檔也能搜尋、拷貝</sub><br><br><img src="docs/images/zh-TW/S6.jpg" width="100%"></td>
   </tr>
 </table>
+
+## 動起來看看
+
+<table>
+  <tr>
+    <td align="center" width="33%"><b>在玻璃下捲動</b><br><sub>頁面從按鈕下面滑過</sub><br><br><img src="docs/images/zh-TW/scroll.avif" width="100%"></td>
+    <td align="center" width="33%"><b>標註</b><br><sub>筆、螢光筆、圖形</sub><br><br><img src="docs/images/zh-TW/markup.avif" width="100%"></td>
+    <td align="center" width="33%"><b>跨頁移動</b><br><sub>選取的標註拖到下一頁</sub><br><br><img src="docs/images/zh-TW/across.avif" width="100%"></td>
+  </tr>
+</table>
+
+<sub>手機實錄，重新排過時間讓速度均勻</sub>
 
 ## 為什麼做這個
 

@@ -30,16 +30,28 @@ Lumili PDF is a lightweight Android PDF reader designed to keep its interface ou
 
 <table>
   <tr>
-    <td align="center" width="33%"><b>Buttons float over the page</b><br><sub>The page scrolls underneath them</sub><br><br><img src="docs/images/en/S1.jpg" width="100%"></td>
-    <td align="center" width="33%"><b>Full-screen reading</b><br><sub>One tap hides the buttons and the system bars</sub><br><br><img src="docs/images/en/S2.jpg" width="100%"></td>
-    <td align="center" width="33%"><b>Dark background</b><br><sub>Brightness inverted, colours kept</sub><br><br><img src="docs/images/en/S3.jpg" width="100%"></td>
+    <td align="center" width="33%"><b>Buttons float over the page</b><br><sub>Nothing on the page is covered</sub><br><br><img src="docs/images/en/S1.jpg" width="100%"></td>
+    <td align="center" width="33%"><b>Full-screen reading</b><br><sub>Fewer distractions, just reading</sub><br><br><img src="docs/images/en/S2.jpg" width="100%"></td>
+    <td align="center" width="33%"><b>Dark background</b><br><sub>Easy on the eyes in the dark</sub><br><br><img src="docs/images/en/S3.jpg" width="100%"></td>
   </tr>
   <tr>
-    <td align="center"><b>Markup</b><br><sub>Saved into the PDF, visible in any reader</sub><br><br><img src="docs/images/en/S4.jpg" width="100%"></td>
+    <td align="center"><b>Markup</b><br><sub>Others can see it too</sub><br><br><img src="docs/images/en/S4.jpg" width="100%"></td>
     <td align="center"><b>Manage Pages</b><br><sub>Drag to reorder, rotate, duplicate, delete</sub><br><br><img src="docs/images/en/S5.jpg" width="100%"></td>
     <td align="center"><b>Text recognition</b><br><sub>Scans become searchable and copyable</sub><br><br><img src="docs/images/en/S6.jpg" width="100%"></td>
   </tr>
 </table>
+
+## In motion
+
+<table>
+  <tr>
+    <td align="center" width="33%"><b>Scrolling under the glass</b><br><sub>The page slides under the buttons</sub><br><br><img src="docs/images/en/scroll.avif" width="100%"></td>
+    <td align="center" width="33%"><b>Markup</b><br><sub>Pen, highlighter, shapes</sub><br><br><img src="docs/images/en/markup.avif" width="100%"></td>
+    <td align="center" width="33%"><b>Across pages</b><br><sub>A selection carried onto the next page</sub><br><br><img src="docs/images/en/across.avif" width="100%"></td>
+  </tr>
+</table>
+
+<sub>Recorded on a phone, retimed to an even speed</sub>
 
 ## Why
 
