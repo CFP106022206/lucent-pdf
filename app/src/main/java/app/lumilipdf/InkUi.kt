@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
@@ -429,8 +431,22 @@ fun ColorPicker(
         Box(Modifier.fillMaxWidth().height(ColorTabH)) {
             when (mode) {
                 1 -> Column(Modifier.fillMaxSize()) {
-                    ColorSpectrum(color, Modifier.fillMaxWidth().weight(1f), onPick)
-                    Spacer(Modifier.height(12.dp))
+                    // The saturation the spectrum shows at: the user's, or for a colour from
+                    // elsewhere (a preset, the sliders, the hex code) the one that has it
+                    var own by remember { mutableIntStateOf(color) }
+                    var satChoice by remember { mutableFloatStateOf(spectrumSatFor(color)) }
+                    val sat = if (color == own) satChoice else spectrumSatFor(color)
+                    val fy = spectrumY(color)
+                    val fx = remember(color, sat) { spectrumX(color, sat) }
+                    ColorSpectrum(color, sat, fx, fy, Modifier.fillMaxWidth().weight(1f)) { c ->
+                        own = c; satChoice = sat; onPick(c)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    SaturationSlider(style, sat, spectrumAt(fx, fy, 0f), spectrumAt(fx, fy, 1f), color, under) { v ->
+                        val c = spectrumAt(fx, fy, v)
+                        own = c; satChoice = v; onPick(c)
+                    }
+                    Spacer(Modifier.height(10.dp))
                     HexField(style, color, onPick)
                 }
                 2 -> RgbSliders(style, color, onPick, Modifier.fillMaxSize(), under)
@@ -866,49 +882,66 @@ internal const val JellyK = 85f
 internal const val JellyC = 6.6f
 
 /**
- * Free colour, iOS "spectrum": hue top to bottom, pale on the left, full in the middle, deep on the
- * right. Tap or drag to pick.
+ * The spectrum's colour at [x], [y] (0–1) at saturation [sat]: hue top to bottom; across, white →
+ * the hue at [sat] (the middle) → black. At full saturation as iOS's spectrum; less, the muted
+ * colours (white and black in them both) iOS's lacks.
+ */
+internal fun spectrumAt(x: Float, y: Float, sat: Float): Int {
+    val h = y.coerceIn(0f, 1f) * 360f
+    val xx = x.coerceIn(0f, 1f)
+    val s = sat.coerceIn(0f, 1f)
+    val hsv = if (xx < 0.5f) floatArrayOf(h, xx * 2f * s, 1f) else floatArrayOf(h, s, 1f - (xx - 0.5f) * 2f)
+    return android.graphics.Color.HSVToColor(hsv)
+}
+
+/** The saturation at which the spectrum has [color] exactly (full for the pale ones: they are on the left at any). */
+internal fun spectrumSatFor(color: Int): Float {
+    val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(color, it) }
+    return if (hsv[2] >= 0.995f) 1f else hsv[1]
+}
+
+internal fun spectrumY(color: Int): Float {
+    val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(color, it) }
+    return hsv[0] / 360f
+}
+
+/** Where along its hue's row, at [sat], [color] is (or the nearest to it there). */
+internal fun spectrumX(color: Int, sat: Float): Float {
+    val fy = spectrumY(color)
+    val cr = (color shr 16) and 0xFF; val cg = (color shr 8) and 0xFF; val cb = color and 0xFF
+    var best = 0.5f
+    var bestD = Int.MAX_VALUE
+    for (i in 0..400) {
+        val x = i / 400f
+        val c = spectrumAt(x, fy, sat)
+        val dr = ((c shr 16) and 0xFF) - cr; val dg = ((c shr 8) and 0xFF) - cg; val db = (c and 0xFF) - cb
+        val d = dr * dr + dg * dg + db * db
+        if (d < bestD) { bestD = d; best = x }
+    }
+    return best
+}
+
+/**
+ * Free colour, iOS "spectrum" with a saturation below it (as Keynote's): hue top to bottom, pale
+ * on the left, the hue at [sat] in the middle, deep on the right. Tap or drag to pick. [fx], [fy]:
+ * where the marker is.
  */
 @Composable
-fun ColorSpectrum(color: Int, modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
-    fun at(x: Float, y: Float): Int {
-        val h = y.coerceIn(0f, 1f) * 360f
-        val xx = x.coerceIn(0f, 1f)
-        val hsv = if (xx < 0.5f) floatArrayOf(h, xx * 2f, 1f) else floatArrayOf(h, 1f, 1f - (xx - 0.5f) * 2f)
-        return android.graphics.Color.HSVToColor(hsv)
-    }
-    // Where the current colour sits (so the marker shows it even when it came from elsewhere). The
-    // spectrum holds only colours of white and a hue, or a hue and black: one with both in it (a
-    // preset such as 5E5CE6) is not on it, so the marker goes where along its hue's row the
-    // colour is nearest to it.
-    val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(color, it) }
-    val fy = hsv[0] / 360f
-    val fx = remember(color) {
-        val cr = (color shr 16) and 0xFF; val cg = (color shr 8) and 0xFF; val cb = color and 0xFF
-        var best = 0.5f
-        var bestD = Int.MAX_VALUE
-        for (i in 0..400) {
-            val x = i / 400f
-            val c = at(x, fy)
-            val dr = ((c shr 16) and 0xFF) - cr; val dg = ((c shr 8) and 0xFF) - cg; val db = (c and 0xFF) - cb
-            val d = dr * dr + dg * dg + db * db
-            if (d < bestD) { bestD = d; best = x }
-        }
-        best
-    }
+fun ColorSpectrum(color: Int, sat: Float, fx: Float, fy: Float, modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
+    val satNow by androidx.compose.runtime.rememberUpdatedState(sat)
     Canvas(
         modifier
             .clip(com.kyant.shapes.RoundedRectangle(16.dp))
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val d = awaitFirstDown()
-                    onPick(at(d.position.x / size.width, d.position.y / size.height))
+                    onPick(spectrumAt(d.position.x / size.width, d.position.y / size.height, satNow))
                     d.consume()
                     while (true) {
                         val e = awaitPointerEvent()
                         val ch = e.changes.firstOrNull { it.id == d.id } ?: break
                         if (!ch.pressed) break
-                        onPick(at(ch.position.x / size.width, ch.position.y / size.height))
+                        onPick(spectrumAt(ch.position.x / size.width, ch.position.y / size.height, satNow))
                         ch.consume()
                     }
                 }
@@ -922,10 +955,40 @@ fun ColorSpectrum(color: Int, modifier: Modifier = Modifier, onPick: (Int) -> Un
                 ),
             ),
         )
+        // less saturated: the hues mixed with white (HSV's s), before white / black across
+        if (sat < 1f) drawRect(Color.White.copy(alpha = 1f - sat))
         drawRect(Brush.horizontalGradient(0f to Color.White, 0.5f to Color.Transparent, 1f to Color.Black))
         val m = Offset(fx * size.width, fy * size.height)
         drawCircle(Color(color), 11.dp.toPx(), m)
         drawCircle(Color(0xFF1C1C1E), 11.dp.toPx(), m, style = Stroke(2.5.dp.toPx()))
+    }
+}
+
+/** The spectrum's saturation: grey to the full colour where the marker is; percent at the right. */
+@Composable
+private fun SaturationSlider(style: GlassStyle, sat: Float, from: Int, to: Int, current: Int, under: com.kyant.backdrop.Backdrop?, onValue: (Float) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Txt(stringResource(R.string.color_saturation), style.secondary, size = 13.sp)
+        Spacer(Modifier.width(10.dp))
+        GlassSlider(
+            sat,
+            { onValue(it.coerceIn(0f, 1f)) },
+            style.dark,
+            Modifier.weight(1f).height(30.dp),
+            knobFill = Color(current),
+            knobRing = Color.White,
+            under = under,
+        ) { _, _ ->
+            drawRoundRect(Brush.horizontalGradient(listOf(Color(from), Color(to))), cornerRadius = CornerRadius(size.height / 2))
+        }
+        Spacer(Modifier.width(10.dp))
+        Box(
+            Modifier
+                .width(56.dp)
+                .background(if (style.dark) Color(0x66000000) else Color(0x14000000), CapsuleShape)
+                .padding(vertical = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) { Txt("${(sat * 100).roundToInt()}%", style.content, size = 15.sp) }
     }
 }
 
