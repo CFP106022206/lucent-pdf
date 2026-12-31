@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- The light icon, picked in Settings: tools/make_icon.py --variant=light. -->
+    <!-- The light icon, picked in Settings: tools/make_icon.py, variant light. -->
     <background android:drawable="@drawable/ic_launcher_light_background" />
     <foreground android:drawable="@mipmap/ic_launcher_light_fg" />
     <monochrome android:drawable="@drawable/ic_launcher_foreground" />
