@@ -75,11 +75,24 @@ data class GlassStyle(
 ) {
 
     /**
-     * The theme colour for things on this glass, mended (设置 › 提升可视度) for the glass's own tone
-     * (its tint over a dark or white page): on dark glass only ever lighter, on light only darker,
-     * as its text is white / black whatever page shows through.
+     * The theme colour for things on this glass, mended (设置 › 提升可视度) for how the glass looks:
+     * its tint over what is behind it (dark glass over a light page: over the reader's grey, the
+     * darkest a light page gets). On dark glass only ever lighter, on light only darker, as its
+     * own text (white / black) stands out. As far as its own text stands out, times 0.375, at most
+     * 3 : 1: clear dark glass over a light page is mid grey, where even white is only ~3.4 : 1 and
+     * a colour gets ~1.26 : 1 (still clear by its hue); over a dark page, or 易读 glass, 3 : 1.
      */
-    val accent: Color get() = mendAccent(rawAccent(dark), tint.compositeOver(if (dark) Color(0xFF161618) else Color.White), if (dark) 1 else -1)
+    val accent: Color get() {
+        val under = when {
+            dark && behind.luminance() > 0.5f -> ReaderGapLight
+            dark -> Color(0xFF161618)
+            else -> Color.White
+        }
+        val looks = tint.compositeOver(under)
+        val own = if (dark) Color.White else Color.Black
+        val target = (contrastOf(own.toArgb(), looks.toArgb()) * 0.375).coerceIn(1.0, 3.0)
+        return mendAccent(rawAccent(dark), looks, if (dark) 1 else -1, target)
+    }
 
     /** The theme colour for things on the page behind the glass (text selection). */
     val pageAccent: Color get() = mendAccent(rawAccent(dark), behind)
@@ -750,8 +763,16 @@ fun StatusBarGlass(backdrop: LayerBackdrop, tint: Color, visible: Boolean, modif
 }
 
 /** [argb] mended for [bg] when 提升可视度 is on (see [legibleOn]); as it is when off. */
-internal fun mendAccent(argb: Int, bg: Color, way: Int = 0): Color =
-    Color(if (accentMending()) legibleOn(argb, bg.toArgb(), way) else argb)
+internal fun mendAccent(argb: Int, bg: Color, way: Int = 0, target: Double = 3.0): Color =
+    Color(if (accentMending()) legibleOn(argb, bg.toArgb(), way, target) else argb)
+
+/** WCAG 2's contrast ratio of two colours (1 to 21). */
+internal fun contrastOf(a: Int, b: Int): Double {
+    fun lin(v: Int): Double { val c = v / 255.0; return if (c <= 0.04045) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4) }
+    fun lum(x: Int) = 0.2126 * lin(x shr 16 and 255) + 0.7152 * lin(x shr 8 and 255) + 0.0722 * lin(x and 255)
+    val la = lum(a); val lb = lum(b)
+    return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
+}
 
 /**
  * White or black for a glyph on [bg]: white as iOS keeps it (on orange, green, mid blues…), black
@@ -760,20 +781,23 @@ internal fun mendAccent(argb: Int, bg: Color, way: Int = 0): Color =
 internal fun onColor(bg: Color): Color = if (bg.luminance() > 0.5f) Color.Black else Color.White
 
 /**
- * [argb] made lighter or darker, hue and saturation kept, by just enough to stand 3 : 1 against
- * [bg] (WCAG's least for controls); whichever way needs the smaller change, or if neither gets
+ * [argb] made lighter or darker, hue and saturation kept, by just enough to stand [target] : 1
+ * against [bg] (3 by default, WCAG's least for controls); whichever way needs the smaller change, or if neither gets
  * there, whichever gets furthest. Colours that already do are left as they are. [way] 1 / −1:
  * only lighter / only darker (on dark / light glass: the way its own white / black text stands out
  * from it, whatever page is behind).
  */
-internal fun legibleOn(argb: Int, bg: Int, way: Int = 0): Int {
+internal fun legibleOn(argb: Int, bg: Int, way: Int = 0, target: Double = 3.0): Int {
     // relative luminance and contrast ratio as WCAG 2 measures them
     fun lin(v: Int): Double { val c = v / 255.0; return if (c <= 0.04045) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4) }
     fun lum(x: Int) = 0.2126 * lin(x shr 16 and 255) + 0.7152 * lin(x shr 8 and 255) + 0.0722 * lin(x and 255)
     val bgLum = lum(bg)
     fun ratio(x: Int): Double { val l = lum(x); return (maxOf(l, bgLum) + 0.05) / (minOf(l, bgLum) + 0.05) }
+    // stands out enough, and (one way only) on that side of [bg]: a dark colour on dark glass is no
+    // good however much it stands out by being darker still
+    fun ok(x: Int) = ratio(x) >= target && (way == 0 || (lum(x) >= bgLum) == (way > 0))
     val c = argb or (0xFF shl 24)
-    if (ratio(c) >= 3.0) return c
+    if (ok(c)) return c
     // to hue / saturation / lightness and back
     val r = (c shr 16 and 255) / 255f; val g = (c shr 8 and 255) / 255f; val b = (c and 255) / 255f
     val mx = maxOf(r, g, b); val mn = minOf(r, g, b); val d = mx - mn
@@ -800,15 +824,15 @@ internal fun legibleOn(argb: Int, bg: Int, way: Int = 0): Int {
     fun toward(end: Float): Float {
         var lo = l0
         var hi = end
-        if (ratio(withL(end)) < 3.0) return end
+        if (!ok(withL(end))) return end
         repeat(20) {
             val mid = (lo + hi) / 2
-            if (ratio(withL(mid)) >= 3.0) hi = mid else lo = mid
+            if (ok(withL(mid))) hi = mid else lo = mid
         }
         return hi
     }
     val up = toward(1f); val down = toward(0f)
-    val upOk = ratio(withL(up)) >= 3.0; val downOk = ratio(withL(down)) >= 3.0
+    val upOk = ok(withL(up)); val downOk = ok(withL(down))
     val l = when {
         way > 0 -> up
         way < 0 -> down
