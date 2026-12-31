@@ -71,8 +71,6 @@ fun BoxScope.Scrubber(
     val view = LocalView.current
     var visible by remember { mutableStateOf(false) }
     var grabbed by remember { mutableStateOf(false) }
-    /** A finger on the thumb, not yet held long enough: the thumb shows it at once. */
-    var touched by remember { mutableStateOf(false) }
     LaunchedEffect(grabbed) { onGrabbed(grabbed) }
     /** Counts glides: one ending lets go of the thumb only if no touch has caught it since. */
     val glides = remember { intArrayOf(0) }
@@ -161,7 +159,6 @@ fun BoxScope.Scrubber(
                     )
                     log(if (gliding) "catch" else if (onThumb) "down" else "off-thumb")
                     if (outcome == PENDING) {
-                        touched = true
                         // Member withTimeoutOrNull of AwaitPointerEventScope.
                         withTimeoutOrNull(HOLD_MS) {
                             while (true) {
@@ -172,7 +169,6 @@ fun BoxScope.Scrubber(
                             }
                         }
                         if (outcome == PENDING) outcome = HELD
-                        touched = false
                         log(when (outcome) { HELD -> "held"; UP -> "lifted"; else -> "moved" })
                     }
                     when (outcome) {
