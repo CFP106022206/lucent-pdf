@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -514,19 +515,56 @@ fun TextSelectionLayer(
         androidx.compose.runtime.key(selector.picks) {
             // edit menu above the selection (below it when there is no room)
             var menuSize by remember { mutableStateOf(IntSize.Zero) }
-            // grows out of the selection (from its bottom edge when above it, top edge when below)
-            val below by remember {
+            // the selection's bounds on screen (null: none)
+            fun bounds(): androidx.compose.ui.geometry.Rect? {
+                val cur = selector.sel ?: return null
+                val p = cur.page
+                var t = Float.MAX_VALUE
+                var b = -Float.MAX_VALUE
+                var l = Float.MAX_VALUE
+                var rr = -Float.MAX_VALUE
+                for (r in cur.rects) {
+                    val a = toScreen(p, r.left, r.top)
+                    val z = toScreen(p, r.right, r.bottom)
+                    t = minOf(t, a.y); b = maxOf(b, z.y); l = minOf(l, a.x); rr = maxOf(rr, z.x)
+                }
+                return androidx.compose.ui.geometry.Rect(l, t, rr, b)
+            }
+            val gap = 18 * density.density
+            val handles = 2 * HandleR.value * density.density
+            // where the menu's top goes: above the selection (0), under it and its handles (1), or,
+            // for one taller than the screen, inside it near its top, staying on screen (2)
+            fun menuY(r: androidx.compose.ui.geometry.Rect, side: Int) = when (side) {
+                0 -> r.top - gap - menuSize.height
+                1 -> r.bottom + gap + handles
+                else -> (maxOf(r.top, topLimit) + gap).coerceAtMost(r.bottom - gap - menuSize.height)
+            }
+            fun fits(r: androidx.compose.ui.geometry.Rect, side: Int): Boolean {
+                val y = menuY(r, side)
+                return y >= topLimit && y + menuSize.height <= bottomLimit &&
+                    (side != 2 || y >= r.top) // inside: only while the selection is still under it
+            }
+            // the first side with room; kept while it shows (it follows the text as the page
+            // scrolls, without jumping sides), chosen again once it is gone
+            val wantSide by remember(topLimit, bottomLimit) {
                 androidx.compose.runtime.derivedStateOf {
-                    val cur = selector.sel ?: return@derivedStateOf false
-                    var t = Float.MAX_VALUE
-                    for (r in cur.rects) t = minOf(t, toScreen(cur.page, r.left, r.top).y)
-                    t - 18 * density.density - menuSize.height < topLimit
+                    val r = bounds() ?: return@derivedStateOf 0
+                    (0..2).firstOrNull { fits(r, it) } ?: 0
                 }
             }
+            var side by remember { mutableIntStateOf(wantSide) }
             val shown = remember { MutableTransitionState(false) }
-            shown.targetState = selector.dragging == 0
+            if (!shown.currentState && !shown.targetState) side = wantSide
+            // scrolled so far it would leave the screen: it fades out instead, and back when the text is back
+            val onScreen by remember(topLimit, bottomLimit) {
+                androidx.compose.runtime.derivedStateOf {
+                    val r = bounds() ?: return@derivedStateOf false
+                    fits(r, side)
+                }
+            }
+            shown.targetState = selector.dragging == 0 && onScreen
             EditMenu(
-                shown, below, backdrop, style,
+                shown, side == 1, backdrop, style,
                 listOf(
                     stringResource(R.string.copy) to { onCopy(s.text) },
                     stringResource(R.string.select_all) to { selector.selectAll() },
@@ -535,23 +573,10 @@ fun TextSelectionLayer(
                 Modifier
                     .onSizeChanged { menuSize = it }
                     .offset {
-                        val cur = selector.sel ?: return@offset IntOffset.Zero
-                        val p = cur.page
-                        var t = Float.MAX_VALUE
-                        var b = -Float.MAX_VALUE
-                        var l = Float.MAX_VALUE
-                        var rr = -Float.MAX_VALUE
-                        for (r in cur.rects) {
-                            val a = toScreen(p, r.left, r.top)
-                            val z = toScreen(p, r.right, r.bottom)
-                            t = minOf(t, a.y); b = maxOf(b, z.y); l = minOf(l, a.x); rr = maxOf(rr, z.x)
-                        }
-                        val gap = 18.dp.toPx()
-                        var y = t - gap - menuSize.height
-                        if (y < topLimit) y = b + gap + 2 * HandleR.toPx() // under the handles
-                        y = y.coerceIn(topLimit, maxOf(topLimit, bottomLimit - menuSize.height))
+                        val r = bounds() ?: return@offset IntOffset.Zero
+                        val y = menuY(r, side)
                         val m = 10.dp.toPx()
-                        val x = ((l + rr) / 2 - menuSize.width / 2).coerceIn(m, maxOf(m, state.viewportW - m - menuSize.width))
+                        val x = (r.center.x - menuSize.width / 2).coerceIn(m, maxOf(m, state.viewportW - m - menuSize.width))
                         IntOffset(x.roundToInt(), y.roundToInt())
                     },
             )
