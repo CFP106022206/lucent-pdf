@@ -20,7 +20,7 @@ A liquid-glass interface and edge-to-edge pages, for reading with nothing in the
 
 <div align="center">
 
-<a href="../../releases/latest"><img src="docs/images/en/get-it-on-github.png" height="64" alt="Get it on GitHub"></a>
+<a href="#download"><img src="docs/images/en/get-it-on-github.png" height="64" alt="Get it on GitHub"></a>
 
 </div>
 

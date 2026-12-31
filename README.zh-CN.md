@@ -20,7 +20,7 @@
 
 <div align="center">
 
-<a href="../../releases/latest"><img src="docs/images/zh-CN/get-it-on-github.png" height="64" alt="在 GitHub 下载"></a>
+<a href="#下载"><img src="docs/images/zh-CN/get-it-on-github.png" height="64" alt="在 GitHub 下载"></a>
 
 </div>
 
