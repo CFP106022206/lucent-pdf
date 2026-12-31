@@ -95,7 +95,7 @@ img = over(img, (1, 1, 1), glow * (0x14 / 255))
 # edge with a soft glow round it; the folded corner is a brighter, nearly solid flap, and the page
 # body's edge runs round it (the curve from the top edge, round the flap, into the right edge).
 # PS: how big the page is (the "PDF" mark keeps its size)
-PS = float(next((a.split("=")[1] for a in sys.argv if a.startswith("--page=")), "1.18"))
+PS = float(next((a.split("=")[1] for a in sys.argv if a.startswith("--page=")), "1.10"))
 cx, cy, hx, hy, rr = 0.500, 0.500, 0.175 * PS, 0.230 * PS, 0.036 * PS
 left, right, topy = cx - hx, cx + hx, cy - hy
 ear = 0.100 * PS
