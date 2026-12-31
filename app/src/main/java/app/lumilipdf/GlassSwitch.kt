@@ -54,6 +54,10 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.sign
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
 /*
@@ -244,6 +248,9 @@ private fun Modifier.switchLens(
     /** Its size at rest (lift 0) against its full size: the pill it grows out of. */
     restX: Float = ThumbW / LensW,
     restY: Float = ThumbH / LensH,
+    /** The slider knob's jelly: stretched along its way (> 1 wide) or squashed against an end. */
+    jellyX: () -> Float = { 1f },
+    jellyY: () -> Float = { 1f },
     lift: () -> Float,
 ): Modifier = drawBackdrop(
     backdrop = backdrop,
@@ -283,8 +290,8 @@ private fun Modifier.switchLens(
     layerBlock = {
         val l = lift()
         alpha = (l * 1.4f).coerceIn(0f, 1f)
-        scaleX = restX + (1f - restX) * l
-        scaleY = restY + (1f - restY) * l
+        scaleX = (restX + (1f - restX) * l) * jellyX()
+        scaleY = (restY + (1f - restY) * l) * jellyY()
         compositingStrategy = CompositingStrategy.ModulateAlpha
     },
     onDrawBackdrop = { draw ->
@@ -294,7 +301,7 @@ private fun Modifier.switchLens(
         val mx = 1f + (MinifyX - 1f) * l
         val my = 1f + (MinifyY - 1f) * l
         // undo the layer's growing, then shrink
-        scale(mx / (restX + (1f - restX) * l), my / (restY + (1f - restY) * l), center) { draw() }
+        scale(mx / ((restX + (1f - restX) * l) * jellyX()), my / ((restY + (1f - restY) * l) * jellyY()), center) { draw() }
     },
 )
 
@@ -378,9 +385,50 @@ fun GlassSlider(
     val end by rememberUpdatedState(onEnd)
     var widthPx by remember { mutableFloatStateOf(0f) }
     val r = with(density) { ThumbW.toPx() / 2f }
-    /** Where the finger has the knob while dragging: it follows the finger, not the (rounded) value. */
-    var held by remember { mutableFloatStateOf(-1f) }
-    fun knobX() = r + (widthPx - 2 * r).coerceAtLeast(0f) * (if (held >= 0f) held else f)
+    val lensHalf = with(density) { LensW.toPx() / 2f }
+    fun span() = (widthPx - 2 * r).coerceAtLeast(1f)
+    /**
+     * The knob, 0..1 along the track, as the tab switch's thumb: it springs after the finger (not
+     * after the rounded value), goes a little past an end against a rubber band, and bounces back.
+     */
+    val pos = remember { Animatable(f) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(f) { if (!dragging && !pos.isRunning) pos.snapTo(f) }
+    // Jelly (the tab switch's): moving fast stretches the knob; reaching an end knocks it into a
+    // squash that springs back by itself. > 0 stretches, < 0 squashes.
+    var jelly by remember { mutableFloatStateOf(0f) }
+    var wallSide by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        var dv = 0f
+        var wasWall = false
+        var lastT = 0L
+        while (true) {
+            if (abs(jelly) < 0.002f && abs(dv) < 0.01f && !pos.isRunning) {
+                jelly = 0f; dv = 0f; lastT = 0L
+                snapshotFlow { pos.isRunning }.first { it }
+            }
+            withFrameNanos { t ->
+                val dt = if (lastT == 0L) 1f / 60f else ((t - lastT) / 1e9f).coerceIn(0.001f, 0.05f)
+                lastT = t
+                val v = abs(pos.velocity) * span() / (2 * r)   // knob widths a second
+                val o = pos.value.let { if (it < 0f) it else if (it > 1f) it - 1f else 0f }
+                val wall = o != 0f
+                if (wall && !wasWall) {
+                    wallSide = sign(o)
+                    dv -= (0.5f * v).coerceIn(1.2f, 4.5f)
+                }
+                wasWall = wall
+                val target = if (wall) 0f else (v * 0.02f).coerceAtMost(0.22f)
+                dv += (-JellyK * (jelly - target) - JellyC * dv) * dt
+                jelly = (jelly + dv * dt).coerceIn(-0.34f, 0.3f)
+            }
+        }
+    }
+    fun jx() = 1f + jelly
+    fun jy() = 1f - jelly * 0.55f
+    fun knobX() = r + span() * pos.value.coerceIn(0f, 1f)
+    /** Squashed against an end, the far side gives way: the side at the end stays put. */
+    fun squashShift(half: Float) = if (jelly < 0f) wallSide * half * -jelly else 0f
     Box(
         modifier
             .onSizeChanged { widthPx = it.width.toFloat() }
@@ -388,23 +436,34 @@ fun GlassSlider(
                 awaitEachGesture {
                     val d = awaitFirstDown()
                     d.consume()
+                    dragging = true
                     scope.launch { lift.animateTo(1f, Swell) }
-                    fun set(x: Float) {
-                        val v = ((x - r) / (size.width - 2 * r).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        held = v
-                        change(v)
+                    val sp = (size.width - 2 * r).coerceAtLeast(1f)
+                    val k = sp / (2 * r)                                   // 1 = a knob's width
+                    fun band(e: Float) = e * 0.3f / (1f + e * 0.8f)       // the tab switch's rubber band
+                    fun aim(x: Float): Float {
+                        val t = (x - r) / sp
+                        return when {
+                            t < 0f -> -band(-t * k) / k
+                            t > 1f -> 1f + band((t - 1f) * k) / k
+                            else -> t
+                        }
                     }
-                    set(d.position.x)
+                    change(((d.position.x - r) / sp).coerceIn(0f, 1f))
+                    scope.launch { pos.animateTo(aim(d.position.x), KnobBounce) }
                     while (true) {
                         val e = awaitPointerEvent()
                         val ch = e.changes.firstOrNull { it.id == d.id } ?: break
                         if (!ch.pressed) break
-                        set(ch.position.x)
                         ch.consume()
+                        change(((ch.position.x - r) / sp).coerceIn(0f, 1f))
+                        val a = aim(ch.position.x)
+                        scope.launch { pos.animateTo(a, KnobFollow) }
                     }
-                    held = -1f
+                    dragging = false
                     end()
                     scope.launch {
+                        launch { pos.animateTo(pos.targetValue.coerceIn(0f, 1f), KnobBounce) }
                         delay(60)
                         lift.animateTo(0f, Settle)
                     }
@@ -417,13 +476,13 @@ fun GlassSlider(
         // resting pill, fading as the lens swells (the switch's thumb)
         Box(
             Modifier
-                .offset { IntOffset((knobX() - r).roundToInt(), 0) }
+                .offset { IntOffset((knobX() - r + squashShift(r)).roundToInt(), 0) }
                 .size(ThumbW, ThumbH)
                 .graphicsLayer {
                     alpha = (1f - lift.value * 1.6f).coerceIn(0f, 1f)
                     val k = 1f + 0.3f * lift.value
-                    scaleX = k
-                    scaleY = k
+                    scaleX = k * jx()
+                    scaleY = k * jy()
                     // a tight shadow: on the thin track a switch's (2 dp) spreads too far
                     shadowElevation = 0.8.dp.toPx() * alpha
                     ambientShadowColor = Color.Black.copy(alpha = 0.5f)
@@ -451,9 +510,9 @@ fun GlassSlider(
                         val w = LensW.roundToPx()
                         val h = LensH.roundToPx()
                         val p = m.measure(Constraints.fixed(w, h))
-                        layout(0, 0) { p.place((knobX() - w / 2f).roundToInt(), -h / 2) }
+                        layout(0, 0) { p.place((knobX() + squashShift(lensHalf) - w / 2f).roundToInt(), -h / 2) }
                     }
-                    .switchLens(behind, dark, surface) { lift.value },
+                    .switchLens(behind, dark, surface, jellyX = { jx() }, jellyY = { jy() }) { lift.value },
             )
         }
     }
@@ -541,5 +600,8 @@ private const val TrackPullShare = 0.37f
 private const val LensTint = 0.08f
 
 private val Swell = spring<Float>(dampingRatio = 0.62f, stiffness = 600f)
+/** The slider knob, as the tab switch's thumb: bouncy to a tap or back off an end, tight after the finger. */
+private val KnobBounce = spring<Float>(dampingRatio = 0.6f, stiffness = 300f)
+private val KnobFollow = spring<Float>(dampingRatio = 0.85f, stiffness = 1500f)
 private val Travel = spring<Float>(dampingRatio = 0.68f, stiffness = 420f)
 private val Settle = spring<Float>(dampingRatio = 0.85f, stiffness = 420f)

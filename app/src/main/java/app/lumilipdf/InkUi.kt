@@ -484,7 +484,7 @@ private fun WidthSlider(style: GlassStyle, tool: InkTool, value: Float, dot: Col
         ) { x, r ->
             val y = size.height / 2
             drawLine(style.separator, Offset(r, y), Offset(size.width - r, y), TrackLine.toPx(), StrokeCap.Round)
-            drawLine(Color(0xFF0A84FF), Offset(r, y), Offset(x, y), TrackLine.toPx(), StrokeCap.Round)
+            drawLine(accentColor(style.dark), Offset(r, y), Offset(x, y), TrackLine.toPx(), StrokeCap.Round)
         }
         Spacer(Modifier.width(8.dp))
         Txt(
@@ -923,7 +923,7 @@ fun HexField(style: GlassStyle, color: Int, onPick: (Int) -> Unit) {
                 .border(0.7.dp, style.separator, com.kyant.shapes.RoundedRectangle(16.dp)),
         )
         Spacer(Modifier.weight(1f))
-        Txt("Hex #", Color(0xFF0A84FF), size = 15.sp)
+        Txt("Hex #", accentColor(style.dark), size = 15.sp)
         Spacer(Modifier.width(10.dp))
         var text by remember(color) { mutableStateOf("%06X".format(color and 0xFFFFFF)) }
         androidx.compose.foundation.text.BasicTextField(
@@ -941,7 +941,7 @@ fun HexField(style: GlassStyle, color: Int, onPick: (Int) -> Unit) {
             textStyle = androidx.compose.ui.text.TextStyle(
                 color = style.content, fontSize = 17.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             ),
-            cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFF0A84FF)),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(accentColor(style.dark)),
         )
     }
 }

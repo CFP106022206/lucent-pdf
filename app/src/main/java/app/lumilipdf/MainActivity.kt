@@ -612,7 +612,7 @@ fun PasswordScreen(name: String, wrong: Boolean, onBack: () -> Unit, onSubmit: (
                     onValueChange = { text = it },
                     singleLine = true,
                     textStyle = TextStyle(color = style.content, fontSize = 17.sp),
-                    cursorBrush = SolidColor(Color(0xFF0A84FF)),
+                    cursorBrush = SolidColor(accentColor(style.dark)),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { onSubmit(text) }),
@@ -622,7 +622,7 @@ fun PasswordScreen(name: String, wrong: Boolean, onBack: () -> Unit, onSubmit: (
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 DialogButton(stringResource(R.string.back), style.content, style.separator, Modifier.weight(1f), onBack)
-                DialogButton(stringResource(R.string.open), Color.White, Color(0xFF0A84FF), Modifier.weight(1f)) { onSubmit(text) }
+                DialogButton(stringResource(R.string.open), Color.White, accentColor(style.dark), Modifier.weight(1f)) { onSubmit(text) }
             }
         }
     }
@@ -647,7 +647,7 @@ fun MessageScreen(title: String, message: String, onBack: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             Txt(message, style.secondary, size = 14.sp)
             Spacer(Modifier.height(18.dp))
-            DialogButton(stringResource(R.string.back), Color.White, Color(0xFF0A84FF), Modifier.fillMaxWidth(), onBack)
+            DialogButton(stringResource(R.string.back), Color.White, accentColor(style.dark), Modifier.fillMaxWidth(), onBack)
         }
     }
 }
