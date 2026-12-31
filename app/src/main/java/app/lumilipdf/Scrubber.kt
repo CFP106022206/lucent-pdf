@@ -89,7 +89,7 @@ fun BoxScope.Scrubber(
     }
 
     val alpha by animateFloatAsState(if (visible || grabbed) 1f else 0f, tween(if (visible) 120 else 350), label = "scrubAlpha")
-    val thumbW by animateDpAsState(if (grabbed || touched) 9.dp else 4.5.dp, spring(0.6f, 1500f), label = "thumbW")
+    val thumbW by animateDpAsState(if (grabbed) 9.dp else 4.5.dp, spring(0.6f, 1500f), label = "thumbW")
     if (alpha == 0f && !visible) return
 
     val edge = with(density) { 6.dp.toPx() }
@@ -247,7 +247,7 @@ fun BoxScope.Scrubber(
                 // iOS-like: dark thumb on light pages (light on dark ones), one even colour (no
                 // lighter outline round a darker middle)
                 .background(
-                    (if (pageDark) Color.White else Color.Black).copy(alpha = if (grabbed) 0.72f else if (touched) 0.6f else 0.42f),
+                    (if (pageDark) Color.White else Color.Black).copy(alpha = if (grabbed) 0.72f else 0.42f),
                     CapsuleShape,
                 ),
         )
