@@ -125,6 +125,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
@@ -284,6 +285,13 @@ private fun Reader(
      * see Prefs.position): it changes when markup or page edits are saved into the file.
      */
     var fileSize by remember(doc) { mutableLongStateOf(basics.size) }
+    /** The file as it was opened or last saved by us (see FileInfo.signature): changed elsewhere if it differs. */
+    var fileSig by remember(doc) { mutableStateOf<String?>(null) }
+    LaunchedEffect(doc) { fileSig = withContext(Dispatchers.IO) { FileInfo.signature(context, uri) } }
+    /** The file was changed elsewhere: 覆盖 / 另存 is being asked. */
+    var changedOpen by remember { mutableStateOf(false) }
+    /** 覆盖 was chosen: the next save writes over the changes made elsewhere. */
+    var overwriteOk by remember { mutableStateOf(false) }
 
     // each file keeps its own 深色背景 (a new one opens light)
     var dark by remember { mutableStateOf(prefs.darkFor(uri, basics.name, basics.size)) }
@@ -697,6 +705,9 @@ private fun Reader(
      * place, recognised text, the recent files entry) moves along, or it would be lost next time.
      */
     suspend fun followSize() {
+        // ours now: what a later save compares with
+        fileSig = withContext(Dispatchers.IO) { FileInfo.signature(context, uri) }
+        overwriteOk = false
         val now = withContext(Dispatchers.IO) { FileInfo.basics(context, uri).size }
         val was = fileSize
         if (now < 0 || was < 0 || now == was) return
@@ -721,12 +732,24 @@ private fun Reader(
             doc.editGen = g
             return true
         }
+        // changed elsewhere since it was opened: never written over unasked (in the background:
+        // left for the next save made in front of the user)
+        if (saveTarget == uri && !overwriteOk) {
+            val was = fileSig
+            val now = if (was == null) null else withContext(Dispatchers.IO) { FileInfo.signature(context, uri) }
+            if (was != null && now != null && now != was) {
+                if (interactive) changedOpen = true
+                return false
+            }
+        }
         return try {
             doc.saveInk(context, list, uri, saveTarget)
+            // before the marks count as saved: nothing may wait between that and what runs after
+            // the save (markup mode ending), or markup mode would start taking them out again
+            if (saveTarget == uri) followSize()
             val g = doc.editGen + 1
             ink.markSaved(list, g)
             doc.editGen = g
-            if (saveTarget == uri) followSize()
             true
         } catch (e: SecurityException) {
             if (interactive) requestWrite()
@@ -734,6 +757,8 @@ private fun Reader(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
+            // a write that broke off halfway changed the file too: by us, not elsewhere
+            if (saveTarget == uri) fileSig = withContext(Dispatchers.IO) { FileInfo.signature(context, uri) }
             if (interactive) toast(context.getString(R.string.markup_save_failed, e.message ?: e.javaClass.simpleName))
             false
         }
@@ -875,17 +900,34 @@ private fun Reader(
             // (else the copy stays in the file while the mark moves, or is dropped with no mark to
             // write it again).
             val queue = ArrayDeque(range.toList())
+            try {
             while (queue.isNotEmpty()) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val i = queue.removeFirst()
                 if (i in ink.loadedPages || i !in 0 until doc.pageCount) continue
-                val got = runCatching { doc.takeInk(i) }.getOrDefault(emptyList())
+                // taken off the page and handed to the markup as one step, never cut in two: marks
+                // taken off but dropped (markup mode ending meanwhile) would be out of reach, and
+                // gone from the file at the next save
+                val got = withContext(kotlinx.coroutines.NonCancellable) {
+                    try {
+                        doc.takeInk(i)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        android.util.Log.w("LumiliPDF", "take markup off page $i", e)
+                        emptyList()
+                    }
+                }
                 val (copies, own) = got.partition { ink.isCopy(it) }
                 ink.loaded(i, own)
                 if (got.isNotEmpty()) changed = true
                 copies.forEach { queue += ink.homeOf(it) }
                 own.forEach { st -> ink.reach(st).forEach { queue += it } }
             }
-            if (changed) doc.editGen += 1
+            } finally {
+                // also when stopped halfway: the pages taken off must render without their marks
+                if (changed) doc.editGen += 1
+            }
         }
     }
 
@@ -1073,9 +1115,10 @@ private fun Reader(
     /** Something over the page that back closes first (the handler below). */
     val popupOpen = titleMenuOpen || renameOpen || selector.sel != null || protectOpen || copyAsk != null || menuOpen || infoOpen ||
         gotoOpen || searchOpen || colorOpen || widthOpen || selColorOpen || plusOpen || sigPadOpen || sigManageOpen || sigPopOpen ||
-        textOpen || shapeOpen
+        textOpen || shapeOpen || changedOpen
     BackHandler(enabled = popupOpen || ink.active) {
         when {
+            changedOpen -> { changedOpen = false; afterSave = null; toast(context.getString(R.string.markup_not_saved)) }
             renameOpen -> renameOpen = false
             titleMenuOpen -> titleMenuOpen = false
             protectOpen -> protectOpen = false
@@ -1733,6 +1776,21 @@ private fun Reader(
                     protectSaver.launch(baseName + context.getString(R.string.protected_file_suffix) + darkSuffix() + ".pdf")
                 },
                 onCancel = { protectOpen = false },
+            )
+        }
+        Overlay(changedOpen, { changedOpen = false; afterSave = null; toast(context.getString(R.string.markup_not_saved)) }) { p ->
+            FileChangedDialog(
+                backdrop, style, p,
+                Modifier.align(Alignment.Center),
+                onOverwrite = {
+                    changedOpen = false
+                    overwriteOk = true
+                    commit(afterSave ?: {})
+                },
+                onSaveAs = {
+                    changedOpen = false
+                    saveAs.launch(baseName + context.getString(R.string.markup_file_suffix) + ".pdf")
+                },
             )
         }
         Overlay(copyAsk != null, { copyAsk = null }) { p ->

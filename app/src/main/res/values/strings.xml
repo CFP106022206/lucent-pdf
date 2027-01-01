@@ -10,7 +10,6 @@
     <string name="new_pdf_failed">Couldn’t create the file: %1$s</string>
     <string name="recent">Recent</string>
     <string name="file_gone">This file is no longer available</string>
-    <string name="file_no_access">Lumili PDF doesn’t have permission to open this file. Choose it again with Open PDF.</string>
     <string name="file_copied">Copy saved</string>
     <string name="copy_failed">Couldn’t copy: %1$s</string>
     <string name="deleted">Deleted</string>
@@ -53,9 +52,8 @@
     <string name="version">Version %1$s</string>
     <string name="about_footer">Open source under the Apache-2.0 license. Files are opened and saved only on this device, never uploaded.</string>
     <string name="theme_color">Theme Color</string>
-    <string name="theme_footer">Used for check marks, chosen buttons, button text and the text cursor. Too light or too dark a color is adjusted by Boost Visibility.</string>
-    <string name="accent_fix">Boost Visibility</string>
-    <string name="accent_fix_sub">Makes a theme color that is too dark in dark mode, or too light in light mode, easier to see</string>
+    <string name="theme_footer">Used for check marks, chosen buttons, button text and the text cursor. Too light or too dark a color is adjusted by Auto Boost Visibility.</string>
+    <string name="accent_fix">Auto Boost Visibility</string>
     <string name="restore_default">Restore Default Theme Colour</string>
     <string name="default_value">Default</string>
     <string name="custom">Custom</string>

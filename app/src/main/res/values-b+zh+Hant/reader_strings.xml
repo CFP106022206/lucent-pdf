@@ -195,4 +195,8 @@
     <string name="stylus_only_auto">偵測到觸控筆，已開啟「僅用觸控筆繪圖」，可在設定中關閉</string>
     <string name="compact_pages">緊湊頁距</string>
     <string name="compact_pages_footer">頁與頁之間只留一條細線，像一張連續的紙，適合連續書寫和跨頁標註。</string>
+    <string name="file_no_access">流璃PDF 沒有權限開啟這個檔案。請用「開啟 PDF」重新選擇它。</string>
+    <string name="file_changed_title">檔案已在別處被修改</string>
+    <string name="file_changed_body">開啟之後，這個檔案被其他應用程式或視窗改過。覆蓋會捨棄那些改動；另存會把你的改動存成一個新檔案。</string>
+    <string name="overwrite">覆蓋</string>
 </resources>

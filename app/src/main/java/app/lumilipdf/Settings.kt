@@ -567,7 +567,7 @@ private fun WallpaperGroup(c: Palette, prefs: Prefs, push: (String) -> Unit, ask
                 value = if (themeAccent == 0) stringResource(R.string.default_value) else stringResource(R.string.custom),
                 chevron = true,
             ) { push("theme") },
-            Item(stringResource(R.string.accent_fix), sub = stringResource(R.string.accent_fix_sub), switch = accentFix, onSwitch = { prefs.fixAccent = it }),
+            Item(stringResource(R.string.accent_fix), switch = accentFix, onSwitch = { prefs.fixAccent = it }),
         ),
     )
 }

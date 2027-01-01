@@ -15,6 +15,30 @@ data class FileBasics(val name: String, val size: Long, val modified: Long?, val
 object FileInfo {
 
     /**
+     * What tells whether the file was changed meanwhile (by another app or window): its size and a
+     * hash of its last 64 KB. Any save rewrites a PDF or appends to its end, so the tail changes;
+     * unlike the provider's modified time, which some bring up to date only later. Null when the
+     * file cannot be read that way (then nothing is compared).
+     */
+    fun signature(context: Context, uri: Uri): String? = runCatching {
+        val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return@runCatching null
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+            val size = pfd.statSize
+            if (size < 0) return@runCatching null
+            val ch = input.channel
+            ch.position(maxOf(0L, size - 65536))
+            val md = java.security.MessageDigest.getInstance("SHA-1")
+            val buf = java.nio.ByteBuffer.allocate(1 shl 16)
+            while (ch.read(buf) > 0) {
+                buf.flip()
+                md.update(buf)
+                buf.clear()
+            }
+            "$size:" + md.digest().joinToString("") { "%02x".format(it) }
+        }
+    }.getOrNull()
+
+    /**
      * The file is there but this app may not read it: the access it was given has ended (a file
      * handed over by another app for one look), or a file:// path outside what it may read.
      */

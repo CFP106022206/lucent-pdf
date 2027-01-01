@@ -215,4 +215,8 @@
     <string name="stylus_only_auto">Stylus detected: “Only Draw with Stylus” is on. You can turn it off in Settings.</string>
     <string name="compact_pages">Compact Page Gaps</string>
     <string name="compact_pages_footer">Pages sit one thin line apart, like one long sheet: handy for writing and marking up across pages.</string>
+    <string name="file_no_access">Lumili PDF doesn’t have permission to open this file. Choose it again with Open PDF.</string>
+    <string name="file_changed_title">File Changed Elsewhere</string>
+    <string name="file_changed_body">Another app or window changed this file after it was opened. Overwrite discards those changes; Save As keeps yours in a new file.</string>
+    <string name="overwrite">Overwrite</string>
 </resources>

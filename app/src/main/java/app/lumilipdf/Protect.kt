@@ -159,3 +159,34 @@ fun SaveCopyDialog(
         }
     }
 }
+
+/**
+ * Asked before saving into the file when it was changed elsewhere after it was opened (another
+ * app, another window): write over those changes, or keep ours in a new file. Tapping outside
+ * leaves it unsaved for now.
+ */
+@Composable
+fun FileChangedDialog(
+    backdrop: LayerBackdrop,
+    style: GlassStyle,
+    p: () -> Float,
+    modifier: Modifier,
+    onOverwrite: () -> Unit,
+    onSaveAs: () -> Unit,
+) {
+    Column(
+        modifier
+            .width(320.dp)
+            .glassPanel(backdrop, style, panelShape(28.dp), popInLayer(p, TransformOrigin(0.5f, 0.5f)))
+            .eatTaps()
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Txt(stringResource(R.string.file_changed_title), style.content, size = 17.sp, weight = FontWeight.SemiBold)
+        Txt(stringResource(R.string.file_changed_body), style.secondary, size = 14.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DialogButton(stringResource(R.string.overwrite), Color(0xFFFF453A), style.separator, Modifier.weight(1f), onOverwrite)
+            DialogButton(stringResource(R.string.save_as), Color.White, accentColor(style.dark), Modifier.weight(1f), onSaveAs)
+        }
+    }
+}

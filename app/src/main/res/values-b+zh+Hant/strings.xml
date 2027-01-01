@@ -8,7 +8,6 @@
     <string name="new_pdf_failed">無法建立檔案：%1$s</string>
     <string name="recent">最近開啟</string>
     <string name="file_gone">檔案已無法存取</string>
-    <string name="file_no_access">流璃PDF 沒有權限開啟這個檔案。請用「開啟 PDF」重新選擇它。</string>
     <string name="file_copied">已複製</string>
     <string name="copy_failed">複製失敗：%1$s</string>
     <string name="deleted">已刪除</string>
@@ -49,9 +48,8 @@
     <string name="version">版本 %1$s</string>
     <string name="about_footer">開放原始碼授權：Apache-2.0。檔案只在本機開啟和儲存，不會上傳。</string>
     <string name="theme_color">主題顏色</string>
-    <string name="theme_footer">用於勾選標記、選取的按鈕、按鈕文字和文字游標等。太淺或太深的顏色可由「提升可視度」自動修正。</string>
-    <string name="accent_fix">提升可視度</string>
-    <string name="accent_fix_sub">主題顏色在深色模式下太暗、淺色模式下太淺時，自動調整到看得清楚</string>
+    <string name="theme_footer">用於勾選標記、選取的按鈕、按鈕文字和文字游標等。太淺或太深的顏色可由「自動提升可視度」自動修正。</string>
+    <string name="accent_fix">自動提升可視度</string>
     <string name="restore_default">恢復預設主題顏色</string>
     <string name="default_value">預設</string>
     <string name="custom">自訂</string>

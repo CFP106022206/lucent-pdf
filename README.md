@@ -139,7 +139,7 @@ What's new in each version: [Changelog](CHANGELOG.md)
 - Hold a file: info, rename, duplicate, remove from the list, delete the file
 - Default PDF reader: while Lumili PDF isn't the default, a bar at the top of the home screen says so. Tap it and pick Lumili PDF → “Always” in the system's “Open with”; if another app is the default, a tap takes you to its settings to clear it. The bar goes away once it's done
 - A wallpaper of your own behind it
-- **Theme colour** (Settings): the colour of check marks, chosen buttons and the text cursor. “Boost Visibility” lightens a colour too dark for dark mode, or darkens one too light for light mode
+- **Theme colour** (Settings): the colour of check marks, chosen buttons and the text cursor. “Auto Boost Visibility” lightens a colour too dark for dark mode, or darkens one too light for light mode
 
 ## Languages
 
