@@ -1806,12 +1806,16 @@ private fun Reader(
 internal fun Overlay(open: Boolean, onDismiss: () -> Unit, dim: Boolean = true, content: @Composable BoxScope.(() -> Float) -> Unit) {
     // Same motion as the "…" menu: one springy swell past full size and back; calm on the way in.
     val anim = remember { Animatable(0f) }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     LaunchedEffect(open) {
         if (open) {
             // one underdamped spring: overshoots ~5% and settles in a single motion (a tween to
             // 1.06 followed by a separate spring back stalled at the peak)
             anim.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 400f))
         } else {
+            // a field in it (the hex code) lets go first: its handles and 剪切/复制 menu live in
+            // windows of their own, left behind flying off as the panel shrinks away; the keyboard goes too
+            if (anim.value > 0f) focus.clearFocus()
             anim.animateTo(0f, spring(dampingRatio = 1f, stiffness = 650f))
         }
     }
