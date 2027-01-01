@@ -809,6 +809,12 @@ private fun Reader(
             val to = writeUri
             if (to != null) doc.writeBack(context, to) else doc.writeBack(context)
             followSize()
+            if (to != null) {
+                // in 最近打开 from now on through the link that may write it (the one it was opened
+                // with could not go there: it is not kept), its texts' words along
+                prefs.texts(uri)?.let { prefs.saveTexts(to, it) }
+                prefs.addRecent(to, basics.name, fileSize)
+            }
             saveFails = 0
             true
         } catch (e: SecurityException) {

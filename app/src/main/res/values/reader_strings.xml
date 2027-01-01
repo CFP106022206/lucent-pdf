@@ -219,8 +219,8 @@
     <string name="file_changed_title">File Changed Elsewhere</string>
     <string name="file_changed_body">Another app or window changed this file after your edits started. Overwrite discards those changes; Save As keeps yours in a new file.</string>
     <string name="overwrite">Overwrite</string>
-    <string name="read_only_title">Read-Only Access</string>
-    <string name="read_only_body">The app that opened this file only allows reading it. Tap the same file in the next window to save straight back to it, now and next time.</string>
+    <string name="read_only_title">No Access</string>
+    <string name="read_only_body">This file was opened from another app, which only allows reading it. Tap the button to choose the file again and get access.</string>
     <string name="choose_file">Choose File</string>
     <string name="access_not_same">That’s a different file. Markup not saved.</string>
     <string name="save_failed_retry">Not Saved · Tap to Retry</string>
