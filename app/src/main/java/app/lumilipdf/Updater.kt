@@ -53,7 +53,8 @@ object Updater {
     private const val CHANNEL = "update"
     private const val NOTE_ID = 7
 
-    class Release(val tag: String, val version: String, val url: String, val size: Long)
+    /** [url]: GitHub's; [mirrors]: the same file elsewhere (see [mirrorsIn]). */
+    class Release(val tag: String, val version: String, val url: String, val size: Long, val mirrors: List<String> = emptyList())
 
     class Progress(val done: Long, val total: Long, val perSecond: Double) {
         val percent get() = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
@@ -171,7 +172,8 @@ object Updater {
         val tag = p.getString("update_tag", null)
         val url = p.getString("update_url", null)
         if (tag != null && url != null && newer(tag, versionName(c))) {
-            latest = Release(tag, tag.removePrefix("v"), url, p.getLong("update_size", 0))
+            val mirrors = p.getString("update_mirrors", null)?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
+            latest = Release(tag, tag.removePrefix("v"), url, p.getLong("update_size", 0), mirrors)
             notes = p.getString("update_notes", null)
             ready = file(c).exists() && verify(c, file(c))
             if (!ready) file(c).delete()
@@ -182,7 +184,7 @@ object Updater {
     }
 
     private fun forget(c: Context) {
-        sp?.edit()?.remove("update_tag")?.remove("update_url")?.remove("update_size")?.remove("update_notes")?.apply()
+        sp?.edit()?.remove("update_tag")?.remove("update_url")?.remove("update_size")?.remove("update_mirrors")?.remove("update_notes")?.apply()
         latest = null
         notes = null
         ready = false
@@ -237,8 +239,10 @@ object Updater {
                     ready = false
                     notes = null
                 }
-                latest = Release(tag, tag.removePrefix("v"), url, size)
-                sp?.edit()?.putString("update_tag", tag)?.putString("update_url", url)?.putLong("update_size", size)?.apply()
+                val mirrors = mirrorsIn(json.optString("body"), tag, want)
+                latest = Release(tag, tag.removePrefix("v"), url, size, mirrors)
+                sp?.edit()?.putString("update_tag", tag)?.putString("update_url", url)?.putLong("update_size", size)
+                    ?.putString("update_mirrors", mirrors.joinToString("\n"))?.apply()
                 // what is new, best effort: without it the card says where to read it
                 val md = withContext(Dispatchers.IO) { runCatching { notesFor(c, tag) }.getOrNull() }
                 if (md != null) {
@@ -276,6 +280,30 @@ object Updater {
         return out.toString().trim().ifEmpty { null }
     }
 
+    /**
+     * Mirrors named in the release's description, hidden there as comments, one per line:
+     * `<!-- lumili-mirror: https://example.com/releases/{tag}/{name} -->` ({tag}: v0.4.0, {name}:
+     * LumiliPDF.apk or LumiliPDF-full.apk). Only https. Editing the latest release's description
+     * is enough to add one: nothing in the app changes.
+     */
+    private fun mirrorsIn(body: String, tag: String, name: String): List<String> =
+        Regex("""<!--\s*lumili-mirror:\s*(\S+)\s*-->""").findAll(body)
+            .map { it.groupValues[1].replace("{tag}", tag).replace("{name}", name) }
+            .filter { it.startsWith("https://") || it.startsWith("http://127.0.0.1:") }
+            .distinct().toList()
+
+    /** Mainland China, where GitHub's downloads are slow: the mirrors are tried first there. */
+    private fun inChina(): Boolean {
+        val tz = java.util.TimeZone.getDefault().id
+        return Locale.getDefault().country == "CN" ||
+            tz in setOf("Asia/Shanghai", "Asia/Chongqing", "Asia/Harbin", "Asia/Urumqi", "Asia/Kashgar", "PRC")
+    }
+
+    private fun sources(rel: Release) = if (inChina()) rel.mirrors + rel.url else listOf(rel.url) + rel.mirrors
+
+    /** A source given up on: too slow to be worth waiting for while another is left to try. */
+    private class TooSlow : Exception()
+
     // ---- download ------------------------------------------------------------------------------
 
     /** 下载并安装: in [UpdateService], in the background. */
@@ -285,58 +313,86 @@ object Updater {
         context.startForegroundService(Intent(context, UpdateService::class.java))
     }
 
-    /** The download itself, run by [UpdateService]; [onProgress] for its notification. */
+    /**
+     * The download itself, run by [UpdateService]; [onProgress] for its notification. Each source
+     * in turn ([sources]): one that cannot be reached, is slower than 48 KB/s 6 s in, or gives a
+     * file that fails [verify], is left for the next; the last one is waited for however slow.
+     */
     internal suspend fun runDownload(c: Context, onProgress: (Release, Progress) -> Unit): Boolean {
         val rel = latest ?: run { progress = null; return false }
         val part = File(dir(c), "update.apk.part")
         val out = file(c)
         out.delete()
-        val ok = withContext(Dispatchers.IO) {
-            try {
-                val conn = open(rel.url)
+        val urls = sources(rel)
+        var ok = false
+        for ((i, url) in urls.withIndex()) {
+            val last = i == urls.lastIndex
+            progress = Progress(0, rel.size, 0.0)
+            val got = withContext(Dispatchers.IO) {
                 try {
-                    if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
-                    val total = conn.contentLengthLong.takeIf { it > 0 } ?: rel.size
-                    var done = 0L
-                    var speed = 0.0
-                    var lastT = System.nanoTime()
-                    var lastDone = 0L
-                    conn.inputStream.use { input ->
-                        part.outputStream().use { o ->
-                            val buf = ByteArray(64 * 1024)
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                o.write(buf, 0, n)
-                                done += n
-                                val now = System.nanoTime()
-                                val dt = (now - lastT) / 1e9
-                                if (dt >= 0.25) {
-                                    val inst = (done - lastDone) / dt
-                                    // smoothed, so the time left does not jump about
-                                    speed = if (speed == 0.0) inst else speed * 0.7 + inst * 0.3
-                                    lastT = now
-                                    lastDone = done
-                                    val p = Progress(done, total, speed)
-                                    withContext(Dispatchers.Main) { progress = p; onProgress(rel, p) }
-                                }
-                            }
-                        }
-                    }
-                    if (total > 0 && done != total) error("short")
-                } finally {
-                    conn.disconnect()
+                    fetch(url, part, rel.size, last) { p -> withContext(Dispatchers.Main) { progress = p; onProgress(rel, p) } }
+                    part.renameTo(out) && verify(c, out)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
                 }
-                part.renameTo(out) && verify(c, out)
-            } catch (_: Exception) {
-                false
             }
+            part.delete()
+            if (got) {
+                ok = true
+                break
+            }
+            out.delete()
         }
-        part.delete()
-        if (!ok) out.delete()
         progress = null
         ready = ok
         return ok
+    }
+
+    /** [url] into [part]; throws when it fails (or, unless [last], is [TooSlow]). */
+    private suspend fun fetch(url: String, part: File, size: Long, last: Boolean, report: suspend (Progress) -> Unit) {
+        val conn = open(url).apply {
+            if (!last) {
+                connectTimeout = 8_000
+                readTimeout = 10_000
+            }
+        }
+        try {
+            if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
+            val total = conn.contentLengthLong.takeIf { it > 0 } ?: size
+            val start = System.nanoTime()
+            var done = 0L
+            var speed = 0.0
+            var lastT = start
+            var lastDone = 0L
+            conn.inputStream.use { input ->
+                part.outputStream().use { o ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        o.write(buf, 0, n)
+                        done += n
+                        val now = System.nanoTime()
+                        val dt = (now - lastT) / 1e9
+                        if (dt >= 0.25) {
+                            val inst = (done - lastDone) / dt
+                            // smoothed, so the time left does not jump about
+                            speed = if (speed == 0.0) inst else speed * 0.7 + inst * 0.3
+                            lastT = now
+                            lastDone = done
+                            report(Progress(done, total, speed))
+                        }
+                        val elapsed = (now - start) / 1e9
+                        if (!last && elapsed > 6 && done / elapsed < 48 * 1024) throw TooSlow()
+                    }
+                }
+            }
+            if (total > 0 && done != total) error("short")
+        } finally {
+            conn.disconnect()
+        }
     }
 
     /** This app, signed with the key this one is, and newer than it. */

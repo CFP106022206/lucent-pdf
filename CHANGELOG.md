@@ -4,6 +4,42 @@
 
 What changed in each version. To download, see the [README](README.md#download).
 
+## 0.4.0
+
+2027-01-01
+
+> From this version on, the app can check for updates itself. On 0.3.0, install this version by hand once; after that, new versions are announced in Settings.
+
+### New
+
+- **Update check**: tap the version row at the bottom of Settings to check.
+  - A new version shows “New Version!”, and a small red dot appears on the home screen's Settings button. Tap to see what's new, then “Download and Install” or “Later”.
+  - It downloads in the background, with progress and time left in the notification. When it's done, tap the notification or the version row to install; it never installs by itself.
+  - The package is checked first: it must be Lumili PDF itself, signed with the same key, and newer, before it goes to the system's installer.
+  - “Check for Updates Automatically” is on by default: at most once a day, and it only tells you, never downloads.
+- **Colour picker**:
+  - A saturation slider under the spectrum, for greyish and muted (Morandi-like) colours.
+  - A “＋” beside the colour on the spectrum and sliders pages saves it into any preset slot.
+  - The presets are rearranged into five rows (greys, vivid, deep for writing, pale for highlighting, muted), one hue per column.
+  - “Restore Default Palette” is beside the palette's title, and in Settings' theme colour too.
+
+### Improved
+
+- **Scrollbar**:
+  - Its thumb is as long as the share of the document on screen (at most 200 dp), so it's easier to grab in long files.
+  - Hold it for about 0.2 s to drag; the system's back gesture no longer takes the touch.
+  - Thrown, it slows down gently as on iOS and bounces off the ends. A touch while it glides only stops it; hold it again to grab it.
+  - It also shows while the pages bounce past an end, squashed against it.
+  - It fades 1.5 s after you stop, and a touch starts that again.
+- **Bounce**: deeper and softer at the ends. Letting go after pulling past an end carries on at your finger's speed before springing back, instead of stopping dead.
+- **Theme colour › Increase Visibility**: worked out against how the glass actually looks; on dark glass it's only made lighter, on light glass only darker. The theme colour tile's pattern in Settings turns white or black to suit its colour.
+- **Markup**: scaling a selection keeps its lines' width exactly (highlighter strokes no longer thicken).
+- **Text selection**:
+  - The handles at the ends are Android's teardrops.
+  - The Copy / Select All menu scrolls with the text and fades out when it leaves the screen, instead of sticking to the edge.
+- **Text fields**: the Cut / Copy / Paste menu on a long press is liquid glass, like the text selection menu.
+- **Width panel**: the slider is no longer squeezed by the quick sizes, and its preview dot lines up with them.
+
 ## 0.3.0
 
 2027-01-01

@@ -70,6 +70,7 @@
   - 更新内容：同一标签下按 App 语言读 `CHANGELOG*.md`（走 API 的 `contents`，大陆比 raw.githubusercontent 好连），取比本机新的各节，设置里的卡片按简单 Markdown 显示
   - 开 App 时最多一天自动查一次（设置 → 自动检查更新，默认开），失败不提示；点版本那一行随时手动查
   - 下载在前台服务 `UpdateService`（dataSync）里进行，通知显示进度和剩余时间（平滑后的实际速度）；完成后核对：包名相同、`longVersionCode` 更大、签名证书和已装的一致，才标为可安装，否则删除
+  - 镜像（给大陆用）：在最新一个 Release 的说明里加隐藏注释，一行一个，`<!-- lumili-mirror: https://镜像地址/{tag}/{name} -->`（`{tag}` 换成 `v0.4.0`，`{name}` 换成 `LumiliPDF.apk` 或 `LumiliPDF-full.apk`，只认 https），App 不用更新就会用上。下载时按来源依次试：时区或地区是中国大陆的先试镜像，其余先试 GitHub；不是最后一个来源时，连不上、6 秒后平均不到 48 KB/s、或者下载的包没通过核对，就换下一个，最后一个来源再慢也会等它下完
   - 安装不自动进行：点通知（`InstallActivity`）或版本行，经 `UpdateProvider` 把文件交给系统安装器（`ACTION_VIEW`）；没开「安装未知应用」时先跳去设置，回来后接着装
   - 本机测试：电脑上起一个模仿 GitHub API 路径的服务器，`adb reverse tcp:8765 tcp:8765`，再 `adb shell am start -n app.lumilipdf/.MainActivity --es update_source http://127.0.0.1:8765`。只认 127.0.0.1（`network_security_config` 只对它放行明文），一小时后失效；下载的包照样要过签名核对。传空字符串可以提前取消
 
