@@ -47,6 +47,15 @@ class PdfDoc private constructor(
     private var fileUri: Uri,
     /** The file carries an /Encrypt dictionary: an open password and/or permission restrictions. */
     val encrypted: Boolean,
+    /** The file the document is (what [writeBack] writes into). */
+    private val original: Uri,
+    /** The app's copy of it the document was opened from, when one waited to be written back (see [WorkCopy]). */
+    private var copyFile: File?,
+    /**
+     * The file as the edits started from it ([FileInfo.signature]): if it differs when the edits are
+     * written back, it was changed elsewhere meanwhile. Null: not known.
+     */
+    @Volatile var baseSig: String?,
 ) : Closeable {
 
     private val executor = Executors.newSingleThreadExecutor { r ->
@@ -66,6 +75,17 @@ class PdfDoc private constructor(
 
     /** The pages were edited since the last save: the open copy differs from the file (see [arrange]). */
     var pagesDirty by mutableStateOf(false)
+
+    /**
+     * Saved into the app's copy ([copyFile]), not written back into the file yet ([writeBack], when
+     * the file is left). [waiting] is the same for the document's own thread.
+     */
+    var pendingBack by mutableStateOf(copyFile != null)
+        private set
+    @Volatile private var waiting = copyFile != null
+
+    /** Opened from a copy that was never written back (the app was closed first): see [WorkCopy]. */
+    val recovered = copyFile != null
 
     /**
      * Per page {rotate, x0, y0} (see [PdfRotate.pageGeometry]) of the file the renderer reads; read
@@ -426,10 +446,11 @@ class PdfDoc private constructor(
     }
 
     /**
-     * Writes [strokes] into the document and saves it to [target]. When [target] is the file the
-     * document was opened from, the new file is built in the cache first, the original is then
-     * overwritten and reopened (pdfium reads lazily, so it must never read a half-written file).
-     * Throws [SecurityException] when [target] is not writable; nothing is lost then.
+     * Writes [strokes] into the document and saves it. When [target] is the file the document was
+     * opened from, the file is not touched: a new copy in the app ([WorkCopy]) has it all, and the
+     * renderer reads that from now on; [writeBack] puts it into the file. Any other [target] is
+     * written directly (a file chosen with 另存). Throws [SecurityException] when [target] is not
+     * writable; nothing is lost then.
      */
     suspend fun saveInk(context: Context, strokes: List<InkStroke>, source: Uri, target: Uri) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
@@ -452,37 +473,108 @@ class PdfDoc private constructor(
             withContext(Dispatchers.Main) { pagesDirty = false }
             return@withContext
         }
-        // Probe write access before anything irreversible.
-        (cr.openFileDescriptor(target, "rw") ?: error("can't write the file")).close()
-        val tmp = cacheFile(context, "save")
-        writeTo(tmp, unlock = false)
-        runCatching { renderer.close() }
-        runCatching { pfd.close() }
-        try {
-            (cr.openOutputStream(target, "wt") ?: error("can't write the file")).use { out ->
-                tmp.inputStream().use { it.copyTo(out, 1 shl 16) }
+        // a new copy each time: the one the record points at is complete until the record moves on
+        val f = WorkCopy.newCopy(context, original)
+        val (nextPfd, next) = try {
+            writeTo(f, unlock = false)
+            val np = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+            val nr = try {
+                openRenderer(np, password)
+            } catch (e: Exception) {
+                runCatching { np.close() }
+                throw e
             }
-        } catch (e: Exception) {
-            // Keep working from the saved copy; the original may be incomplete now. It is the working
-            // copy from here (a retry writes a new one, never over this one while it is read)
-            pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
-            renderer = openRenderer(pfd, password)
-            fileUri = Uri.fromFile(tmp)
-            dropWork()
-            workFile = tmp
-            geometryRead = false
-            stampsUnknown()
+            try {
+                WorkCopy.setPending(context, original, f, baseSig)
+            } catch (e: Exception) {
+                runCatching { nr.close() }
+                runCatching { np.close() }
+                throw e
+            }
+            np to nr
+        } catch (e: Throwable) {
+            f.delete()
             throw e
         }
-        pfd = seekablePfd(context, target)
-        renderer = openRenderer(pfd, password)
-        fileUri = target
+        runCatching { renderer.close() }
+        runCatching { pfd.close() }
+        pfd = nextPfd
+        renderer = next
+        fileUri = Uri.fromFile(f)
+        copyFile?.let { if (it != f) it.delete() }
+        copyFile = f
+        waiting = true
         geometryRead = false
         stampsUnknown()
         applied.clear()
-        tmp.delete()
         dropWork()
-        withContext(Dispatchers.Main) { pagesDirty = false }
+        withContext(Dispatchers.Main) {
+            pagesDirty = false
+            pendingBack = true
+        }
+    }
+
+    /**
+     * Puts what was saved into the app's copy into the file itself (when the file is left). The
+     * file as it was is kept first (see [WorkCopy.backupIfNone]). If writing breaks off, the copy
+     * is still there, complete, to be written again. Throws [SecurityException] when the file is
+     * not writable.
+     */
+    suspend fun writeBack(context: Context) = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        val f = copyFile
+        if (!waiting || f == null) return@withContext
+        val cr = context.contentResolver
+        // Probe write access before anything irreversible.
+        (cr.openFileDescriptor(original, "rw") ?: error("can't write the file")).close()
+        runCatching { WorkCopy.backupIfNone(context, original) }
+            .onFailure { android.util.Log.w("LumiliPDF", "backup", it) }
+        // the renderer reads the copy, never the file being written
+        (cr.openOutputStream(original, "wt") ?: error("can't write the file")).use { out ->
+            f.inputStream().use { it.copyTo(out, 1 shl 16) }
+        }
+        WorkCopy.clearPending(context, original)
+        // the renderer goes on reading the copy, the same bytes now (reopening it here would bring
+        // back marks markup mode took out of it); the copy goes when the document closes
+        waiting = false
+        withContext(Dispatchers.Main) { pendingBack = false }
+    }
+
+    /** The copy is not to be written back (saved elsewhere, or 恢复原版): it goes when the document closes. */
+    suspend fun forgetCopy(context: Context) = withContext(dispatcher) {
+        WorkCopy.clearPending(context, original)
+        waiting = false
+        withContext(Dispatchers.Main) { pendingBack = false }
+    }
+
+    /**
+     * 恢复原版: [backup] goes into the file, over what is there (the open copy and its edits are
+     * dropped). The reader opens the file anew afterwards.
+     */
+    suspend fun restore(context: Context, backup: File) = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        val cr = context.contentResolver
+        (cr.openFileDescriptor(original, "rw") ?: error("can't write the file")).close()
+        // pdfium reads lazily: never from a file being written
+        runCatching { renderer.close() }
+        runCatching { pfd.close() }
+        try {
+            (cr.openOutputStream(original, "wt") ?: error("can't write the file")).use { out ->
+                backup.inputStream().use { it.copyTo(out, 1 shl 16) }
+            }
+        } finally {
+            WorkCopy.clearPending(context, original)
+            waiting = false
+            // the backup is what the file is now: read from it until the reader opens the file again
+            pfd = ParcelFileDescriptor.open(backup, ParcelFileDescriptor.MODE_READ_ONLY)
+            renderer = openRenderer(pfd, password)
+            fileUri = Uri.fromFile(backup)
+            dropWork()
+            geometryRead = false
+            stampsUnknown()
+            applied.clear()
+            withContext(Dispatchers.Main) { pendingBack = false; pagesDirty = false }
+        }
     }
 
     // ---- page edits (管理页面) ----
@@ -1081,6 +1173,8 @@ class PdfDoc private constructor(
             workFile?.delete()
             steps.forEach { it.delta?.delete() }
             historyBase?.delete()
+            // a copy still waiting stays for the next time the file is opened
+            if (!waiting) copyFile?.delete()
         }
         executor.shutdown()
     }
@@ -1105,7 +1199,11 @@ class PdfDoc private constructor(
         suspend fun open(context: Context, uri: Uri, password: String?): PdfDoc =
             withContext(Dispatchers.IO) {
                 sweepCache(context)
-                val pfd = seekablePfd(context, uri)
+                runCatching { WorkCopy.sweep(context) }
+                // saved into a copy last time and never written back (the app was closed first): that is the document
+                val waiting = WorkCopy.pending(context, uri)
+                val sig = waiting?.sig ?: FileInfo.signature(context, uri)
+                val pfd = if (waiting != null) ParcelFileDescriptor.open(waiting.file, ParcelFileDescriptor.MODE_READ_ONLY) else seekablePfd(context, uri)
                 // before the renderer takes the descriptor over
                 val hasEncrypt = hasEncryptDict(pfd)
                 val renderer = try {
@@ -1114,7 +1212,12 @@ class PdfDoc private constructor(
                     runCatching { pfd.close() }
                     throw e
                 }
-                PdfDoc(pfd, renderer, password, context.applicationContext, uri, password != null || hasEncrypt)
+                PdfDoc(
+                    pfd, renderer, password, context.applicationContext,
+                    if (waiting != null) Uri.fromFile(waiting.file) else uri,
+                    password != null || hasEncrypt,
+                    uri, waiting?.file, sig,
+                )
             }
 
         /** Page annotations take top-left page coordinates (verified on API 37); kept for clarity. */

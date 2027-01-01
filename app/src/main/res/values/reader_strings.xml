@@ -217,8 +217,14 @@
     <string name="compact_pages_footer">Pages sit one thin line apart, like one long sheet: handy for writing and marking up across pages.</string>
     <string name="file_no_access">Lumili PDF doesn’t have permission to open this file. Choose it again with Open PDF.</string>
     <string name="file_changed_title">File Changed Elsewhere</string>
-    <string name="file_changed_body">Another app or window changed this file after it was opened. Overwrite discards those changes; Save As keeps yours in a new file.</string>
+    <string name="file_changed_body">Another app or window changed this file after your edits started. Overwrite discards those changes; Save As keeps yours in a new file.</string>
     <string name="overwrite">Overwrite</string>
     <string name="save_failed_retry">Not Saved · Tap to Retry</string>
     <string name="save_as_short">Save As</string>
+    <string name="restore_original">Restore Original</string>
+    <string name="restore_title">Restore the Original?</string>
+    <string name="restore_body">The file goes back to how it was before it was first changed here on %1$s. Markup and page edits made since then are lost.</string>
+    <string name="restore">Restore</string>
+    <string name="restore_failed">Couldn\'t restore: %1$s</string>
+    <string name="recovered_edits">Recovered changes not yet written into the file last time</string>
 </resources>

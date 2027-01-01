@@ -166,6 +166,33 @@ fun SaveCopyDialog(
  * leaves it unsaved for now.
  */
 @Composable
+fun RestoreDialog(
+    backdrop: LayerBackdrop,
+    style: GlassStyle,
+    p: () -> Float,
+    modifier: Modifier,
+    time: String,
+    onRestore: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Column(
+        modifier
+            .width(320.dp)
+            .glassPanel(backdrop, style, panelShape(28.dp), popInLayer(p, TransformOrigin(0.5f, 0.5f)))
+            .eatTaps()
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Txt(stringResource(R.string.restore_title), style.content, size = 17.sp, weight = FontWeight.SemiBold)
+        Txt(stringResource(R.string.restore_body, time), style.secondary, size = 14.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DialogButton(stringResource(R.string.cancel), style.content, style.separator, Modifier.weight(1f), onCancel)
+            DialogButton(stringResource(R.string.restore), Color(0xFFFF453A), style.separator, Modifier.weight(1f), onRestore)
+        }
+    }
+}
+
+@Composable
 fun FileChangedDialog(
     backdrop: LayerBackdrop,
     style: GlassStyle,

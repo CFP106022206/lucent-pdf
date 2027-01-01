@@ -197,8 +197,14 @@
     <string name="compact_pages_footer">頁與頁之間只留一條細線，像一張連續的紙，適合連續書寫和跨頁標註。</string>
     <string name="file_no_access">流璃PDF 沒有權限開啟這個檔案。請用「開啟 PDF」重新選擇它。</string>
     <string name="file_changed_title">檔案已在別處被修改</string>
-    <string name="file_changed_body">開啟之後，這個檔案被其他應用程式或視窗改過。覆蓋會捨棄那些改動；另存會把你的改動存成一個新檔案。</string>
+    <string name="file_changed_body">你開始修改之後，這個檔案又被其他應用程式或視窗改過。覆蓋會捨棄那些改動；另存會把你的改動存成一個新檔案。</string>
     <string name="overwrite">覆蓋</string>
     <string name="save_failed_retry">未儲存 · 點一下重試</string>
     <string name="save_as_short">另存</string>
+    <string name="restore_original">恢復原版</string>
+    <string name="restore_title">恢復原版？</string>
+    <string name="restore_body">檔案會回到 %1$s 在這裡第一次修改之前的樣子。之後加的標示和頁面修改都會遺失。</string>
+    <string name="restore">恢復</string>
+    <string name="restore_failed">恢復失敗：%1$s</string>
+    <string name="recovered_edits">已找回上次尚未寫回檔案的修改</string>
 </resources>

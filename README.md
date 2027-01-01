@@ -118,6 +118,8 @@ What's new in each version: [Changelog](CHANGELOG.md)
 - Undo and redo. The palette can fold into a small ball that you drag out of the way
 - **Stylus**: turn on “Only Draw with Stylus” in Settings and only the stylus draws in markup: fingers scroll and zoom the pages as usual, and a palm resting on the screen leaves no marks. It turns on by itself the first time you use a stylus. The stylus’s eraser end, or its side button held down, erases; let go and you are back to your pen
 - **Saving**: markup is written into the PDF file itself, so other readers and computers show it too. Reopened in Lumili PDF, it stays editable
+  - While you work, changes are saved into the app's own copy; the file gets them once, when you leave it. If the app is closed first, they go in the next time you open the file
+  - The file as it was before the app first changed it is kept for 7 days: **Restore Original** in the title menu goes back to it
   - When a file can't be changed directly (such as an attachment from a chat app), the app asks for permission to change it, or lets you save a copy with the markup (the file name gets “_markup”)
 
 ### Pages and files

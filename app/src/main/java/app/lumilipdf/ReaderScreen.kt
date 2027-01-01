@@ -170,9 +170,11 @@ fun ReaderScreen(uri: Uri, prefs: Prefs, onBack: () -> Unit, onOpenOther: () -> 
     val context = LocalContext.current
     var password by remember(uri) { mutableStateOf<String?>(null) }
     var load by remember(uri) { mutableStateOf<Load>(Load.Loading) }
-    val basics = remember(uri) { FileInfo.basics(context, uri) }
+    /** Opened anew (恢复原版 put another file there). */
+    var reloads by remember(uri) { mutableIntStateOf(0) }
+    val basics = remember(uri, reloads) { FileInfo.basics(context, uri) }
 
-    LaunchedEffect(uri, password) {
+    LaunchedEffect(uri, password, reloads) {
         load = Load.Loading
         load = try {
             val doc = PdfDoc.open(context, uri, password)
@@ -199,7 +201,9 @@ fun ReaderScreen(uri: Uri, prefs: Prefs, onBack: () -> Unit, onOpenOther: () -> 
                 if (persisted) prefs.addRecent(uri, basics.name, basics.size)
                 prefs.opened(uri, basics.name, basics.size)
             }
-            Reader(l.doc, l.w0, l.h0, uri, basics, prefs, onBack, onOpenOther, onRenamed)
+            key(l.doc) {
+                Reader(l.doc, l.w0, l.h0, uri, basics, prefs, onBack, onOpenOther, onRenamed) { reloads++ }
+            }
         }
         is Load.NeedPassword -> PasswordScreen(basics.name, l.wrong, onBack) { password = it }
         is Load.Failed -> MessageScreen(stringResource(R.string.cant_open_file), l.message, onBack)
@@ -272,6 +276,7 @@ private fun Reader(
     onBack: () -> Unit,
     onOpenOther: () -> Unit,
     onRenamed: (Uri) -> Unit,
+    onReload: () -> Unit,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -288,9 +293,6 @@ private fun Reader(
      * see Prefs.position): it changes when markup or page edits are saved into the file.
      */
     var fileSize by remember(doc) { mutableLongStateOf(basics.size) }
-    /** The file as it was opened or last saved by us (see FileInfo.signature): changed elsewhere if it differs. */
-    var fileSig by remember(doc) { mutableStateOf<String?>(null) }
-    LaunchedEffect(doc) { fileSig = withContext(Dispatchers.IO) { FileInfo.signature(context, uri) } }
     /** The file was changed elsewhere: 覆盖 / 另存 is being asked. */
     var changedOpen by remember { mutableStateOf(false) }
     /** Saves in a row that failed (0: the last one worked): 未保存 · 点击重试 shows, and 另存 after two retries. */
@@ -325,6 +327,9 @@ private fun Reader(
     var titleMenuOpen by remember { mutableStateOf(false) }
     var renameOpen by remember { mutableStateOf(false) }
     var renameCaps by remember { mutableStateOf(RecentOps.Caps(false, false)) }
+    /** When the file's backup for 恢复原版 was made (see WorkCopy), or null: none. */
+    var backupAt by remember { mutableStateOf<Long?>(null) }
+    var restoreOpen by remember { mutableStateOf(false) }
     var renameAsk by remember { mutableStateOf<String?>(null) }
     var renameNow: (String) -> Unit = {}
     var exportJob by remember { mutableStateOf<Job?>(null) }
@@ -391,6 +396,8 @@ private fun Reader(
     /** How far in the open markup palette's edges are (see InkPalette): its menus line up with them. */
     var paletteSide by remember { mutableStateOf(0.dp) }
     var afterSave by remember { mutableStateOf<(() -> Unit)?>(null) }
+    /** [afterSave] waits for the file itself to be written too (see commit). */
+    var afterBack by remember { mutableStateOf(true) }
     var textOpen by remember { mutableStateOf(false) }
     /** The text mark being edited (from the selection bar's pencil); null: adding new text. */
     var textTarget by remember { mutableStateOf<InkStroke?>(null) }
@@ -712,8 +719,8 @@ private fun Reader(
      * place, recognised text, the recent files entry) moves along, or it would be lost next time.
      */
     suspend fun followSize() {
-        // ours now: what a later save compares with
-        fileSig = withContext(Dispatchers.IO) { FileInfo.signature(context, uri) }
+        // ours now: what a later write compares with
+        doc.baseSig = withContext(Dispatchers.IO) { FileInfo.signature(context, uri) }
         overwriteOk = false
         val now = withContext(Dispatchers.IO) { FileInfo.basics(context, uri).size }
         val was = fileSize
@@ -726,13 +733,19 @@ private fun Reader(
         fileSize = now
     }
 
-    /** Writes pending strokes into the PDF. False when it could not (write access is then requested if [interactive]). */
+    /**
+     * Saves pending strokes and page edits: into the app's copy of the file (see WorkCopy; the file
+     * itself only gets it when it is left, [writeBack]), or into the file 另存 chose. False when it
+     * could not (write access is then requested if [interactive]).
+     */
     suspend fun saveInk(interactive: Boolean): Boolean {
         val list = ink.pending()
+        // saved elsewhere instead of into this file: what the copy has goes there too
+        val toOther = saveTarget != uri && doc.pendingBack
         // nothing left to write is not nothing changed: erasing every mark must still save the
         // file (the marks were taken out of the document; the file still has them)
-        if (list.isEmpty() && !ink.dirty && !doc.pagesDirty) return true
-        if (!ink.dirty && !doc.pagesDirty) {
+        if (!toOther && list.isEmpty() && !ink.dirty && !doc.pagesDirty) return true
+        if (!toOther && !ink.dirty && !doc.pagesDirty) {
             // Only loaded for editing, nothing changed: put it back in memory, leave the file alone.
             doc.putBackInk(list)
             val g = doc.editGen + 1
@@ -740,21 +753,9 @@ private fun Reader(
             doc.editGen = g
             return true
         }
-        // changed elsewhere since it was opened: never written over unasked (in the background:
-        // left for the next save made in front of the user)
-        if (saveTarget == uri && !overwriteOk) {
-            val was = fileSig
-            val now = if (was == null) null else withContext(Dispatchers.IO) { FileInfo.signature(context, uri) }
-            if (was != null && now != null && now != was) {
-                if (interactive) changedOpen = true
-                return false
-            }
-        }
         return try {
             doc.saveInk(context, list, uri, saveTarget)
-            // before the marks count as saved: nothing may wait between that and what runs after
-            // the save (markup mode ending), or markup mode would start taking them out again
-            if (saveTarget == uri) followSize()
+            if (toOther) doc.forgetCopy(context)
             val g = doc.editGen + 1
             ink.markSaved(list, g)
             doc.editGen = g
@@ -766,8 +767,6 @@ private fun Reader(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            // a write that broke off halfway changed the file too: by us, not elsewhere
-            if (saveTarget == uri) fileSig = withContext(Dispatchers.IO) { FileInfo.signature(context, uri) }
             // in the background too: the pill stays until a save works (what is drawn is in memory)
             android.util.Log.w("LumiliPDF", "save markup", e)
             saveFails++
@@ -776,12 +775,61 @@ private fun Reader(
         }
     }
 
-    /** Save, then run [after]; if write access has to be asked for first, [after] waits for it. */
-    fun commit(after: () -> Unit) {
-        scope.launch {
-            if (saveInk(interactive = true)) after() else afterSave = after
+    /**
+     * Puts the app's copy into the file itself (the file is being left, shared, renamed). False when
+     * it could not: the file was changed elsewhere (覆盖 / 另存 is asked if [interactive]), it may
+     * not be written (access is asked for), or writing failed (the pill; the copy stays).
+     */
+    suspend fun writeBack(interactive: Boolean): Boolean {
+        if (!doc.pendingBack || saveTarget != uri) return true
+        // changed elsewhere since the edits started from it: never written over unasked
+        if (!overwriteOk) {
+            val was = doc.baseSig
+            // (a provider that gives no size or no seeking: not known, not asked about)
+            val now = if (was == null) null else withContext(Dispatchers.IO) { FileInfo.signature(context, uri) }
+            if (was != null && now != null && now != was) {
+                if (interactive) changedOpen = true
+                return false
+            }
+        }
+        return try {
+            doc.writeBack(context)
+            followSize()
+            saveFails = 0
+            true
+        } catch (e: SecurityException) {
+            if (interactive) requestWrite()
+            false
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // a write that broke off halfway changed the file too: by us, not elsewhere
+            doc.baseSig = withContext(Dispatchers.IO) { FileInfo.signature(context, uri) }
+            android.util.Log.w("LumiliPDF", "write back", e)
+            saveFails++
+            saveFlash++
+            false
         }
     }
+
+    /**
+     * Save, then run [after]; with [back], the file itself gets what was saved first (it is being
+     * left). If that has to wait (write access asked for, 覆盖 / 另存, a retry), so does [after].
+     */
+    fun commit(back: Boolean = true, after: () -> Unit) {
+        scope.launch {
+            if (saveInk(interactive = true) && (!back || writeBack(interactive = true))) {
+                afterSave = null
+                after()
+            } else {
+                afterSave = after
+                afterBack = back
+            }
+        }
+    }
+
+    /** What waited for a save, once more (the pill, write access given, 覆盖, 另存). */
+    fun retry() = commit(afterBack, afterSave ?: {})
 
     /**
      * Shares the file as it is now: unsaved markup and page edits are written first (the file was
@@ -797,7 +845,7 @@ private fun Reader(
     /** Pages as JPEG pictures into Pictures/<app name> (with saved markup; no permission needed). */
     fun exportImages(all: Boolean) {
         if (exportJob?.isActive == true) return
-        commit {
+        commit(back = false) {
             exportJob = scope.launch {
                 val pages = if (all) (0 until doc.pageCount).toList() else listOf(state.currentPage)
                 exportTotal = pages.size
@@ -852,7 +900,7 @@ private fun Reader(
             return@rememberLauncherForActivityResult
         }
         saveTarget = dest
-        commit(afterSave ?: {})
+        retry()
     }
     // Renaming a file the app didn't make may need the system's OK; then it is tried again.
     val renameConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
@@ -867,6 +915,7 @@ private fun Reader(
                     if (state.isReady) prefs.savePosition(basics.name, fileSize, state.anchor())
                     prefs.movePosition(basics.name, name, fileSize)
                     Ocr.move(context, basics.name, fileSize, name, fileSize)
+                    WorkCopy.move(context, uri, next)
                     prefs.replaceRecent(uri, next, name)
                     onRenamed(next)
                 }
@@ -881,7 +930,7 @@ private fun Reader(
         }
     }
     val writeRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
-        if (r.resultCode == Activity.RESULT_OK) commit(afterSave ?: {})
+        if (r.resultCode == Activity.RESULT_OK) retry()
         else {
             toast(context.getString(R.string.markup_no_permission))
             afterSave = null
@@ -1001,18 +1050,44 @@ private fun Reader(
         widthOpen = false
         selColorOpen = false
         plusOpen = false
-        commit { ink.active = false }
+        commit(back = false) { ink.active = false }
     }
 
-    fun leave() = commit(onBack)
+    fun leave() = commit(after = onBack)
+
+    /**
+     * 恢复原版: the backup goes into the file; what was done since (saved or not) is dropped, and
+     * the file is opened anew.
+     */
+    fun restoreNow() {
+        scope.launch {
+            try {
+                doc.restore(context, WorkCopy.backupFile(context, uri))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: SecurityException) {
+                toast(context.getString(R.string.markup_no_permission))
+                return@launch
+            } catch (e: Exception) {
+                android.util.Log.w("LumiliPDF", "restore", e)
+                toast(context.getString(R.string.restore_failed, e.message ?: e.javaClass.simpleName))
+            }
+            // its size changed: the reading place and recognised text go with it
+            followSize()
+            onReload()
+        }
+    }
+
+    // saved into a copy last time and never written into the file: said once, it goes in when the file is left
+    LaunchedEffect(doc) { if (doc.recovered) toast(context.getString(R.string.recovered_edits)) }
 
     // ---- top bar: markup on/off morphs it like the search bar does (EdgeMorph): the title's glass
-    // becomes [undo redo], ⋯ becomes [markup ⋯] and back, edge by edge; the old content fades out,
+    // becomes [undo redo], ⋯ stays ⋯ (✓ grows in beside it) and back, edge by edge; the old content fades out,
     // the new fades in. 0: settled; 1: morphing (the rows draw no glass, the two capsules are it)
     var barInk by remember { mutableStateOf(ink.active) }
     var barPhase by remember { mutableIntStateOf(0) }
     val normalRects = remember { mutableStateListOf(Rect.Zero, Rect.Zero) } // title, ⋯
-    val inkRects = remember { mutableStateListOf(Rect.Zero, Rect.Zero) } // [undo redo], [markup ⋯]
+    val inkRects = remember { mutableStateListOf(Rect.Zero, Rect.Zero) } // [undo redo], ⋯ (✓ comes in on its own)
     var barFrom by remember { mutableStateOf(listOf(Rect.Zero, Rect.Zero)) }
     var barOrigin by remember { mutableStateOf(Offset.Zero) }
     val barMorphs = remember { List(2) { EdgeMorph() } }
@@ -1127,10 +1202,11 @@ private fun Reader(
     /** Something over the page that back closes first (the handler below). */
     val popupOpen = titleMenuOpen || renameOpen || selector.sel != null || protectOpen || copyAsk != null || menuOpen || infoOpen ||
         gotoOpen || searchOpen || colorOpen || widthOpen || selColorOpen || plusOpen || sigPadOpen || sigManageOpen || sigPopOpen ||
-        textOpen || shapeOpen || changedOpen
+        textOpen || shapeOpen || changedOpen || restoreOpen
     BackHandler(enabled = popupOpen || ink.active) {
         when {
             changedOpen -> { changedOpen = false; afterSave = null; toast(context.getString(R.string.markup_not_saved)) }
+            restoreOpen -> restoreOpen = false
             renameOpen -> renameOpen = false
             titleMenuOpen -> titleMenuOpen = false
             protectOpen -> protectOpen = false
@@ -1155,7 +1231,7 @@ private fun Reader(
     // Back out of the reader: unsaved markup is written first.
     // Registered after the one above, so it would come first: it waits while anything is open
     // (管理页面 has a handler of its own).
-    BackHandler(enabled = (ink.dirty || doc.pagesDirty) && !ink.active && !popupOpen && !pagesOpen) { leave() }
+    BackHandler(enabled = (ink.dirty || doc.pagesDirty || doc.pendingBack) && !ink.active && !popupOpen && !pagesOpen) { leave() }
 
     CompositionLocalProvider(LocalContentSampler provides sampler) {
     GlassTextMenu(style) {
@@ -1251,11 +1327,19 @@ private fun Reader(
                         ToolbarItem(style, Glyphs.Redo, ink::redo, enabled = ink.canRedo)
                     }
                     Spacer(Modifier.width(10.dp))
-                    GlassToolbar(backdrop, style, Modifier.onGloballyPositioned { inkRects[1] = it.boundsInRoot() }.then(fade)) {
-                        // ✓ in the theme colour: tap to finish markup (saves into the PDF)
-                        ToolbarItem(style, Glyphs.Check, ::exitInk, active = true)
-                        ToolbarItem(style, Glyphs.More, { menuOpen = true })
-                    }
+                    // ✓ on its own, in tinted glass: finishes markup. Comes in by itself: the ⋯ keeps
+                    // its place (the menu grows out of it there), the title becomes [undo redo]
+                    GlassTintButton(backdrop, style, Glyphs.Check, ::exitInk, appear = alpha)
+                    Spacer(Modifier.width(10.dp))
+                    GlassIconButton(
+                        backdrop, style, Glyphs.More, { menuOpen = true },
+                        Modifier
+                            .onGloballyPositioned { inkRects[1] = it.boundsInRoot() }
+                            .graphicsLayer {
+                                this.alpha = alpha() * (1f - (menuAnim.value * 5f).coerceIn(0f, 1f))
+                                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                            },
+                    )
                 } else {
                 // Title takes all the room between the two buttons, but only as wide as it needs.
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -1335,7 +1419,7 @@ private fun Reader(
             backdrop, style, saveFails, saveFlash,
             anchor = { (if (barInk) inkRects else normalRects)[0] },
             topFallback = topInset + with(density) { (8.dp + BarHeight).toPx() },
-            onRetry = { commit(afterSave ?: {}) },
+            onRetry = { retry() },
             onSaveAs = { saveAs.launch(baseName + context.getString(R.string.markup_file_suffix) + ".pdf") },
         )
 
@@ -1467,7 +1551,7 @@ private fun Reader(
                     MenuRow(style, Glyphs.Folder, stringResource(R.string.open_other_menu)) {
                         menuOpen = false
                         // the other file takes this one's place at once: what is not saved yet goes in first
-                        commit(onOpenOther)
+                        commit(after = onOpenOther)
                     }
                 }
             }
@@ -1510,6 +1594,9 @@ private fun Reader(
                 ) {
                     MenuRow(style, Glyphs.Info, stringResource(R.string.file_info)) { titleMenuOpen = false; infoOpen = true }
                     MenuRow(style, Glyphs.Pencil, stringResource(R.string.rename_menu), enabled = renameCaps.rename) { titleMenuOpen = false; renameOpen = true }
+                    if (backupAt != null) {
+                        MenuRow(style, Glyphs.Undo, stringResource(R.string.restore_original)) { titleMenuOpen = false; restoreOpen = true }
+                    }
                     MenuDivider(style)
                     if (doc.pageCount > 1) {
                         MenuRow(style, Glyphs.Image, stringResource(R.string.export_page)) { titleMenuOpen = false; exportImages(false) }
@@ -1521,7 +1608,23 @@ private fun Reader(
             }
         }
         LaunchedEffect(titleMenuOpen) {
-            if (titleMenuOpen) renameCaps = withContext(Dispatchers.IO) { RecentOps.caps(context, uri) }
+            if (titleMenuOpen) {
+                renameCaps = withContext(Dispatchers.IO) { RecentOps.caps(context, uri) }
+                backupAt = withContext(Dispatchers.IO) { WorkCopy.backupTime(context, uri) }
+            }
+        }
+        Overlay(restoreOpen, { restoreOpen = false }) { p ->
+            val t = backupAt ?: 0L
+            RestoreDialog(
+                backdrop, style, p,
+                Modifier.align(Alignment.Center),
+                time = android.text.format.DateUtils.formatDateTime(
+                    context, t,
+                    android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_SHOW_TIME,
+                ),
+                onRestore = { restoreOpen = false; restoreNow() },
+                onCancel = { restoreOpen = false },
+            )
         }
         Overlay(renameOpen, { renameOpen = false }) { p ->
             RenameDialog(
@@ -1806,7 +1909,7 @@ private fun Reader(
                 onOverwrite = {
                     changedOpen = false
                     overwriteOk = true
-                    commit(afterSave ?: {})
+                    retry()
                 },
                 onSaveAs = {
                     changedOpen = false

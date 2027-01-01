@@ -388,6 +388,7 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                     prefs.replaceRecent(f.uri, next, name)
                     prefs.movePosition(f.name, name, f.size)
                     runCatching { Ocr.move(context, f.name, f.size, name, f.size) }
+                    WorkCopy.move(context, f.uri, next)
                     recents = prefs.recents()
                 }
                 .onFailure {

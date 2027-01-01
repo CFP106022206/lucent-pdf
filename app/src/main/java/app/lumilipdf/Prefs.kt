@@ -17,7 +17,7 @@ internal fun accentColor(dark: Boolean): androidx.compose.ui.graphics.Color = wh
     else -> androidx.compose.ui.graphics.Color(0xFF007AFF)
 }
 
-/** 设置 → 提升可视度 (on by default): a theme colour too dark on dark screens, or too light on light ones, is mended. */
+/** 设置 → 自动提升可视度 (on by default): a theme colour too dark on dark screens, or too light on light ones, is mended. */
 internal var accentFix by androidx.compose.runtime.mutableStateOf(true)
     private set
 
