@@ -354,6 +354,11 @@ private fun Reader(
     // doing the same page twice (and from rendering two big pages at once).
     val ocrEngine = remember(doc) { lazy { Ocr.engine() } }
     val ocrLock = remember(doc) { kotlinx.coroutines.sync.Mutex() }
+    /**
+     * Saving (or putting the markup back) and taking other apps' stamps up never overlap: a stamp
+     * taken up but not yet among the marks would count as deleted (see PdfDoc.liftOthers).
+     */
+    val inkLock = remember(doc) { kotlinx.coroutines.sync.Mutex() }
     val ocrKinds = remember(doc) { HashMap<Int, OcrKind>() }
     /** Recognised pages since the last save. */
     var ocrUnsaved by remember(doc) { mutableIntStateOf(0) }
@@ -751,6 +756,7 @@ private fun Reader(
      * could not (write access is then requested if [interactive]).
      */
     suspend fun saveInk(interactive: Boolean): Boolean {
+        inkLock.withLock {
         val list = ink.pending()
         // saved elsewhere instead of into this file: what the copy has goes there too
         val toOther = saveTarget != uri && doc.pendingBack
@@ -785,6 +791,7 @@ private fun Reader(
             saveFails++
             saveFlash++
             false
+        }
         }
     }
 
@@ -1056,6 +1063,38 @@ private fun Reader(
         }
     }
 
+    // Other apps' stamps the lasso took: taken up whole (to move, resize or delete as one, see
+    // PdfDoc.liftOthers) and selected with the rest. Once taken up they must become marks, or
+    // the next save would take them for deleted: never cut off halfway, never during a save.
+    LaunchedEffect(ink.lassoSeq) {
+        val seq = ink.lassoSeq
+        if (seq == 0 || !ink.active) return@LaunchedEffect
+        val found = try {
+            doc.othersOn(ink.lassoPages())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("LumiliPDF", "other stamps", e)
+            emptyList()
+        }
+        val hits = found.filter { ink.lassoTakes(it) }
+        if (hits.isEmpty()) return@LaunchedEffect
+        withContext(kotlinx.coroutines.NonCancellable) {
+            inkLock.withLock {
+                if (!ink.active) return@withLock
+                val got = try {
+                    doc.liftOthers(hits)
+                } catch (e: Exception) {
+                    android.util.Log.w("LumiliPDF", "lift other stamps", e)
+                    emptyList()
+                }
+                if (got.isEmpty()) return@withLock
+                ink.adopt(got, seq)
+                doc.editGen += 1
+            }
+        }
+    }
+
     /** Page and point (page points) at the middle of the screen, kept a little inside the page. */
     fun viewCenter(): Triple<Int, Float, Float> {
         val z = state.zoom
@@ -1203,15 +1242,17 @@ private fun Reader(
      * goes wherever the page goes. The file changes at the next save, as with any page edit.
      */
     suspend fun flushInk() {
-        val list = ink.pending()
-        val changed = ink.dirty
-        doc.putBackInk(list)
-        val g = doc.editGen + 1
-        ink.markSaved(list, g)
-        // drawn by us until the page shows them: the pages are about to move
-        ink.strokes.clear()
-        doc.editGen = g
-        if (changed) doc.pagesDirty = true
+        inkLock.withLock {
+            val list = ink.pending()
+            val changed = ink.dirty
+            doc.putBackInk(list)
+            val g = doc.editGen + 1
+            ink.markSaved(list, g)
+            // drawn by us until the page shows them: the pages are about to move
+            ink.strokes.clear()
+            doc.editGen = g
+            if (changed) doc.pagesDirty = true
+        }
     }
 
     fun openPages() {
@@ -1881,7 +1922,7 @@ private fun Reader(
                     if (ink.sigSelected) Box(Modifier.onGloballyPositioned { it.boundsInRoot().center.let { c -> sigPenX = c.x; sigPenY = c.y } }) {
                         ToolbarItem(style, Glyphs.Pencil, { sigWeightOpen = !sigWeightOpen }, active = sigWeightOpen, width = itemW)
                     }
-                    ToolbarItem(style, Glyphs.Copy, ink::copySelection, width = itemW)
+                    if (ink.canCopy) ToolbarItem(style, Glyphs.Copy, ink::copySelection, width = itemW)
                     ToolbarItem(style, Glyphs.Trash, ink::deleteSelection, tint = Color(0xFFFF453A), width = itemW)
                 }
             }

@@ -401,10 +401,11 @@ class PdfDoc private constructor(
             }
         }
         if (inkWritten) fixStamps(f)
+        if (lifted.isNotEmpty()) settleLifted(f)
     }
 
     /** Our markup was put into the document this time: what is written gets [fixStamps]. */
-    private val inkWritten get() = applied.isNotEmpty()
+    private val inkWritten get() = applied.isNotEmpty() || lifted.isNotEmpty()
 
     /**
      * Finishes our stamps in [f] as the platform cannot ([PdfStampFix]: print flag, one object
@@ -485,6 +486,7 @@ class PdfDoc private constructor(
      */
     suspend fun saveInk(context: Context, strokes: List<InkStroke>, source: Uri, target: Uri) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
+        placeLifted(strokes)
         applyInk(strokes.filter { it !in applied })
         val cr = context.contentResolver
         if (target != source) {
@@ -500,6 +502,18 @@ class PdfDoc private constructor(
                 }
             } else {
                 (cr.openFileDescriptor(target, "wt") ?: error("can't write the file")).use { renderer.write(it, false) }
+            }
+            // the open document goes on: its lifted stamps shown again as they were left
+            if (lifted.isNotEmpty()) {
+                val f = cacheFile(context, "work")
+                try {
+                    writeTo(f, unlock = false)
+                    reopen(f)
+                    lifted.clear()
+                } catch (e: Exception) {
+                    f.delete()
+                    android.util.Log.w("LumiliPDF", "settle lifted stamps", e)
+                }
             }
             withContext(Dispatchers.Main) { pagesDirty = false }
             return@withContext
@@ -538,6 +552,7 @@ class PdfDoc private constructor(
         geometryRead = false
         stampsUnknown()
         applied.clear()
+        lifted.clear()
         dropWork()
         withContext(Dispatchers.Main) {
             pagesDirty = false
@@ -591,6 +606,7 @@ class PdfDoc private constructor(
         runCatching { renderer.close() }
         runCatching { pfd.close() }
         photoBook.clear()
+        lifted.clear()
         try {
             (cr.openOutputStream(to, "wt") ?: error("can't write the file")).use { out ->
                 backup.inputStream().use { it.copyTo(out, 1 shl 16) }
@@ -843,6 +859,7 @@ class PdfDoc private constructor(
         workFile = f
         drawnByUs.clear()
         photoBook.clear() // pages moved: other numbers
+        lifted.clear()
         darkPages.clear()
         val n = next.pageCount
         withContext(Dispatchers.Main) {
@@ -854,12 +871,14 @@ class PdfDoc private constructor(
     /** Puts strokes taken out by [takeInk] back into the open document, without writing the file. */
     suspend fun putBackInk(strokes: List<InkStroke>) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
+        placeLifted(strokes)
         val pages = applyInk(strokes.filter { it !in applied })
         // Where the engine draws our stamps itself (another app's stamp on the page too), it draws
         // them as put back, without what PdfStampFix gives them at a save (line ends, a highlighter
         // under the text): the renderer reads them finished from a copy; the file is not touched.
-        if (encrypted || pages.isEmpty()) return@withContext
-        val byEngine = pages.any { p ->
+        // Other apps' stamps taken up: shown again where they were left (or gone), the same way.
+        if (encrypted || (pages.isEmpty() && lifted.isEmpty())) return@withContext
+        val byEngine = lifted.isNotEmpty() || pages.any { p ->
             !annotationsReadable(p) || runCatching { renderer.openPage(p).use { ourInk(p, it) } == null }.getOrDefault(false)
         }
         if (!byEngine) return@withContext
@@ -867,6 +886,7 @@ class PdfDoc private constructor(
         try {
             writeTo(f, unlock = false)
             reopen(f)
+            lifted.clear()
         } catch (e: Exception) {
             f.delete()
             android.util.Log.w("LumiliPDF", "finish stamps put back", e)
@@ -960,6 +980,179 @@ class PdfDoc private constructor(
             only.delete()
             if (!kept) all.delete()
         }
+    }
+
+    // ---- other apps' stamps, moved or deleted whole (see PdfOthers, OtherStamp) ----
+
+    /** Other apps' stamps that may be moved, per page ([PdfOthers.list]), for the file as it is ([fileVersion]). */
+    private var othersFound: Pair<Int, Array<DoubleArray>?>? = null
+
+    /** Taken up for the markup ([liftOthers]): hidden in the open document, shown by the viewer as marks; by object number. */
+    private val lifted = LinkedHashMap<Int, OtherStamp>()
+
+    /** Where each lifted stamp is now ([placeLifted]): page and /Rect (PDF space), or null: deleted. Not there: where it was. */
+    private val liftedTo = HashMap<Int, Pair<Int, FloatArray>?>()
+
+    /** Other apps' stamps on [pages] that can be taken up now (not lifted already), with their boxes in page points. */
+    @SuppressLint("NewApi")
+    suspend fun othersOn(pages: IntRange): List<OtherStamp> = withContext(dispatcher) {
+        if (closed || encrypted) return@withContext emptyList()
+        val v = synchronized(stampsLock) { fileVersion }
+        val found = othersFound?.takeIf { it.first == v }?.second
+            ?: runCatching { PdfOthers.list(fileBytes()) }.onFailure { android.util.Log.w("LumiliPDF", "other stamps", it) }
+                .getOrNull().also { othersFound = v to it }
+            ?: return@withContext emptyList()
+        val out = ArrayList<OtherStamp>()
+        for (p in pages) {
+            if (p !in found.indices || p >= renderer.pageCount) continue
+            val a = found[p]
+            if (a.isEmpty()) continue
+            renderer.openPage(p).use { page ->
+                val place = placement(p, page)
+                var k = 0
+                while (k + 5 < a.size) {
+                    val num = a[k].toInt()
+                    val gen = a[k + 1].toInt()
+                    if (num !in lifted) {
+                        val c0 = place.fromUser(a[k + 2].toFloat(), a[k + 3].toFloat())
+                        val c1 = place.fromUser(a[k + 4].toFloat(), a[k + 5].toFloat())
+                        val l = minOf(c0[0], c1[0]); val r = maxOf(c0[0], c1[0])
+                        val t = minOf(c0[1], c1[1]); val b = maxOf(c0[1], c1[1])
+                        out += OtherStamp(p, num, gen, floatArrayOf(l, t, r, t, r, b, l, b))
+                    }
+                    k += 6
+                }
+            }
+        }
+        out
+    }
+
+    /**
+     * Takes other apps' stamps up for the markup: each is drawn alone (from a copy of the open
+     * document with nothing else on its page, [PdfOthers.alone]) into a picture the viewer shows,
+     * and hidden in the open document ([PdfOthers.hide]). Marks like photos from then on; what
+     * becomes of them is written at the next save or when the markup ends ([settleLifted]).
+     */
+    @SuppressLint("NewApi")
+    suspend fun liftOthers(list: List<OtherStamp>): List<InkStroke> = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        val todo = list.filter { it.num !in lifted }.distinctBy { it.num }
+        if (encrypted || todo.isEmpty()) return@withContext emptyList()
+        val all = cacheFile(appContext, "work")
+        var kept = false
+        try {
+            ParcelFileDescriptor.open(all, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
+                .use { renderer.write(it, false) }
+            val bytes = all.readBytes()
+            val out = ArrayList<InkStroke>()
+            for (o in todo) {
+                val img = runCatching { drawAlone(bytes, o) }
+                    .onFailure { android.util.Log.w("LumiliPDF", "draw stamp ${o.num} alone", it) }.getOrNull() ?: continue
+                out += InkStroke(o.page, InkTool.Pen, 0, 0f, o.quad.copyOf(), smooth = false, image = img, other = o)
+            }
+            if (out.isEmpty()) return@withContext emptyList()
+            val took = out.map { it.other!! }
+            java.io.FileOutputStream(all, true).use { it.write(PdfOthers.hide(bytes, took.map { it.num }.toIntArray())) }
+            reopen(all)
+            kept = true
+            took.forEach { lifted[it.num] = it; liftedTo.remove(it.num) }
+            out
+        } catch (e: Exception) {
+            android.util.Log.w("LumiliPDF", "lift other stamps", e)
+            emptyList()
+        } finally {
+            if (!kept) all.delete()
+        }
+    }
+
+    /** What stamp [o] draws, alone on a clear picture of its box. */
+    @SuppressLint("NewApi")
+    private fun drawAlone(bytes: ByteArray, o: OtherStamp): Bitmap? {
+        val f = cacheFile(appContext, "alone")
+        try {
+            f.outputStream().use { it.write(bytes); it.write(PdfOthers.alone(bytes, o.page, o.num, o.gen)) }
+            val fd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+            val r = try {
+                openRenderer(fd, password)
+            } catch (e: Exception) {
+                runCatching { fd.close() }
+                throw e
+            }
+            try {
+                return r.openPage(o.page).use { page ->
+                    val q = o.quad
+                    val w = q[2] - q[0]
+                    val h = q[5] - q[1]
+                    if (w <= 0f || h <= 0f) return null
+                    // sharp enough to zoom in on a little; never a huge picture
+                    val k = (1536f / maxOf(w, h)).coerceAtMost(4f)
+                    val bw = (w * k).roundToInt().coerceAtLeast(1)
+                    val bh = (h * k).roundToInt().coerceAtLeast(1)
+                    val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+                    val m = Matrix().apply { setTranslate(-q[0], -q[1]); postScale(bw / w, bh / h) }
+                    page.render(bmp, null, m, RENDER_PARAMS)
+                    bmp
+                }
+            } finally {
+                runCatching { r.close() }
+                runCatching { fd.close() }
+            }
+        } finally {
+            f.delete()
+        }
+    }
+
+    /** Where the lifted stamps are among [strokes] (the whole markup): moved, or not there any more (deleted). */
+    @SuppressLint("NewApi")
+    private fun placeLifted(strokes: List<InkStroke>) {
+        liftedTo.clear()
+        for (num in lifted.keys) {
+            val st = strokes.firstOrNull { it.other?.num == num }
+            liftedTo[num] = st?.let { s ->
+                renderer.openPage(s.page).use { page ->
+                    val place = placement(s.page, page)
+                    var x0 = Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y1 = -Float.MAX_VALUE
+                    for (k in 0 until 4) {
+                        val u = place.toUser(s.pts[k * 2], s.pts[k * 2 + 1])
+                        x0 = minOf(x0, u[0]); x1 = maxOf(x1, u[0]); y0 = minOf(y0, u[1]); y1 = maxOf(y1, u[1])
+                    }
+                    s.page to floatArrayOf(x0, y0, x1, y1)
+                }
+            }
+        }
+    }
+
+    /**
+     * The lifted stamps shown again in [f] (just written from the open document): moved where
+     * they were left, taken off their page, or where they were ([PdfOthers.place]). If this
+     * fails the save fails too: the file would have them hidden.
+     */
+    private fun settleLifted(f: File) {
+        val list = lifted.values.toList()
+        val nums = IntArray(list.size)
+        val from = IntArray(list.size)
+        val to = IntArray(list.size)
+        val what = IntArray(list.size)
+        val rects = FloatArray(list.size * 4)
+        list.forEachIndexed { i, o ->
+            nums[i] = o.num
+            from[i] = o.page
+            to[i] = o.page
+            if (!liftedTo.containsKey(o.num)) {
+                what[i] = PdfOthers.STAY
+            } else {
+                val at = liftedTo[o.num]
+                if (at == null) {
+                    what[i] = PdfOthers.DELETE
+                } else {
+                    what[i] = PdfOthers.MOVE
+                    to[i] = at.first
+                    at.second.copyInto(rects, i * 4)
+                }
+            }
+        }
+        val tail = PdfOthers.place(f.readBytes(), nums, from, to, what, rects)
+        if (tail.isNotEmpty()) java.io.FileOutputStream(f, true).use { it.write(tail) }
     }
 
     /**
@@ -1304,7 +1497,8 @@ class PdfDoc private constructor(
         val g = ghostsOf
         // a copy right after its mark: each page gets them in the marks' own order, so one mark
         // over another is over it on every page both reach
-        val strokes = if (g == null) strokes0 else strokes0.flatMap { listOf(it) + runCatching { g(it) }.getOrDefault(emptyList()) }
+        val own = strokes0.filter { it.other == null }
+        val strokes = if (g == null) own else own.flatMap { listOf(it) + runCatching { g(it) }.getOrDefault(emptyList()) }
         val byPage = strokes.groupBy { it.page }
         for ((index, list) in byPage) {
             renderer.openPage(index).use { page ->

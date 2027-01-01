@@ -454,7 +454,7 @@ fun PdfViewer(
                             moveTo(pts[0], pts[1]); lineTo(pts[2], pts[3]); lineTo(pts[4], pts[5]); lineTo(pts[6], pts[7]); close()
                         }
                         painter.drawDashed(nc, box, painter.accent, unit)
-                        painter.drawRotateHandle(nc, pts[8], pts[9], pts[10], pts[11], unit)
+                        if (ink.canTurn) painter.drawRotateHandle(nc, pts[8], pts[9], pts[10], pts[11], unit)
                         for (k in 0 until 4) painter.drawHandle(nc, pts[k * 2], pts[k * 2 + 1], unit)
                         nc.restore()
                     }

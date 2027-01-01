@@ -33,6 +33,13 @@ enum class InkTool(
 }
 
 /**
+ * Another app's stamp (or one of ours from before the sign) on page [page]: object [num] [gen] in
+ * the file, its box [quad] (corners, page points) when it was taken up. It can only be moved,
+ * resized or deleted as a whole: what it draws is never changed (see PdfOthers).
+ */
+class OtherStamp(val page: Int, val num: Int, val gen: Int, val quad: FloatArray)
+
+/**
  * One mark on one page, in page coordinates (PDF points, origin top-left). Usually a stroke through
  * [pts] (smoothed for freehand, straight segments for shapes); or a ready-made [shape] path, filled
  * when [fill] (text turned into glyph outlines), which moves and scales as one piece; or a photo,
@@ -57,6 +64,8 @@ class InkStroke(
     val sig: Boolean = false,
     val crop: FloatArray? = null,
     val text: InkText? = null,
+    /** Another app's stamp, moved or deleted whole ([image] is how it looks; see [OtherStamp]). */
+    val other: OtherStamp? = null,
 ) {
     /** Set once the stroke has been written into the document (render generation that includes it). */
     var savedGen = 0
@@ -84,7 +93,7 @@ class InkStroke(
         )
 
     private fun copy(pts: FloatArray, width: Float, shape: Path?, round: FloatArray? = null, text: InkText? = this.text) =
-        InkStroke(page, tool, color, width, pts, smooth, shape, fill, round, image, sig, crop, text)
+        InkStroke(page, tool, color, width, pts, smooth, shape, fill, round, image, sig, crop, text, other)
 
     /** A photo's corners before cropping (top left, top right, bottom right, bottom left). */
     val fullQuad: FloatArray
@@ -123,7 +132,7 @@ class InkStroke(
     /** The same mark on page [p], [m] taking it there (from this page's points to [p]'s). */
     fun onPage(p: Int, m: android.graphics.Matrix, sig: Boolean = this.sig): InkStroke {
         val t = transformed(m)
-        return InkStroke(p, t.tool, t.color, t.width, t.pts, t.smooth, t.shape, t.fill, t.round, t.image, sig, t.crop, t.text)
+        return InkStroke(p, t.tool, t.color, t.width, t.pts, t.smooth, t.shape, t.fill, t.round, t.image, sig, t.crop, t.text, t.other)
     }
 
     /** Same line, [w] wide. */
@@ -539,7 +548,13 @@ class InkSession {
     private var cropDownT = 0f
 
     /** The one photo selected, which can be cropped. */
-    val canCrop: Boolean get() = selection.singleOrNull()?.image != null
+    val canCrop: Boolean get() = selection.singleOrNull()?.let { it.image != null && it.other == null } == true
+
+    /** The selection can be turned: not with another app's stamp in it (its box stays upright, see [OtherStamp]). */
+    val canTurn: Boolean get() = selection.none { it.other != null }
+
+    /** The selection can be copied: not another app's stamp (it would be ours then, or two of one). */
+    val canCopy: Boolean get() = selection.any { it.other == null }
     val cropTarget: InkStroke? get() = if (cropping) selection.singleOrNull()?.takeIf { it.image != null } else null
     fun liveCrop(): FloatArray = cropLive
 
@@ -625,7 +640,7 @@ class InkSession {
 
     /** Duplicate of the selection, nudged down-right, becomes the selection. */
     fun copySelection() {
-        val sel = selection
+        val sel = selection.filter { it.other == null }
         if (sel.isEmpty()) return
         val dup = sel.map { it.moved(12f, 12f) }
         val f = frame?.let { SelFrame(it.cx + 12f, it.cy + 12f, it.hw, it.hh, it.angle) }
@@ -747,7 +762,7 @@ class InkSession {
      */
     private fun grabAt(f: SelFrame, x: Float, y: Float, touchR: Float, pageW: Float): Int {
         val h = f.handle(touchR / 22f, pageW)
-        if (hypot(x - h[2], y - h[3]) <= touchR) return GrabTurn
+        if (canTurn && hypot(x - h[2], y - h[3]) <= touchR) return GrabTurn
         val c = f.corners(0f)
         var grab = -1
         var near = touchR
@@ -843,6 +858,8 @@ class InkSession {
      * that page. Never part of a signature (a signature's strokes share one stamp).
      */
     fun ghostsOf(st: InkStroke): List<InkStroke> {
+        // another app's stamp is one annotation on one page: what reaches past it is cut off there
+        if (st.other != null) return emptyList()
         val s = laidOut() ?: return emptyList()
         return reach(st).filter { it != st.page }.map { q -> st.onPage(q, s.map(st.page, q), sig = false) }
     }
@@ -1174,7 +1191,11 @@ class InkSession {
         } else if (tool == InkTool.Eraser) {
             if (gestureRemoved.isNotEmpty() || gestureAdded.isNotEmpty()) push(InkChange(gestureRemoved, gestureAdded))
         } else if (tool == InkTool.Lasso) {
-            pick(select(livePage, live.copyOf(liveN)))
+            val poly = live.copyOf(liveN)
+            pick(select(livePage, poly))
+            // other apps' stamps it takes are looked for next (see [adopt])
+            lastLasso = livePage to poly
+            lassoSeq++
         } else if (dismissTouch && liveLength() < 3f) {
             // a tap that only dismissed the selection: no dot
         } else {
@@ -1322,6 +1343,61 @@ class InkSession {
         // out first
         val at = strokes.indexOfFirst { it.page > page }
         if (at < 0) strokes.addAll(list) else strokes.addAll(at, list)
+    }
+
+    /** The last lasso (its page and line) and a count of lassos drawn, for other apps' stamps it takes ([adopt]). */
+    var lastLasso: Pair<Int, FloatArray>? = null; private set
+    var lassoSeq by mutableIntStateOf(0); private set
+
+    /** Pages the last lasso reaches. */
+    fun lassoPages(): IntRange {
+        val (page, poly) = lastLasso ?: return IntRange.EMPTY
+        if (poly.size < 2) return IntRange.EMPTY
+        val b = RectF(poly[0], poly[1], poly[0], poly[1]).also { r -> var i = 2; while (i + 1 < poly.size) { r.union(poly[i], poly[i + 1]); i += 2 } }
+        return laidOut()?.pagesAt(page, b.top, b.bottom) ?: page..page
+    }
+
+    /** The last lasso takes [o] (as it takes a photo: a corner or the middle inside it, or its line over the box). */
+    fun lassoTakes(o: OtherStamp): Boolean {
+        val (page, poly) = lastLasso ?: return false
+        if (poly.size < 2) return false
+        val s = laidOut()
+        if (o.page != page && s == null) return false
+        val q = o.quad.copyOf()
+        val probe = q + floatArrayOf((q[0] + q[4]) / 2, (q[1] + q[5]) / 2)
+        if (o.page != page) s!!.map(o.page, page).mapPoints(probe)
+        val box = probe.copyOf(8)
+        if (poly.size >= 6) {
+            var i = 0
+            while (i + 1 < probe.size) { if (inPolygon(poly, probe[i], probe[i + 1])) return true; i += 2 }
+        }
+        var j = 0
+        while (j + 3 < poly.size) {
+            val ax = poly[j]; val ay = poly[j + 1]; val bx = poly[j + 2]; val by = poly[j + 3]
+            val n = ceil(hypot(bx - ax, by - ay) / 1.5f).toInt().coerceAtLeast(1)
+            for (k in 0..n) {
+                val t = k.toFloat() / n
+                if (inPolygon(box, ax + (bx - ax) * t, ay + (by - ay) * t)) return true
+            }
+            j += 2
+        }
+        return poly.size == 2 && inPolygon(box, poly[0], poly[1])
+    }
+
+    /**
+     * Other apps' stamps the lasso [seq] took, taken up (see PdfDoc.liftOthers): marks now, not a
+     * change (nothing to undo, nothing to save yet). Selected with what the lasso took of ours,
+     * unless a newer lasso or a drag came first.
+     */
+    fun adopt(list: List<InkStroke>, seq: Int) {
+        if (list.isEmpty()) return
+        for (st in list) {
+            val at = strokes.indexOfFirst { it.page > st.page }
+            if (at < 0) strokes += st else strokes.add(at, st)
+        }
+        if (seq == lassoSeq && !moving && livePage < 0 && !cropping) {
+            pick(selection + list)
+        }
     }
 
     /** Strokes that belong in the document but are not in it now. */

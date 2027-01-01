@@ -271,7 +271,7 @@ public final class PdfStampFix {
         return new float[] {sx, 0, 0, sy, rx0 - bx0 * sx, ry0 - by0 * sy};
     }
 
-    private static void collect(Parser p, Obj node, List<Indirect> out, HashSet<Integer> seen) {
+    static void collect(Parser p, Obj node, List<Indirect> out, HashSet<Integer> seen) {
         if (!(node instanceof Ref) || !seen.add(((Ref) node).n)) return;
         Indirect io = p.objects.get(((Ref) node).n);
         if (io == null || !(io.value instanceof Dict)) return;
@@ -351,7 +351,7 @@ public final class PdfStampFix {
     }
 
     /** The appearance form of [ad] when it is one of our stamps (it draws our sign), else null. */
-    private static Indirect ours(Parser p, byte[] pdf, Dict ad) {
+    static Indirect ours(Parser p, byte[] pdf, Dict ad) {
         Obj st = PdfRotate.resolve(p, ad.map.get("/Subtype"));
         if (!(st instanceof Name) || !((Name) st).raw.equals("/Stamp")) return null;
         Dict ap = PdfRotate.dict(p, ad.map.get("/AP"));
