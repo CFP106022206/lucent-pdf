@@ -104,6 +104,39 @@ public final class PdfOthers {
         return PdfRotate.updateOnly(pdf, p, changed);
     }
 
+    /**
+     * To append to [pdf]: every page with annotations drawn without its own content, so that
+     * only the annotations show (PdfDoc.stampLayer: other apps' stamps kept out of 深色背景's
+     * filter). Empty when no page has any.
+     */
+    public static byte[] stampsOnly(byte[] pdf) throws IOException {
+        Parser p = open(pdf);
+        if (p == null) throw new IOException("not readable");
+        List<Indirect> pages = pages(p);
+        int[] next = {PdfRotate.nextFree(pdf, p)};
+        TreeMap<Integer, Indirect> changed = new TreeMap<>();
+        Indirect empty = null;
+        for (Indirect io : pages) {
+            Obj a = PdfRotate.resolve(p, ((Dict) io.value).map.get("/Annots"));
+            if (!(a instanceof Arr) || ((Arr) a).items.isEmpty()) continue;
+            if (empty == null) {
+                empty = new Indirect(next[0]++, 0);
+                empty.value = new Dict();
+                empty.stream = new byte[0];
+                empty.hasStream = true;
+                changed.put(empty.num, empty);
+            }
+            Dict nd = new Dict();
+            nd.map.putAll(((Dict) io.value).map);
+            nd.map.put("/Contents", new Ref(empty.num, 0));
+            Indirect np = new Indirect(io.num, io.gen);
+            np.value = nd;
+            changed.put(np.num, np);
+        }
+        if (changed.isEmpty()) return new byte[0];
+        return PdfRotate.updateOnly(pdf, p, changed);
+    }
+
     /** To append to [pdf]: the stamps [nums] hidden (shown by the viewer meanwhile, as marks). */
     public static byte[] hide(byte[] pdf, int[] nums) throws IOException {
         Parser p = open(pdf);

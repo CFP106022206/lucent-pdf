@@ -231,12 +231,20 @@ class PdfDoc private constructor(
      * Renders the whole page scaled to the bitmap. [withInk]: our own markup too, where the viewer
      * would draw it itself (see [drawnByUs]): for a picture of the page. [dark]: as 深色背景 shows it.
      */
-    suspend fun renderFull(index: Int, width: Int, height: Int, withInk: Boolean = false, dark: Boolean = false): Bitmap = withPage(index) { page ->
+    suspend fun renderFull(index: Int, width: Int, height: Int, withInk: Boolean = false, dark: Boolean = false): Bitmap {
+        // other apps' stamps out of the dark filter, as the viewer shows them (see [darkLayers])
+        val apart = dark && withContext(dispatcher) { !closed && prepareApart(index, now = withInk) }
+        return withPage(index) { page -> renderFullNow(page, index, width, height, withInk, dark, apart) }
+    }
+
+    private fun renderFullNow(page: PdfRenderer.Page, index: Int, width: Int, height: Int, withInk: Boolean, dark: Boolean, apart0: Boolean): Bitmap {
         var bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         bmp.eraseColor(Color.WHITE)
         // a picture of the page (thumbnails, 管理页面): the stamps looked at now, not later, or our
         // markup would be drawn by the renderer and go through the dark filter with the page
-        val params = paramsFor(index, page, now = withInk)
+        val params0 = paramsFor(index, page, now = withInk)
+        val apart = apart0 && params0 !== NO_STAMPS
+        val params = if (apart) NO_STAMPS else params0
         page.render(bmp, null, null, params)
         val darkOfItself = mostlyDark(bmp)
         darkPages[index] = darkOfItself
@@ -250,15 +258,122 @@ class PdfDoc private constructor(
             bmp.recycle()
             bmp = out
         }
+        if (apart) stampLayer(index, width, height, null)?.let { layer ->
+            android.graphics.Canvas(bmp).drawBitmap(layer, 0f, 0f, null)
+            layer.recycle()
+        }
         // only when the stamps were left out of the render (else they are in the picture already)
-        val ours = if (params === NO_STAMPS) drawnByUs[index]?.second.orEmpty() else emptyList()
+        val ours = if (params0 === NO_STAMPS) drawnByUs[index]?.second.orEmpty() else emptyList()
         if (withInk && ours.isNotEmpty()) {
             val c = android.graphics.Canvas(bmp)
             c.scale(width.toFloat() / page.width, height.toFloat() / page.height)
             val painter = InkPainter()
             for (st in ours) painter.draw(c, st, dark = dark)
         }
-        bmp
+        return bmp
+    }
+
+    /**
+     * The page for the viewer, and its stamps on a clear layer of their own when they are kept out
+     * of 深色背景's filter ([darkLayers]): the page then is rendered without them.
+     */
+    suspend fun renderLayered(index: Int, width: Int, height: Int): Pair<Bitmap, Bitmap?> = layered(index, width, height, null)
+
+    /** [renderRegion] the same way ([renderLayered]). */
+    suspend fun renderRegionLayered(index: Int, width: Int, height: Int, matrix: Matrix): Pair<Bitmap, Bitmap?> = layered(index, width, height, matrix)
+
+    private suspend fun layered(index: Int, width: Int, height: Int, matrix: Matrix?): Pair<Bitmap, Bitmap?> {
+        val apart = darkLayers && withContext(dispatcher) { !closed && prepareApart(index, now = false) }
+        return withPage(index) { page ->
+            val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(Color.WHITE)
+            val params0 = paramsFor(index, page)
+            val split = apart && params0 !== NO_STAMPS
+            page.render(bmp, null, matrix, if (split) NO_STAMPS else params0)
+            if (matrix == null) darkPages[index] = mostlyDark(bmp)
+            bmp to (if (split) stampLayer(index, width, height, matrix) else null)
+        }
+    }
+
+    // ---- 深色背景: other apps' stamps out of the page's filter ----
+
+    /**
+     * 深色背景 is on (set by the viewer): a page whose stamps the engine draws (another app's among
+     * them) is rendered without them, and they come on a layer of their own that the viewer does
+     * not put through the dark filter, so they keep their colours, as our markup does, and as they
+     * look when taken up ([liftOthers]). A picture of the page in 深色背景 ([renderFull] dark) the same.
+     */
+    @Volatile var darkLayers = false
+
+    /** The open document with every page's own content taken out ([PdfOthers.stampsOnly]), for the stamp layer; the [editGen] it is of. */
+    private var twin: Triple<Int, ParcelFileDescriptor, PdfRenderer>? = null
+    private var twinFile: File? = null
+    private var twinFailed = -1
+
+    /**
+     * Page [index]'s stamps are drawn apart now: the engine draws them (the page is not ours
+     * alone, see [drawnByUs]) and the stamp layer can be had. Before the page is opened to render:
+     * the layer's document is written from the open one.
+     */
+    @SuppressLint("NewApi")
+    private fun prepareApart(index: Int, now: Boolean): Boolean {
+        if (encrypted || index !in 0 until renderer.pageCount) return false
+        val params = renderer.openPage(index).use { paramsFor(index, it, now) }
+        if (params === NO_STAMPS || !stampsKnown) return false
+        val t = textStamps ?: return false
+        if (index !in t.indices || t[index] == 0) return false
+        return twinRenderer() != null
+    }
+
+    @SuppressLint("NewApi")
+    private fun twinRenderer(): PdfRenderer? {
+        val g = editGen
+        twin?.let { if (it.first == g) return it.third }
+        if (twinFailed == g) return null
+        dropTwin()
+        val f = cacheFile(appContext, "stamps")
+        try {
+            ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
+                .use { renderer.write(it, false) }
+            val tail = PdfOthers.stampsOnly(f.readBytes())
+            if (tail.isNotEmpty()) java.io.FileOutputStream(f, true).use { it.write(tail) }
+            val fd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+            val r = try {
+                openRenderer(fd, password)
+            } catch (e: Exception) {
+                runCatching { fd.close() }
+                throw e
+            }
+            twin = Triple(g, fd, r)
+            twinFile = f
+            return r
+        } catch (e: Exception) {
+            f.delete()
+            twinFailed = g
+            android.util.Log.w("LumiliPDF", "stamp layer", e)
+            return null
+        }
+    }
+
+    private fun dropTwin() {
+        twin?.let { runCatching { it.third.close() }; runCatching { it.second.close() } }
+        twin = null
+        twinFile?.delete()
+        twinFile = null
+    }
+
+    /** Page [index]'s stamps alone on a clear bitmap ([matrix]: page points to pixels; null: the page fills it). */
+    @SuppressLint("NewApi")
+    private fun stampLayer(index: Int, width: Int, height: Int, matrix: Matrix?): Bitmap? {
+        val r = twin?.third ?: return null
+        if (index >= r.pageCount) return null
+        return runCatching {
+            r.openPage(index).use { p ->
+                val b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                p.render(b, null, matrix, STAMPS_ONLY)
+                b
+            }
+        }.onFailure { android.util.Log.w("LumiliPDF", "stamp layer p$index", it) }.getOrNull()
     }
 
     /** Renders a region: [matrix] maps page points to bitmap pixels. */
@@ -1603,6 +1718,7 @@ class PdfDoc private constructor(
         if (closed) return
         closed = true
         executor.execute {
+            dropTwin()
             runCatching { renderer.close() }
             runCatching { pfd.close() }
             workFile?.delete()
@@ -1621,6 +1737,11 @@ class PdfDoc private constructor(
                 RenderParams.FLAG_RENDER_TEXT_ANNOTATIONS or RenderParams.FLAG_RENDER_HIGHLIGHT_ANNOTATIONS or
                     RenderParams.FLAG_RENDER_FREETEXT_ANNOTATIONS,
             )
+            .build()
+
+        /** Only the stamps (for the layer 深色背景 leaves unfiltered, see [darkLayers]). */
+        private val STAMPS_ONLY: RenderParams = RenderParams.Builder(RenderParams.RENDER_MODE_FOR_DISPLAY)
+            .setRenderFlags(RenderParams.FLAG_RENDER_STAMP_ANNOTATIONS)
             .build()
 
         /** Display rendering with annotations drawn (ours and other apps' highlights, notes, stamps). */

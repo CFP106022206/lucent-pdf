@@ -68,6 +68,8 @@ private class DetailTile(
     val page: Int,
     val docLeft: Float, val docTop: Float, val docRight: Float, val docBottom: Float,
     val image: ImageBitmap,
+    /** The page's stamps apart, drawn unfiltered over it (see PdfDoc.darkLayers). */
+    val overlay: ImageBitmap? = null,
 )
 
 private const val CACHE_BUDGET_BYTES = 160L * 1024 * 1024
@@ -156,6 +158,8 @@ fun PdfViewer(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val cache = remember(doc) { mutableStateMapOf<Int, ImageBitmap>() }
+    /** Stamps kept out of 深色背景's filter, per cached page (see PdfDoc.darkLayers). */
+    val stampLayers = remember(doc) { mutableStateMapOf<Int, ImageBitmap>() }
     var tiles by remember(doc) { mutableStateOf<List<DetailTile>>(emptyList()) }
     var tilesGen by remember(doc) { mutableStateOf(0) }
     val fling = remember { FlingController(scope) }
@@ -168,6 +172,14 @@ fun PdfViewer(
         sampler.cache = cache
         sampler.dark = dark
         sampler.darkPages = doc.darkPages
+    }
+
+    // 深色背景 keeps other apps' stamps out of the page's filter (PdfDoc.darkLayers): the pages are
+    // drawn anew when it changes
+    LaunchedEffect(doc, dark) {
+        val was = doc.darkLayers
+        doc.darkLayers = dark
+        if (was != dark && cache.isNotEmpty()) doc.editGen += 1
     }
 
     // Base renders: one screen-width bitmap per page, visible pages first, then 2 either side.
@@ -198,13 +210,15 @@ fun PdfViewer(
                     if (i >= state.pageCount) continue // the page count changed meanwhile
                     if (cache[i] != null && (cacheGen[i] ?: 0) >= gen) continue
                     val h = (state.heights[i] * w / state.pageW).roundToInt().coerceIn(1, 8000)
-                    val bmp = withContext(NonCancellable) { doc.renderFull(i, w, h) }
+                    val (bmp, over) = withContext(NonCancellable) { doc.renderLayered(i, w, h) }
                     // Old bitmap stays up until the new one is ready: no flash after a save.
                     cache[i] = bmp.asImageBitmap()
+                    if (over != null) stampLayers[i] = over.asImageBitmap() else stampLayers.remove(i)
                     cacheGen[i] = gen
                     // (a page not shown shows nothing to wait for)
                     ink?.pruneSaved { p -> if (cache[p] == null) Int.MAX_VALUE else cacheGen[p] ?: 0 }
                     evict(cache, range)
+                    stampLayers.keys.filter { it !in cache }.forEach { stampLayers.remove(it) }
                     currentCoroutineContext().ensureActive()
                 }
             }
@@ -244,12 +258,13 @@ fun PdfViewer(
                     setScale(s, h / state.ptsH(i))
                     postTranslate(left - cl, top - ct)
                 }
-                val bmp = doc.renderRegion(i, cr - cl, cb - ct, m)
+                val (bmp, over) = doc.renderRegionLayered(i, cr - cl, cb - ct, m)
                 currentCoroutineContext().ensureActive()
                 out += DetailTile(
                     i,
                     (cl + ox) / z, (ct + oy) / z, (cr + ox) / z, (cb + oy) / z,
                     bmp.asImageBitmap(),
+                    over?.asImageBitmap(),
                 )
             }
             tiles = out
@@ -336,6 +351,7 @@ fun PdfViewer(
                             filterQuality = FilterQuality.Low,
                             colorFilter = filterFor(i),
                         )
+                        stampLayers[i]?.let { drawImage(it, dstOffset = dstOff, dstSize = dstSize, filterQuality = FilterQuality.Low) }
                     } else {
                         drawRect(blankPage, Offset(left, top), Size(w, h))
                     }
@@ -343,16 +359,19 @@ fun PdfViewer(
                         if (t.page != i) continue
                         val l = t.docLeft * z - ox
                         val tp = t.docTop * z - oy
+                        val tOff = IntOffset(l.roundToInt(), tp.roundToInt())
+                        val tSize = IntSize(
+                            ((t.docRight - t.docLeft) * z).roundToInt(),
+                            ((t.docBottom - t.docTop) * z).roundToInt(),
+                        )
                         drawImage(
                             t.image,
-                            dstOffset = IntOffset(l.roundToInt(), tp.roundToInt()),
-                            dstSize = IntSize(
-                                ((t.docRight - t.docLeft) * z).roundToInt(),
-                                ((t.docBottom - t.docTop) * z).roundToInt(),
-                            ),
+                            dstOffset = tOff,
+                            dstSize = tSize,
                             filterQuality = FilterQuality.Low,
                             colorFilter = filterFor(i),
                         )
+                        t.overlay?.let { drawImage(it, dstOffset = tOff, dstSize = tSize, filterQuality = FilterQuality.Low) }
                     }
                     // 紧凑页距: the pages touch; a one-pixel line at the top of each (over the page,
                     // under its markup) shows where the one before ended
