@@ -1080,9 +1080,10 @@ class PdfDoc private constructor(
         if (v.size != 2 * n + 1) return false
         val legs = FloatArray(n) { kotlin.math.hypot(v[it + 1][0] - v[it][0], v[it + 1][1] - v[it][1]) }
         if (legs[0] <= 0f) return false
-        // a corner may round one step the other way: 1.5 units either way (the version steps by 20)
+        // a corner may round a step the other way (seen: up to 1.2 units off): 2.5 units either way
+        // (the version steps by 20)
         val unit = legs.sum() / MARK_CODE.sum()
-        val tol = unit * 1.5f
+        val tol = unit * 2.5f
         // back the same way
         for (i in 0..n) {
             val f = v[i]; val b = v[2 * n - i]

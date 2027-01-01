@@ -513,7 +513,7 @@ fun TextSelectionLayer(
 
         // a fresh selection (long press elsewhere) starts the menu over, so it fades in again
         androidx.compose.runtime.key(selector.picks) {
-            // edit menu above the selection (below it when there is no room)
+            // edit menu above the selection, never below it (jumping under it got in the way)
             var menuSize by remember { mutableStateOf(IntSize.Zero) }
             // the selection's bounds on screen (null: none)
             fun bounds(): androidx.compose.ui.geometry.Rect? {
@@ -532,8 +532,9 @@ fun TextSelectionLayer(
             }
             val gap = 18 * density.density
             val handles = 2 * HandleR.value * density.density
-            // where the menu's top goes: above the selection (0), under it and its handles (1), or,
-            // for one taller than the screen, inside it near its top, staying on screen (2)
+            // where the menu's top goes: above the selection (0), or, for one reaching past the top
+            // of the screen (全选 on a long page), inside it near the top, while it still covers
+            // that place (2). Under it (1) is not used any more: no room above, no menu
             fun menuY(r: androidx.compose.ui.geometry.Rect, side: Int) = when (side) {
                 0 -> r.top - gap - menuSize.height
                 1 -> r.bottom + gap + handles
@@ -549,7 +550,7 @@ fun TextSelectionLayer(
             val wantSide by remember(topLimit, bottomLimit) {
                 androidx.compose.runtime.derivedStateOf {
                     val r = bounds() ?: return@derivedStateOf 0
-                    (0..2).firstOrNull { fits(r, it) } ?: 0
+                    listOf(0, 2).firstOrNull { fits(r, it) } ?: 0
                 }
             }
             var side by remember { mutableIntStateOf(wantSide) }
