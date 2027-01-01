@@ -67,6 +67,68 @@ public final class PdfStampFix {
         return PdfRotate.updateOnly(pdf, p, changed);
     }
 
+    /** Page [index] split by who made its annotations (see [splitPage]). */
+    public static final class Split {
+        /** To append to the file: the page keeps only our stamps. */
+        public final byte[] ours;
+        /** To append to the file: the page keeps everything but our stamps. */
+        public final byte[] others;
+        /** How many of ours there are on the page. */
+        public final int count;
+
+        Split(byte[] ours, byte[] others, int count) { this.ours = ours; this.others = others; this.count = count; }
+    }
+
+    /**
+     * Page [index] (from 0) split in two by who made its annotations, for a page the platform
+     * must not read (PdfDoc.takeInk: another app's stamp there draws text): the platform reads our
+     * stamps from the file with only them on the page, and the renderer goes on with the file
+     * without them. Nothing in any annotation changes, only which ones the page lists. Null when
+     * the page has none of ours, or the file cannot be handled so (encrypted).
+     */
+    public static Split splitPage(byte[] pdf, int index) throws IOException {
+        Parser p = new Parser(pdf);
+        p.keepStreams = false;
+        p.parseFile();
+        if (p.trailer == null || !(p.trailer.map.get("/Root") instanceof Ref)) return null;
+        if (p.trailer.map.containsKey("/Encrypt")) return null;
+        p.unpackObjectStreams();
+        Dict catalog = PdfRotate.dict(p, p.trailer.map.get("/Root"));
+        if (catalog == null) return null;
+        List<Indirect> pages = new ArrayList<>();
+        collect(p, catalog.map.get("/Pages"), pages, new HashSet<>());
+        if (index < 0 || index >= pages.size()) return null;
+        Indirect io = pages.get(index);
+        Obj raw = ((Dict) io.value).map.get("/Annots");
+        Obj annots = PdfRotate.resolve(p, raw);
+        if (!(annots instanceof Arr)) return null;
+        Arr mine = new Arr(), rest = new Arr();
+        for (Obj item : ((Arr) annots).items) {
+            Dict ad = PdfRotate.dict(p, item);
+            (ad != null && ours(p, pdf, ad) != null ? mine : rest).items.add(item);
+        }
+        if (mine.items.isEmpty()) return null;
+        return new Split(listed(pdf, p, io, raw, mine), listed(pdf, p, io, raw, rest), mine.items.size());
+    }
+
+    /** The update that makes [page]'s annotations [list] ([raw]: its /Annots as the page has it). */
+    private static byte[] listed(byte[] pdf, Parser p, Indirect page, Obj raw, Arr list) throws IOException {
+        TreeMap<Integer, Indirect> changed = new TreeMap<>();
+        if (raw instanceof Ref && p.objects.get(((Ref) raw).n) != null) {
+            Indirect a = new Indirect(((Ref) raw).n, ((Ref) raw).g);
+            a.value = list;
+            changed.put(a.num, a);
+        } else {
+            Indirect np = new Indirect(page.num, page.gen);
+            Dict nd = new Dict();
+            nd.map.putAll(((Dict) page.value).map);
+            nd.map.put("/Annots", list);
+            np.value = nd;
+            changed.put(np.num, np);
+        }
+        return PdfRotate.updateOnly(pdf, p, changed);
+    }
+
     /** A photo in one of our stamps, as the file has it: all of it, whatever the stamp's box cuts off. */
     public static final class Photo {
         /** Where the picture's unit square goes on the page (PDF space): a b c d e f. */

@@ -864,7 +864,7 @@ class PdfDoc private constructor(
     @SuppressLint("NewApi")
     suspend fun takeInk(index: Int): List<InkStroke> = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
-        if (!annotationsReadable(index)) return@withContext emptyList()
+        if (!annotationsReadable(index)) return@withContext takeAround(index)
         renderer.openPage(index).use { page ->
             val out = ArrayList<InkStroke>()
             val remove = ArrayList<Int>()
@@ -876,6 +876,95 @@ class PdfDoc private constructor(
             remove.sortedDescending().forEach { page.removePageAnnotation(it) }
             out
         }
+    }
+
+    /**
+     * [takeInk] for a page the platform must not read (another app's stamp there draws text, see
+     * [textStamps]): the open document is written out and the page split by our own reading of the
+     * file ([PdfStampFix.splitPage]). The platform reads our stamps from a copy with only them on
+     * the page, and the renderer goes on with one that has everything but them (else they would
+     * show twice while edited; [putBackInk] writes them again as usual, which is safe there: only
+     * reading takes the app down). Other apps' stamps are not touched. All or nothing: when any of
+     * ours cannot be read, the page stays as it is, not editable.
+     */
+    @SuppressLint("NewApi")
+    private fun takeAround(index: Int): List<InkStroke> {
+        if (encrypted) return emptyList()
+        // none of ours in the file there, none put there since: nothing to write out for
+        if (applied.none { it.page == index } &&
+            runCatching { PdfStampFix.splitPage(fileBytes(), index) == null }.getOrDefault(false)
+        ) return emptyList()
+        val all = cacheFile(appContext, "work")
+        val only = cacheFile(appContext, "read")
+        var kept = false
+        try {
+            ParcelFileDescriptor.open(all, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
+                .use { renderer.write(it, false) }
+            val bytes = all.readBytes()
+            val split = PdfStampFix.splitPage(bytes, index) ?: return emptyList()
+            only.outputStream().use { it.write(bytes); it.write(split.ours) }
+            val out = ArrayList<InkStroke>()
+            var read = 0
+            readFrom = bytes // the photos as the open document has them (see wholePhoto)
+            try {
+                val fd = ParcelFileDescriptor.open(only, ParcelFileDescriptor.MODE_READ_ONLY)
+                val r = try {
+                    openRenderer(fd, password)
+                } catch (e: Exception) {
+                    runCatching { fd.close() }
+                    throw e
+                }
+                try {
+                    if (r.pageCount != renderer.pageCount) return emptyList()
+                    r.openPage(index).use { page ->
+                        for (pair in page.pageAnnotations) {
+                            val a = pair.second as? StampAnnotation ?: continue
+                            out += stampStrokes(index, page, a) ?: return emptyList()
+                            read++
+                        }
+                    }
+                } finally {
+                    runCatching { r.close() }
+                    runCatching { fd.close() }
+                }
+            } finally {
+                readFrom = null
+            }
+            if (read != split.count) return emptyList()
+            java.io.FileOutputStream(all, true).use { it.write(split.others) }
+            reopen(all)
+            kept = true
+            android.util.Log.i("LumiliPDF", "take around p$index: ${out.size} marks")
+            return out
+        } catch (e: Exception) {
+            android.util.Log.w("LumiliPDF", "take around p$index", e)
+            return emptyList()
+        } finally {
+            only.delete()
+            if (!kept) all.delete()
+        }
+    }
+
+    /**
+     * The renderer reads [f] from now on: the open document as it is, only its stamps listed
+     * differently ([takeAround]), so the pages, their pictures and what is pending stay.
+     */
+    private fun reopen(f: File) {
+        val nextPfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+        val next = try {
+            openRenderer(nextPfd, password)
+        } catch (e: Exception) {
+            runCatching { nextPfd.close() }
+            throw e
+        }
+        runCatching { renderer.close() }
+        runCatching { pfd.close() }
+        pfd = nextPfd
+        renderer = next
+        stampsUnknown()
+        if (workFile != f) dropWork()
+        workFile = f
+        drawnByUs.clear()
     }
 
     /**
@@ -1032,7 +1121,7 @@ class PdfDoc private constructor(
         if ((0 until 4).all { k -> q[k * 2] in -0.5f..w && q[k * 2 + 1] in -0.5f..h }) return null
         var best: PdfStampFix.Photo? = null
         var bestErr = Float.MAX_VALUE
-        for (ph in PdfStampFix.photos(fileBytes(), index)) {
+        for (ph in PdfStampFix.photos(readFrom ?: fileBytes(), index)) {
             val m = ph.m
             val user = floatArrayOf(m[2] + m[4], m[3] + m[5], m[0] + m[2] + m[4], m[1] + m[3] + m[5], m[0] + m[4], m[1] + m[5], m[4], m[5])
             val d = FloatArray(8)
@@ -1049,6 +1138,9 @@ class PdfDoc private constructor(
         keepPhoto(index, q, b)
         return b
     }
+
+    /** While [takeAround] reads: the open document as written out, which the file may not be yet. */
+    @Volatile private var readFrom: ByteArray? = null
 
     private fun argb(bmp: Bitmap): Bitmap =
         if (bmp.config == Bitmap.Config.ARGB_8888) bmp else bmp.copy(Bitmap.Config.ARGB_8888, false)
