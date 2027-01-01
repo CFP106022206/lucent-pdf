@@ -371,7 +371,7 @@ class PdfDoc private constructor(
             r.openPage(index).use { p ->
                 val b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 p.render(b, null, matrix, STAMPS_ONLY)
-                b
+                premultiplied(b)
             }
         }.onFailure { android.util.Log.w("LumiliPDF", "stamp layer p$index", it) }.getOrNull()
     }
@@ -1206,7 +1206,7 @@ class PdfDoc private constructor(
                     val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
                     val m = Matrix().apply { setTranslate(-q[0], -q[1]); postScale(bw / w, bh / h) }
                     page.render(bmp, null, m, RENDER_PARAMS)
-                    bmp
+                    premultiplied(bmp)
                 }
             } finally {
                 runCatching { r.close() }
@@ -1869,6 +1869,26 @@ class PagesNoSpace : java.io.IOException("no space")
 
 /** A page edit stopped because the document did not fit in memory; nothing was changed. */
 class PagesNoMemory : java.io.IOException("no memory")
+
+/**
+ * [bmp] as the engine drew it on a clear bitmap, made right for drawing. The engine writes its
+ * colours as they are, with the alpha beside them (not premultiplied), where Android takes them
+ * as premultiplied: a see-through pixel the engine left white (as it does around a turned
+ * picture with a soft mask, the whole box the picture's corners are in) would then draw white.
+ * Only for a clear bitmap: on an opaque one (the pages) it makes no difference.
+ */
+internal fun premultiplied(bmp: Bitmap): Bitmap {
+    val w = bmp.width
+    val row = IntArray(w)
+    for (y in 0 until bmp.height) {
+        // read as they are (not premultiplied: nothing converted), written back premultiplied
+        bmp.isPremultiplied = false
+        bmp.getPixels(row, 0, w, 0, y, w, 1)
+        bmp.isPremultiplied = true
+        bmp.setPixels(row, 0, w, 0, y, w, 1)
+    }
+    return bmp
+}
 
 /**
  * A page that is dark of itself: its average brightness, over a grid of samples, is below 0.4
