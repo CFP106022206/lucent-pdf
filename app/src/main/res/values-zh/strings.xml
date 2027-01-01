@@ -36,8 +36,7 @@
     <string name="liquid_glass">液态玻璃</string>
     <string name="glass_clear">通透</string>
     <string name="glass_tinted">易读</string>
-    <string name="glass_follow_system">跟随系统深色模式</string>
-    <string name="glass_follow_footer">开：系统切到深色模式时，阅读页的玻璃也变深色。关：只有打开「深色背景」时才用深色玻璃。首页和设置始终跟随系统。</string>
+    <string name="glass_follow_system">液态玻璃颜色跟随系统</string>
     <string name="general">通用</string>
     <string name="default_reader">默认 PDF 阅读器</string>
     <string name="not_set">未设置</string>

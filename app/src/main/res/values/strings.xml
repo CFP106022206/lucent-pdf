@@ -40,8 +40,7 @@
     <string name="liquid_glass">Liquid Glass</string>
     <string name="glass_clear">Clear</string>
     <string name="glass_tinted">Tinted</string>
-    <string name="glass_follow_system">Follow System Dark Mode</string>
-    <string name="glass_follow_footer">On: the reader’s glass turns dark when the system is in Dark Mode. Off: dark glass only with Dark Background on. The home screen and Settings always follow the system.</string>
+    <string name="glass_follow_system">Liquid Glass Colours Follow System</string>
     <string name="general">General</string>
     <string name="default_reader">Default PDF Reader</string>
     <string name="not_set">Not Set</string>

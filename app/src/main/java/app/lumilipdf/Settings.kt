@@ -186,7 +186,6 @@ private fun MainPage(c: Palette, prefs: Prefs, push: (String) -> Unit, ask: (Set
         onSelect = { prefs.readable = it == 1 },
         // in the same card, as iOS's Appearance with its Automatic switch
         items = listOf(Item(stringResource(R.string.glass_follow_system), switch = glassFollowsSystem, onSwitch = { prefs.followSystem = it })),
-        footer = stringResource(R.string.glass_follow_footer),
     ) { i, _ -> GlassSample(c.dark, readable = i == 1) }
 
     // who opens PDFs tapped in other apps (checked again each time the app comes back)
@@ -222,16 +221,13 @@ private fun MainPage(c: Palette, prefs: Prefs, push: (String) -> Unit, ask: (Set
             ),
         ),
     )
-    Group(
-        c, header = stringResource(R.string.reading),
-        footer = stringResource(R.string.compact_pages_footer),
-        items = listOf(Item(stringResource(R.string.compact_pages), switch = PageGap.compact, onSwitch = { PageGap.set(it) })),
-    )
     // 仅用触控笔绘图: turns on by itself the first time a stylus is used (see Stylus)
     Group(
-        c, header = stringResource(R.string.stylus_header),
-        footer = stringResource(R.string.stylus_only_footer),
-        items = listOf(Item(stringResource(R.string.stylus_only), switch = Stylus.only, onSwitch = { Stylus.set(it) })),
+        c, header = stringResource(R.string.reading),
+        items = listOf(
+            Item(stringResource(R.string.compact_pages), switch = PageGap.compact, onSwitch = { PageGap.set(it) }),
+            Item(stringResource(R.string.stylus_only), switch = Stylus.only, onSwitch = { Stylus.set(it) }),
+        ),
     )
     WallpaperGroup(c, prefs, push, ask)
     AppIconGroup(c)
