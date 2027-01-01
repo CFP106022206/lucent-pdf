@@ -1325,9 +1325,20 @@ private fun Reader(
                         ToolbarItem(style, Glyphs.Redo, ink::redo, enabled = ink.canRedo)
                     }
                     Spacer(Modifier.width(10.dp))
-                    // ✓ on its own, in tinted glass: finishes markup. Comes in by itself: the ⋯ keeps
-                    // its place (the menu grows out of it there), the title becomes [undo redo]
-                    GlassTintButton(backdrop, style, Glyphs.Check, ::exitInk, appear = alpha)
+                    // ✓ on its own, in the theme colour (made legible on the glass, as a toolbar's
+                    // active item): finishes markup. It comes in by itself, with glass of its own:
+                    // the ⋯ keeps its place (the menu grows out of it there), the title becomes [undo redo]
+                    androidx.compose.runtime.CompositionLocalProvider(LocalBareGlass provides false) {
+                        GlassIconButton(
+                            backdrop, style, Glyphs.Check, ::exitInk,
+                            // alpha per draw call: an offscreen layer would cut its shadow off at a square
+                            Modifier.graphicsLayer {
+                                this.alpha = alpha()
+                                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                            },
+                            tint = style.accent,
+                        )
+                    }
                     Spacer(Modifier.width(10.dp))
                     GlassIconButton(
                         backdrop, style, Glyphs.More, { menuOpen = true },

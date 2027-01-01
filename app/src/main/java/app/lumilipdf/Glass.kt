@@ -236,8 +236,6 @@ fun Modifier.glass(
     /** Extra non-uniform scale on top of [scale] (jelly). */
     stretchX: () -> Float = { 1f },
     stretchY: () -> Float = { 1f },
-    /** Tinted glass (a button in the theme colour): this over what is behind instead of the style's film. */
-    surface: Color? = null,
 ): Modifier {
     val bits = remember { GlassBits() }
     if (LocalBareGlass.current) return this.onGloballyPositioned { bits.rect = it.boundsInRoot(); glow?.rect = bits.rect }
@@ -265,7 +263,7 @@ fun Modifier.glass(
                 scaleY = s * stretchY()
             },
             onDrawSurface = {
-                drawRect(surface ?: style.tint)
+                drawRect(style.tint)
                 glow?.let { drawGlow(it, style.dark) }
             },
         )
@@ -419,6 +417,8 @@ fun GlassIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = 50.dp,
+    /** The icon's colour (the theme colour for 完成: [GlassStyle.accent], made legible on the glass). */
+    tint: Color = style.content,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -436,59 +436,7 @@ fun GlassIconButton(
             .clickable(interaction, indication = null, onClick = { glow.tapped = true; onClick() }),
         contentAlignment = Alignment.Center,
     ) {
-        Glyph(icon, style.content)
-    }
-}
-
-/**
- * How much of the theme colour a tinted button shows (the rest is what is behind), for every ✓ in
- * the theme colour: as much as the other buttons' film in 易读 (so it is not the clearest one
- * there), at least [TintAlpha] in 通透 (less would wash the colour out).
- */
-const val TintAlpha = 0.62f
-
-fun tintAlpha(style: GlassStyle): Float = maxOf(style.tint.alpha, TintAlpha)
-
-/**
- * [GlassIconButton] in tinted glass: the theme colour fills it (still bending what is behind at
- * the rim), the icon white. iOS's 完成 button. [appear]: 0..1 as it comes in (it grows and fades in).
- */
-@Composable
-fun GlassTintButton(
-    backdrop: LayerBackdrop,
-    style: GlassStyle,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    size: Dp = 50.dp,
-    appear: () -> Float = { 1f },
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        if (pressed) 1.12f else 1f,
-        spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
-        label = "press",
-    )
-    val glow = remember { GlassGlow() }
-    androidx.compose.runtime.LaunchedEffect(pressed) { glow.follow(pressed) }
-    val tint = accentColor(style.dark).copy(alpha = tintAlpha(style))
-    // its own glass always: it has nothing to morph from (see LocalBareGlass)
-    androidx.compose.runtime.CompositionLocalProvider(LocalBareGlass provides false) {
-        Box(
-            modifier
-                .size(size)
-                // alpha per draw call: an offscreen layer would cut its shadow off at a square
-                .graphicsLayer {
-                    alpha = appear().coerceIn(0f, 1f)
-                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                }
-                .glass(backdrop, style, CapsuleShape, glow, scale = { scale * (0.6f + 0.4f * appear().coerceIn(0f, 1f)) }, surface = tint)
-                .clickable(interaction, indication = null, onClick = { glow.tapped = true; onClick() }),
-            contentAlignment = Alignment.Center,
-        ) {
-            Glyph(icon, Color.White)
-        }
+        Glyph(icon, tint)
     }
 }
 
