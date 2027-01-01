@@ -14,6 +14,21 @@ data class FileBasics(val name: String, val size: Long, val modified: Long?, val
 
 object FileInfo {
 
+    /**
+     * The file is there but this app may not read it: the access it was given has ended (a file
+     * handed over by another app for one look), or a file:// path outside what it may read.
+     */
+    fun isNoAccess(e: Throwable): Boolean {
+        var t: Throwable? = e
+        while (t != null) {
+            if (t is SecurityException) return true
+            val m = t.message.orEmpty()
+            if ("EACCES" in m || "Permission denied" in m || "Permission Denial" in m) return true
+            t = t.cause
+        }
+        return false
+    }
+
     fun basics(context: Context, uri: Uri): FileBasics {
         var name: String? = null
         var size = -1L

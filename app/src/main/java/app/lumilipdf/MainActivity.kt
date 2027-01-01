@@ -387,6 +387,7 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                 .onSuccess { next ->
                     prefs.replaceRecent(f.uri, next, name)
                     prefs.movePosition(f.name, name, f.size)
+                    runCatching { Ocr.move(context, f.name, f.size, name, f.size) }
                     recents = prefs.recents()
                 }
                 .onFailure {
@@ -505,13 +506,15 @@ private fun HomeScreen(prefs: Prefs, onPick: () -> Unit, onOpen: (Uri) -> Unit) 
                 RecentGrid(
                     style, recents, prefs,
                     onOpen = { r ->
-                        val ok = runCatching {
+                        val err = runCatching {
                             context.contentResolver.openFileDescriptor(r.uri, "r")?.close()
-                        }.isSuccess
-                        if (ok) onOpen(r.uri) else {
+                        }.exceptionOrNull()
+                        if (err == null) onOpen(r.uri) else {
                             prefs.removeRecent(r.uri)
                             recents = prefs.recents()
-                            Toast.makeText(context, context.getString(R.string.file_gone), Toast.LENGTH_SHORT).show()
+                            // no access any more is not the file gone: say which
+                            val msg = if (FileInfo.isNoAccess(err)) R.string.file_no_access else R.string.file_gone
+                            Toast.makeText(context, context.getString(msg), Toast.LENGTH_LONG).show()
                         }
                     },
                     onLongPress = { r, rect ->

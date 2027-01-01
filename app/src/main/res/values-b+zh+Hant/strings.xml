@@ -8,6 +8,7 @@
     <string name="new_pdf_failed">無法建立檔案：%1$s</string>
     <string name="recent">最近開啟</string>
     <string name="file_gone">檔案已無法存取</string>
+    <string name="file_no_access">流璃PDF 沒有權限開啟這個檔案。請用「開啟 PDF」重新選擇它。</string>
     <string name="file_copied">已複製</string>
     <string name="copy_failed">複製失敗：%1$s</string>
     <string name="deleted">已刪除</string>

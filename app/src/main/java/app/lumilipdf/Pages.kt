@@ -211,7 +211,9 @@ internal fun PageBoard(
                 val old = doc.ocr
                 val ocr = HashMap<Int, OcrPage>()
                 src.forEachIndexed { k, s -> if (s >= 0 && turn[k] % 360 == 0) old[s]?.let { ocr[k] = it } }
-                if (!doc.arrange(context, src, turn, like, thumbs.ids.toList(), newIds, ocr)) {
+                // and so do the words of inserted texts
+                val texts = TextBook.remap(doc.texts, src, turn)
+                if (!doc.arrange(context, src, turn, like, thumbs.ids.toList(), newIds, ocr, texts)) {
                     toast(context.getString(R.string.pages_no_undo_space))
                 }
                 thumbs.set(newIds)

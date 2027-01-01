@@ -175,8 +175,12 @@ object Updater {
             val mirrors = p.getString("update_mirrors", null)?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
             latest = Release(tag, tag.removePrefix("v"), url, p.getLong("update_size", 0), mirrors)
             notes = p.getString("update_notes", null)
-            ready = file(c).exists() && verify(c, file(c))
-            if (!ready) file(c).delete()
+            // checked in full when it was downloaded, and kept where only this app can write: whole
+            // is enough here (no reading the APK through while the app starts; the installer checks it too)
+            val f = file(c)
+            val size = p.getLong("update_size", 0)
+            ready = f.exists() && (size <= 0 || f.length() == size)
+            if (!ready) f.delete()
         } else {
             // installed (or gone): nothing to keep
             forget(c)

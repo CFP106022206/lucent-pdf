@@ -42,7 +42,7 @@ internal var wallBlur by androidx.compose.runtime.mutableStateOf(false)
 internal var readableGlass by androidx.compose.runtime.mutableStateOf(false)
     private set
 
-/** 设置 → 跟随系统深色模式 (on by default): the reader's glass also turns dark with the system; off: only with dark pages. */
+/** 设置 → 液态玻璃颜色跟随系统 (on by default): the reader's glass also turns dark with the system; off: only with dark pages. */
 internal var glassFollowsSystem by androidx.compose.runtime.mutableStateOf(true)
     private set
 
@@ -186,10 +186,20 @@ class Prefs(context: Context) {
         sp.edit().apply { if (json == "[]") remove("texts:$uri") else putString("texts:$uri", json) }.apply()
     }
 
-    /** Reading position follows a renamed file. */
-    fun movePosition(oldName: String, newName: String, size: Long) {
-        val v = sp.getString(posKey(oldName, size), null) ?: return
-        sp.edit().putString(posKey(newName, size), v).remove(posKey(oldName, size)).apply()
+    /** Reading position follows a renamed file, or one whose size changed (saved again). */
+    fun movePosition(oldName: String, newName: String, size: Long, newSize: Long = size) {
+        val from = posKey(oldName, size)
+        val to = posKey(newName, newSize)
+        if (from == to) return
+        val v = sp.getString(from, null) ?: return
+        sp.edit().putString(to, v).remove(from).apply()
+    }
+
+    /** The recent files entry for [uri] gets the file's new size (saved again). */
+    fun resizeRecent(uri: Uri, size: Long) {
+        val list = recents()
+        if (list.none { it.uri == uri && it.size != size }) return
+        saveRecents(list.map { if (it.uri == uri) it.copy(size = size) else it })
     }
 
     /** Saved signatures (newest first): strokes split by ';', numbers by ','. */

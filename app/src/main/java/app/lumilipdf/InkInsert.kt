@@ -184,6 +184,17 @@ class TextBook(json: String?, private val save: (String) -> Unit) {
     private val entries = ArrayList<Entry>()
 
     init {
+        read(json)
+    }
+
+    /** The pages were edited (管理页面, its undo): their texts are these now ([remap]'s result). */
+    fun replace(json: String?) {
+        entries.clear()
+        read(json)
+        save(json())
+    }
+
+    private fun read(json: String?) {
         runCatching {
             val a = org.json.JSONArray(json ?: "[]")
             for (i in 0 until a.length()) {
@@ -216,15 +227,37 @@ class TextBook(json: String?, private val save: (String) -> Unit) {
         val added = list.filter { it.text != null }
         if (added.isEmpty() && entries.size == before) return
         added.forEach { entries += Entry(it.page, boxOf(it), it.color, it.text!!) }
-        save(org.json.JSONArray().apply {
-            entries.forEach { e ->
-                put(org.json.JSONObject().apply {
-                    put("p", e.page); put("c", e.color)
-                    put("b", org.json.JSONArray().apply { put(e.box.left.toDouble()); put(e.box.top.toDouble()); put(e.box.right.toDouble()); put(e.box.bottom.toDouble()) })
-                    put("x", e.text.toJson())
-                })
+        save(json())
+    }
+
+    fun json(): String = org.json.JSONArray().apply {
+        entries.forEach { e ->
+            put(org.json.JSONObject().apply {
+                put("p", e.page); put("c", e.color)
+                put("b", org.json.JSONArray().apply { put(e.box.left.toDouble()); put(e.box.top.toDouble()); put(e.box.right.toDouble()); put(e.box.bottom.toDouble()) })
+                put("x", e.text.toJson())
+            })
+        }
+    }.toString()
+
+    companion object {
+        /**
+         * [json] for the pages after an edit: new page k is old page [src] k (−1: a blank one), turned
+         * [turn] k degrees. A turned page's texts are let go (their places change; the marks stay,
+         * only as shapes), as its recognised text is.
+         */
+        fun remap(json: String?, src: IntArray, turn: IntArray): String {
+            val a = runCatching { org.json.JSONArray(json ?: "[]") }.getOrElse { org.json.JSONArray() }
+            val out = org.json.JSONArray()
+            for (i in 0 until a.length()) {
+                val o = a.optJSONObject(i) ?: continue
+                val p = o.optInt("p", -1)
+                src.forEachIndexed { k, s ->
+                    if (s == p && turn[k] % 360 == 0) out.put(org.json.JSONObject(o.toString()).put("p", k))
+                }
             }
-        }.toString())
+            return out.toString()
+        }
     }
 }
 

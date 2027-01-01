@@ -90,7 +90,6 @@ class PdfDoc private constructor(
 
     /** Working copy in the cache that the renderer reads after a page edit (until the next save). */
     private var workFile: File? = null
-    private var workSeq = 0
 
     /** Strokes already added to the open document (so a retried save never adds them twice). */
     private val applied = HashSet<InkStroke>()
@@ -223,6 +222,13 @@ class PdfDoc private constructor(
     @Volatile
     var ocr: Map<Int, OcrPage> = emptyMap()
 
+    /**
+     * What the text marks on the pages say (TextBook's JSON: the file holds only their outlines),
+     * by page; goes with the pages through 管理页面 and its undo, as [ocr] does.
+     */
+    @Volatile
+    var texts: String? = null
+
     /** Each match is a list of rects (a match may wrap lines), in page points. */
     suspend fun search(index: Int, query: String): List<List<RectF>> {
         val native = withPage(index) { page -> page.searchText(query).map { it.bounds } }
@@ -270,7 +276,7 @@ class PdfDoc private constructor(
             renderer.write(out, true)
             return@withContext
         }
-        val tmp = File(context.cacheDir, "copy-${++workSeq}.pdf")
+        val tmp = cacheFile(context, "copy")
         try {
             writeTo(tmp, unlock = true)
             java.io.FileOutputStream(out.fileDescriptor).use { o -> tmp.inputStream().use { it.copyTo(o, 1 shl 16) } }
@@ -313,7 +319,7 @@ class PdfDoc private constructor(
             renderer.write(out, unlock)
             return@withContext
         }
-        val tmp = File(context.cacheDir, "copy-${++workSeq}.pdf")
+        val tmp = cacheFile(context, "copy")
         if (!dark) {
             try {
                 writeTo(tmp, unlock)
@@ -357,7 +363,7 @@ class PdfDoc private constructor(
         val cr = context.contentResolver
         if (target != source) {
             if (pagesEdited && !encrypted) {
-                val copy = File(context.cacheDir, "copy-${++workSeq}.pdf")
+                val copy = cacheFile(context, "copy")
                 try {
                     writeTo(copy, unlock = false)
                     (cr.openOutputStream(target, "wt") ?: error("can't write the file")).use { out ->
@@ -374,7 +380,7 @@ class PdfDoc private constructor(
         }
         // Probe write access before anything irreversible.
         (cr.openFileDescriptor(target, "rw") ?: error("can't write the file")).close()
-        val tmp = File(context.cacheDir, "save.pdf")
+        val tmp = cacheFile(context, "save")
         writeTo(tmp, unlock = false)
         runCatching { renderer.close() }
         runCatching { pfd.close() }
@@ -383,11 +389,13 @@ class PdfDoc private constructor(
                 tmp.inputStream().use { it.copyTo(out, 1 shl 16) }
             }
         } catch (e: Exception) {
-            // Keep working from the saved copy; the original may be incomplete now.
+            // Keep working from the saved copy; the original may be incomplete now. It is the working
+            // copy from here (a retry writes a new one, never over this one while it is read)
             pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
             renderer = openRenderer(pfd, password)
             fileUri = Uri.fromFile(tmp)
             dropWork()
+            workFile = tmp
             geometryRead = false
             throw e
         }
@@ -408,7 +416,7 @@ class PdfDoc private constructor(
      * the [delta] of every step up to and including this one (the first step has none): each edit is
      * an incremental update, so a step costs its few kilobytes, not a copy of the document.
      */
-    private class PageStep(val delta: File?, val ocr: Map<Int, OcrPage>, val ids: List<Long>)
+    private class PageStep(val delta: File?, val ocr: Map<Int, OcrPage>, val texts: String?, val ids: List<Long>)
 
     /**
      * The states the page edits went through, oldest first; [stepAt] is the one open. Undo and redo
@@ -438,11 +446,11 @@ class PdfDoc private constructor(
      */
     suspend fun arrange(
         context: Context, src: IntArray, turn: IntArray, like: IntArray,
-        oldIds: List<Long>, ids: List<Long>, newOcr: Map<Int, OcrPage>,
+        oldIds: List<Long>, ids: List<Long>, newOcr: Map<Int, OcrPage>, newTexts: String?,
     ): Boolean = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
         try {
-            roomy { arrangeKept(context, src, turn, like, oldIds, ids, newOcr) }
+            roomy { arrangeKept(context, src, turn, like, oldIds, ids, newOcr, newTexts) }
             pagesEdited = true
             true
         } catch (e: PagesNoSpace) {
@@ -451,6 +459,7 @@ class PdfDoc private constructor(
             roomy { arrangeAlone(context, src, turn, like) }
             pagesEdited = true
             ocr = newOcr
+            texts = newTexts
             updateSteps()
             false
         }
@@ -459,7 +468,7 @@ class PdfDoc private constructor(
     /** [arrange], kept in the history. */
     private suspend fun arrangeKept(
         context: Context, src: IntArray, turn: IntArray, like: IntArray,
-        oldIds: List<Long>, ids: List<Long>, newOcr: Map<Int, OcrPage>,
+        oldIds: List<Long>, ids: List<Long>, newOcr: Map<Int, OcrPage>, newTexts: String?,
     ) {
         var made: File? = null
         val first = steps.isEmpty()
@@ -486,11 +495,11 @@ class PdfDoc private constructor(
         }
         if (first) {
             historyBase = made
-            steps += PageStep(null, ocr, oldIds)
+            steps += PageStep(null, ocr, texts, oldIds)
             stepAt = 0
         }
         while (steps.size > stepAt + 1) steps.removeAt(steps.lastIndex).delta?.delete()
-        steps += PageStep(delta, newOcr, ids)
+        steps += PageStep(delta, newOcr, newTexts, ids)
         stepAt = steps.lastIndex
         // keep the last MAX_PAGE_UNDO undos: the oldest edit becomes part of the base
         if (steps.size > MAX_PAGE_UNDO + 1) {
@@ -500,11 +509,12 @@ class PdfDoc private constructor(
             }.onSuccess {
                 d.delete()
                 steps.removeAt(0)
-                steps[0] = PageStep(null, steps[0].ocr, steps[0].ids)
+                steps[0] = PageStep(null, steps[0].ocr, steps[0].texts, steps[0].ids)
                 stepAt--
             }
         }
         ocr = newOcr
+        texts = newTexts
         updateSteps()
     }
 
@@ -572,7 +582,7 @@ class PdfDoc private constructor(
         val to = stepAt + d
         if (to !in steps.indices) return@withContext
         roomy {
-            val f = File(historyBase!!.parentFile, "work-${++workSeq}.pdf")
+            val f = newWork(appContext)
             try {
                 f.outputStream().use { out ->
                     historyBase!!.inputStream().use { it.copyTo(out) }
@@ -585,6 +595,7 @@ class PdfDoc private constructor(
             }
             stepAt = to
             ocr = steps[to].ocr
+            texts = steps[to].texts
             updateSteps()
         }
     }
@@ -604,7 +615,7 @@ class PdfDoc private constructor(
         }
     }
 
-    private fun newWork(context: Context, kind: String = "work") = File(context.cacheDir, "$kind-${++workSeq}.pdf")
+    private fun newWork(context: Context, kind: String = "work") = cacheFile(context, kind)
 
     /** The working copy, if there is one. */
     private fun dropWork() {
@@ -955,6 +966,7 @@ class PdfDoc private constructor(
 
         suspend fun open(context: Context, uri: Uri, password: String?): PdfDoc =
             withContext(Dispatchers.IO) {
+                sweepCache(context)
                 val pfd = seekablePfd(context, uri)
                 // before the renderer takes the descriptor over
                 val hasEncrypt = hasEncryptDict(pfd)
@@ -970,6 +982,24 @@ class PdfDoc private constructor(
         /** Page annotations take top-left page coordinates (verified on API 37); kept for clarity. */
         private const val INK_FLIP_Y = false
 
+        /**
+         * A new file in the cache, its name never used before: two documents open at once (another
+         * window, a file opened from another app) never write over each other's working copies.
+         */
+        internal fun cacheFile(context: Context, kind: String): File = File.createTempFile("$kind-", ".pdf", context.cacheDir)
+
+        /**
+         * Working copies left behind by a document that never closed (the app killed meanwhile):
+         * gone after a week; one still in use is not that old (a document open for a week aside).
+         */
+        private fun sweepCache(context: Context) {
+            val week = System.currentTimeMillis() - 7L * 24 * 3600 * 1000
+            val kinds = listOf("work-", "delta-", "save-", "copy-", "protect-", "stream-")
+            context.cacheDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.endsWith(".pdf") && kinds.any { f.name.startsWith(it) } && f.lastModified() < week) f.delete()
+            }
+        }
+
         /** How many page edits 管理页面 can undo. */
         const val MAX_PAGE_UNDO = 30
 
@@ -981,11 +1011,16 @@ class PdfDoc private constructor(
             if (isSeekable(pfd)) return pfd
             // Some providers hand out pipes; PdfRenderer needs a seekable file.
             runCatching { pfd.close() }
-            val tmp = File(context.cacheDir, "stream.pdf")
-            context.contentResolver.openInputStream(uri)!!.use { input ->
-                tmp.outputStream().use { input.copyTo(it, 1 shl 16) }
+            val tmp = cacheFile(context, "stream")
+            try {
+                context.contentResolver.openInputStream(uri)!!.use { input ->
+                    tmp.outputStream().use { input.copyTo(it, 1 shl 16) }
+                }
+                return ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
+            } finally {
+                // read through the descriptor alone from here: the name goes, the bytes stay while it is open
+                tmp.delete()
             }
-            return ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
         }
 
         private fun openRenderer(pfd: ParcelFileDescriptor, password: String?): PdfRenderer = try {

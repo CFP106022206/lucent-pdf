@@ -82,6 +82,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -94,6 +95,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
@@ -180,7 +183,7 @@ fun ReaderScreen(uri: Uri, prefs: Prefs, onBack: () -> Unit, onOpenOther: () -> 
         } catch (e: PasswordRequiredException) {
             Load.NeedPassword(wrong = password != null)
         } catch (e: Exception) {
-            Load.Failed(e.message ?: e.javaClass.simpleName)
+            Load.Failed(if (FileInfo.isNoAccess(e)) context.getString(R.string.file_no_access) else e.message ?: e.javaClass.simpleName)
         }
     }
 
@@ -276,9 +279,15 @@ private fun Reader(
     val backdrop = rememberLayerBackdrop()
     val sampler = remember(doc) { ContentSampler() }
 
+    /**
+     * The file's size as the reading place and recognised text are kept under it (by name and size,
+     * see Prefs.position): it changes when markup or page edits are saved into the file.
+     */
+    var fileSize by remember(doc) { mutableLongStateOf(basics.size) }
+
     // each file keeps its own 深色背景 (a new one opens light)
     var dark by remember { mutableStateOf(prefs.darkFor(uri, basics.name, basics.size)) }
-    // Dark pages always get dark glass; with 设置 → 跟随系统深色模式 on, so does the system's dark mode.
+    // Dark pages always get dark glass; with 设置 → 液态玻璃颜色跟随系统 on, so does the system's dark mode.
     // Pages stay as chosen either way.
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
     val style = (if (dark || (glassFollowsSystem && systemDark)) GlassStyle.Dark else GlassStyle.Light)
@@ -326,10 +335,14 @@ private fun Reader(
     }
 
     // ---- markup ----
+    /** Where markup is saved: the file itself, or the copy picked when it could not be written. */
+    var saveTarget by remember(doc) { mutableStateOf(uri) }
     val ink = remember(doc) {
         InkSession().apply {
             restore(prefs.inkTools)
-            texts = TextBook(prefs.texts(uri)) { prefs.saveTexts(uri, it) }
+            doc.texts = prefs.texts(uri)
+            // kept with the file the marks go into; the document carries them through page edits
+            texts = TextBook(doc.texts) { doc.texts = it; prefs.saveTexts(saveTarget, it) }
         }
     }
     // marks reaching past their page: drawn on the next page too, moved over, written into both
@@ -362,7 +375,6 @@ private fun Reader(
     var plusOpen by remember { mutableStateOf(false) }
     /** How far in the open markup palette's edges are (see InkPalette): its menus line up with them. */
     var paletteSide by remember { mutableStateOf(0.dp) }
-    var saveTarget by remember(doc) { mutableStateOf(uri) }
     var afterSave by remember { mutableStateOf<(() -> Unit)?>(null) }
     var textOpen by remember { mutableStateOf(false) }
     /** The text mark being edited (from the selection bar's pencil); null: adding new text. */
@@ -428,7 +440,7 @@ private fun Reader(
                 bottomInset + (BarGap + BarHeight + BarGap).toPx(),
                 4.dp.toPx(), PageGap.gap.toPx(),
             )
-            if (!wasReady) prefs.position(basics.name, basics.size)?.let { state.restoreAnchor(it) }
+            if (!wasReady) prefs.position(basics.name, fileSize)?.let { state.restoreAnchor(it) }
         }
     }
 
@@ -436,11 +448,11 @@ private fun Reader(
     LaunchedEffect(state) {
         snapshotFlow { state.currentPage }.collectLatest {
             delay(800)
-            if (state.isReady) prefs.savePosition(basics.name, basics.size, state.anchor())
+            if (state.isReady) prefs.savePosition(basics.name, fileSize, state.anchor())
         }
     }
     DisposableEffect(state) {
-        onDispose { if (state.isReady) prefs.savePosition(basics.name, basics.size, state.anchor()) }
+        onDispose { if (state.isReady) prefs.savePosition(basics.name, fileSize, state.anchor()) }
     }
 
     // Hide the system bars together with our own for a full-screen page.
@@ -476,10 +488,11 @@ private fun Reader(
         }
     }
 
-    fun share() {
+    /** Sends [file] (see share: the file is saved first). */
+    fun shareNow(file: Uri) {
         val send = Intent(Intent.ACTION_SEND)
             .setType("application/pdf")
-            .putExtra(Intent.EXTRA_STREAM, uri)
+            .putExtra(Intent.EXTRA_STREAM, file)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         runCatching { context.startActivity(Intent.createChooser(send, basics.name)) }
             .onFailure { Toast.makeText(context, context.getString(R.string.cant_share), Toast.LENGTH_SHORT).show() }
@@ -522,7 +535,7 @@ private fun Reader(
         if (dest == null || pw.isEmpty()) return@rememberLauncherForActivityResult
         Toast.makeText(context, context.getString(R.string.encrypting), Toast.LENGTH_SHORT).show()
         scope.launch {
-            val tmp = java.io.File(context.cacheDir, "protect.pdf")
+            val tmp = PdfDoc.cacheFile(context, "protect")
             val err = runCatching {
                 val plain = ParcelFileDescriptor.open(
                     tmp, ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE or ParcelFileDescriptor.MODE_READ_WRITE,
@@ -556,7 +569,7 @@ private fun Reader(
     suspend fun saveOcr() {
         if (ocrUnsaved == 0) return
         ocrUnsaved = 0
-        runCatching { Ocr.save(context, basics.name, basics.size, doc.ocr) }
+        runCatching { Ocr.save(context, basics.name, fileSize, doc.ocr) }
     }
 
     /**
@@ -621,7 +634,7 @@ private fun Reader(
     // Automatic recognition, quietly in the background: once reading settles on a page, that page
     // and its neighbours (a short document: all of it, from here on). Saved results load first.
     LaunchedEffect(doc) {
-        val saved = Ocr.load(context, basics.name, basics.size)
+        val saved = Ocr.load(context, basics.name, fileSize)
         if (saved.isNotEmpty()) doc.ocr = saved + doc.ocr
         var failed = false
         snapshotFlow { state.currentPage }.collectLatest { p ->
@@ -679,6 +692,21 @@ private fun Reader(
 
     lateinit var requestWrite: () -> Unit
 
+    /**
+     * The file was written again and its size changed: what is kept by name and size (the reading
+     * place, recognised text, the recent files entry) moves along, or it would be lost next time.
+     */
+    suspend fun followSize() {
+        val now = withContext(Dispatchers.IO) { FileInfo.basics(context, uri).size }
+        val was = fileSize
+        if (now < 0 || was < 0 || now == was) return
+        if (state.isReady) prefs.savePosition(basics.name, was, state.anchor())
+        prefs.movePosition(basics.name, basics.name, was, now)
+        runCatching { Ocr.move(context, basics.name, was, basics.name, now) }
+        prefs.resizeRecent(uri, now)
+        fileSize = now
+    }
+
     /** Writes pending strokes into the PDF. False when it could not (write access is then requested if [interactive]). */
     suspend fun saveInk(interactive: Boolean): Boolean {
         val list = ink.pending()
@@ -698,6 +726,7 @@ private fun Reader(
             val g = doc.editGen + 1
             ink.markSaved(list, g)
             doc.editGen = g
+            if (saveTarget == uri) followSize()
             true
         } catch (e: SecurityException) {
             if (interactive) requestWrite()
@@ -716,6 +745,12 @@ private fun Reader(
             if (saveInk(interactive = true)) after() else afterSave = after
         }
     }
+
+    /**
+     * Shares the file as it is now: unsaved markup and page edits are written first (the file was
+     * sent without them); saved elsewhere, because this one could not be written, that file goes.
+     */
+    fun share() = commit { shareNow(saveTarget) }
 
     /** Renames the open file (markup is saved first); the reader reopens it under the new name. */
     fun renameDoc(name: String) {
@@ -792,8 +827,9 @@ private fun Reader(
         scope.launch {
             runCatching { RecentOps.rename(context, uri, name) }
                 .onSuccess { next ->
-                    if (state.isReady) prefs.savePosition(basics.name, basics.size, state.anchor())
-                    prefs.movePosition(basics.name, name, basics.size)
+                    if (state.isReady) prefs.savePosition(basics.name, fileSize, state.anchor())
+                    prefs.movePosition(basics.name, name, fileSize)
+                    Ocr.move(context, basics.name, fileSize, name, fileSize)
                     prefs.replaceRecent(uri, next, name)
                     onRenamed(next)
                 }
@@ -1007,6 +1043,8 @@ private fun Reader(
         val n = doc.pageCount
         val at = (focus ?: state.currentPage).coerceIn(0, n - 1)
         state.setPages(doc.pageSizes(0, n), at)
+        // the words of inserted texts, moved with their pages (or back, for an undo)
+        ink.texts?.replace(doc.texts)
         doc.editGen += 1
     }
 
@@ -1032,7 +1070,11 @@ private fun Reader(
         }
     }
 
-    BackHandler(enabled = titleMenuOpen || renameOpen || selector.sel != null || protectOpen || copyAsk != null || menuOpen || infoOpen || gotoOpen || searchOpen || colorOpen || widthOpen || selColorOpen || plusOpen || ink.active) {
+    /** Something over the page that back closes first (the handler below). */
+    val popupOpen = titleMenuOpen || renameOpen || selector.sel != null || protectOpen || copyAsk != null || menuOpen || infoOpen ||
+        gotoOpen || searchOpen || colorOpen || widthOpen || selColorOpen || plusOpen || sigPadOpen || sigManageOpen || sigPopOpen ||
+        textOpen || shapeOpen
+    BackHandler(enabled = popupOpen || ink.active) {
         when {
             renameOpen -> renameOpen = false
             titleMenuOpen -> titleMenuOpen = false
@@ -1056,7 +1098,9 @@ private fun Reader(
         }
     }
     // Back out of the reader: unsaved markup is written first.
-    BackHandler(enabled = (ink.dirty || doc.pagesDirty) && !ink.active && !(selector.sel != null || protectOpen || menuOpen || infoOpen || gotoOpen || searchOpen)) { leave() }
+    // Registered after the one above, so it would come first: it waits while anything is open
+    // (管理页面 has a handler of its own).
+    BackHandler(enabled = (ink.dirty || doc.pagesDirty) && !ink.active && !popupOpen && !pagesOpen) { leave() }
 
     CompositionLocalProvider(LocalContentSampler provides sampler) {
     GlassTextMenu(style) {
@@ -1356,7 +1400,11 @@ private fun Reader(
                     }
                     MenuRow(style, Glyphs.SaveCopy, stringResource(R.string.reader_save_copy)) { menuOpen = false; copyDark = false; saveCopy(CopyKind.Plain) }
                     MenuRow(style, Glyphs.Lock, stringResource(R.string.save_protected_menu)) { menuOpen = false; protectOpen = true }
-                    MenuRow(style, Glyphs.Folder, stringResource(R.string.open_other_menu)) { menuOpen = false; onOpenOther() }
+                    MenuRow(style, Glyphs.Folder, stringResource(R.string.open_other_menu)) {
+                        menuOpen = false
+                        // the other file takes this one's place at once: what is not saved yet goes in first
+                        commit(onOpenOther)
+                    }
                 }
             }
         }
@@ -1760,7 +1808,7 @@ private fun Reader(
         // ---- file info ----
         Overlay(infoOpen, { infoOpen = false }) { p ->
             InfoSheet(
-                backdrop, style, doc, state, uri, basics, p,
+                backdrop, style, doc, state, uri, basics.copy(size = fileSize), p,
                 Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(bars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
@@ -1807,15 +1855,19 @@ internal fun Overlay(open: Boolean, onDismiss: () -> Unit, dim: Boolean = true, 
     // Same motion as the "…" menu: one springy swell past full size and back; calm on the way in.
     val anim = remember { Animatable(0f) }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    /** A field in this overlay has the focus (not one elsewhere: the search bar, another dialog coming in). */
+    val inside = remember { booleanArrayOf(false) }
     LaunchedEffect(open) {
         if (open) {
+            // what it said when it last went away (its field gone with it, unheard) does not count
+            inside[0] = false
             // one underdamped spring: overshoots ~5% and settles in a single motion (a tween to
             // 1.06 followed by a separate spring back stalled at the peak)
             anim.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 400f))
         } else {
             // a field in it (the hex code) lets go first: its handles and 剪切/复制 menu live in
             // windows of their own, left behind flying off as the panel shrinks away; the keyboard goes too
-            if (anim.value > 0f) focus.clearFocus()
+            if (inside[0]) focus.clearFocus()
             anim.animateTo(0f, spring(dampingRatio = 1f, stiffness = 650f))
         }
     }
@@ -1825,7 +1877,9 @@ internal fun Overlay(open: Boolean, onDismiss: () -> Unit, dim: Boolean = true, 
         Modifier
             .fillMaxSize()
             .then(if (dim) Modifier.background(Color.Black.copy(alpha = 0.18f * p.coerceIn(0f, 1f))) else Modifier)
-            .then(if (open) Modifier.pointerInput(Unit) { detectTapGestures { onDismiss() } } else Modifier),
+            .then(if (open) Modifier.pointerInput(Unit) { detectTapGestures { onDismiss() } } else Modifier)
+            .onFocusChanged { inside[0] = it.hasFocus }
+            .focusGroup(),
     ) { content { anim.value } }
 }
 

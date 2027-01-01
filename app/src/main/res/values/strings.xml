@@ -10,6 +10,7 @@
     <string name="new_pdf_failed">Couldn’t create the file: %1$s</string>
     <string name="recent">Recent</string>
     <string name="file_gone">This file is no longer available</string>
+    <string name="file_no_access">Lumili PDF doesn’t have permission to open this file. Choose it again with Open PDF.</string>
     <string name="file_copied">Copy saved</string>
     <string name="copy_failed">Couldn’t copy: %1$s</string>
     <string name="deleted">Deleted</string>

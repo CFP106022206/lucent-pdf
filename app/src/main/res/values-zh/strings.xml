@@ -8,6 +8,7 @@
     <string name="new_pdf_failed">无法新建文件：%1$s</string>
     <string name="recent">最近打开</string>
     <string name="file_gone">文件已不可访问</string>
+    <string name="file_no_access">流璃PDF 没有权限打开这个文件。请用「打开 PDF」重新选择它。</string>
     <string name="file_copied">已复制</string>
     <string name="copy_failed">复制失败：%1$s</string>
     <string name="deleted">已删除</string>

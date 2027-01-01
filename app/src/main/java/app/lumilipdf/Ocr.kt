@@ -253,6 +253,15 @@ object Ocr {
         }.getOrDefault(emptyMap())
     }
 
+    /** What was recognised follows the file to its new name or size (renamed, saved again). */
+    suspend fun move(context: Context, name: String, size: Long, newName: String, newSize: Long) = withContext(Dispatchers.IO) {
+        val from = file(context, name, size)
+        val to = file(context, newName, newSize)
+        if (from == to || !from.exists()) return@withContext
+        to.delete()
+        from.renameTo(to)
+    }
+
     suspend fun save(context: Context, name: String, size: Long, pages: Map<Int, OcrPage>) = withContext(Dispatchers.IO) {
         val f = file(context, name, size)
         f.parentFile?.mkdirs()
