@@ -365,7 +365,7 @@ class PdfDoc private constructor(
      */
     suspend fun writeUnlocked(context: Context, out: ParcelFileDescriptor) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
-        if (!pagesEdited) {
+        if (!pagesEdited && !inkWritten) {
             renderer.write(out, true)
             return@withContext
         }
@@ -388,15 +388,35 @@ class PdfDoc private constructor(
      */
     private fun writeTo(f: File, unlock: Boolean) {
         ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE).use { renderer.write(it, unlock) }
-        if (!pagesEdited || (encrypted && !unlock)) return
-        val c = File(f.path + ".compact")
+        if (encrypted && !unlock) return
+        if (pagesEdited) {
+            val c = File(f.path + ".compact")
+            try {
+                val did = c.outputStream().buffered().use { PdfCompact.compact(f.readBytes(), it) }
+                if (did && !c.renameTo(f)) error("can't replace the file")
+            } catch (e: Throwable) {
+                if (e is OutOfMemoryError || e is Exception) android.util.Log.w("LumiliPDF", "compact", e) else throw e
+            } finally {
+                c.delete()
+            }
+        }
+        if (inkWritten) fixStamps(f)
+    }
+
+    /** Our markup was put into the document this time: what is written gets [fixStamps]. */
+    private val inkWritten get() = applied.isNotEmpty()
+
+    /**
+     * Finishes our stamps in [f] as the platform cannot ([PdfStampFix]: print flag, one object
+     * each, the highlighter under the text). Never fails the save: without it they only print
+     * and blend less well.
+     */
+    private fun fixStamps(f: File) {
         try {
-            val did = c.outputStream().buffered().use { PdfCompact.compact(f.readBytes(), it) }
-            if (did && !c.renameTo(f)) error("can't replace the file")
+            val tail = PdfStampFix.fixUpdate(f.readBytes(), "/Multiply")
+            if (tail.isNotEmpty()) java.io.FileOutputStream(f, true).use { it.write(tail) }
         } catch (e: Throwable) {
-            if (e is OutOfMemoryError || e is Exception) android.util.Log.w("LumiliPDF", "compact", e) else throw e
-        } finally {
-            c.delete()
+            if (e is OutOfMemoryError || e is Exception) android.util.Log.w("LumiliPDF", "fix stamps", e) else throw e
         }
     }
 
@@ -409,7 +429,7 @@ class PdfDoc private constructor(
      */
     suspend fun writeCopy(context: Context, out: ParcelFileDescriptor, unlock: Boolean, dark: Boolean, flat: Boolean = false) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
-        if (!dark && !flat && (!pagesEdited || (encrypted && !unlock))) {
+        if (!dark && !flat && ((!pagesEdited && !inkWritten) || (encrypted && !unlock))) {
             renderer.write(out, unlock)
             return@withContext
         }
@@ -432,6 +452,9 @@ class PdfDoc private constructor(
             if (dark) {
                 val already = BooleanArray(pageCount) { isDarkPageNow(it) }
                 tail = PdfDark.darkUpdate(plain, already)
+                // our highlighter on dark paper lightens (as the viewer draws it): a saved one
+                // multiplies, which would darken it away
+                tail += runCatching { PdfStampFix.fixUpdate(plain + tail, "/Screen") }.getOrDefault(ByteArray(0))
             }
             if (flat) {
                 val before = if (tail.isEmpty()) plain else plain + tail
@@ -465,7 +488,7 @@ class PdfDoc private constructor(
         applyInk(strokes.filter { it !in applied })
         val cr = context.contentResolver
         if (target != source) {
-            if (pagesEdited && !encrypted) {
+            if ((pagesEdited || inkWritten) && !encrypted) {
                 val copy = cacheFile(context, "copy")
                 try {
                     writeTo(copy, unlock = false)

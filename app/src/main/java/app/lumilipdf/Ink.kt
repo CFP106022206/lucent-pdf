@@ -1436,9 +1436,9 @@ class InkPainter {
     }
 
     fun draw(canvas: Canvas, path: Path, tool: InkTool, color: Int, width: Float, dark: Boolean, fill: Boolean = false) {
-        // On screen the highlighter blends (multiply/screen) so it can be strong without hiding text.
-        val a = if (tool == InkTool.Highlighter) 220 else tool.alpha
-        paint.color = (color and 0x00FFFFFF) or (a shl 24)
+        // The highlighter blends (multiply/screen) so it stays under the text, at the opacity it is
+        // saved with: the same as in the file (PdfStampFix gives it the blend there too).
+        paint.color = (color and 0x00FFFFFF) or (tool.alpha shl 24)
         paint.strokeWidth = width
         paint.strokeCap = if (tool == InkTool.Highlighter) Paint.Cap.SQUARE else Paint.Cap.ROUND
         paint.blendMode = if (tool == InkTool.Highlighter) (if (dark) BlendMode.SCREEN else BlendMode.MULTIPLY) else null
