@@ -1280,7 +1280,7 @@ class PdfDoc private constructor(
         private val MARK_CODE = ("liuli".map { it.code } + MARK_VERSION * 20).toIntArray()
 
         /** One unit of [MARK_CODE], in page points: one whole step once written [PRECISION] times larger. */
-        private const val MARK_UNIT = 1f / PRECISION
+        private const val MARK_UNIT = 0.01f // 1 / PRECISION
 
         /** How many page edits 管理页面 can undo. */
         const val MAX_PAGE_UNDO = 30
