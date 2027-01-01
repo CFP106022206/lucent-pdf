@@ -946,7 +946,8 @@ class PdfDoc private constructor(
         if (objs.size == 1 && objs[0] is PdfPageImageObject) {
             val o = objs[0] as PdfPageImageObject
             val q = photoQuad(o, place, h) ?: return null
-            val img = runCatching { wholePhoto(index, page, q, place) }.getOrNull() ?: argb(o.bitmap)
+            val img = runCatching { wholePhoto(index, page, q, place) }
+                .onFailure { android.util.Log.w("LumiliPDF", "whole photo p$index", it) }.getOrNull() ?: argb(o.bitmap)
             return listOf(InkStroke(index, InkTool.Pen, 0, 0f, q, smooth = false, image = img))
         }
         if (objs.any { it !is PdfPagePathObject }) return null
@@ -1016,7 +1017,10 @@ class PdfDoc private constructor(
         // all on the page: nothing cut off
         val w = page.width + 0.5f; val h = page.height + 0.5f
         if ((0 until 4).all { k -> q[k * 2] in -0.5f..w && q[k * 2 + 1] in -0.5f..h }) return null
-        for (ph in PdfStampFix.photos(fileBytes(), index)) {
+        val found = PdfStampFix.photos(fileBytes(), index)
+        android.util.Log.i("LumiliPDF", "photo p$index q=${q.joinToString(",") { "%.1f".format(it) }} file=${found.size} " +
+            found.joinToString(" ") { ph -> ph.m.joinToString(",") { "%.1f".format(it) } })
+        for (ph in found) {
             val m = ph.m
             val user = floatArrayOf(m[2] + m[4], m[3] + m[5], m[0] + m[2] + m[4], m[1] + m[3] + m[5], m[0] + m[4], m[1] + m[5], m[4], m[5])
             val d = FloatArray(8)

@@ -875,7 +875,11 @@ class InkSession {
         dismissTouch = false
         if (cropping) {
             val s = cropTarget
-            if (s != null && s.page == page) {
+            // on the part of the photo on another page too: measured on the photo's own page
+            if (s != null && (s.page == page || laidOut() != null)) {
+                val at = mapPt(page, s.page, x, y)
+                val x = at[0]
+                val y = at[1]
                 val full = s.fullQuad
                 val q = cropQuad(full, cropLive)
                 var which = (0 until 4).indexOfFirst { k -> hypot(x - q[k * 2], y - q[k * 2 + 1]) <= touchR }
@@ -954,7 +958,12 @@ class InkSession {
         var x = xIn
         var y = yIn
         if (livePage < 0) return
-        if (cropDrag >= 0) { dragCrop(x, y); return }
+        if (cropDrag >= 0) {
+            // the finger's page to the photo's own
+            val p = cropTarget?.let { mapPt(livePage, it.page, x, y) } ?: floatArrayOf(x, y)
+            dragCrop(p[0], p[1])
+            return
+        }
         if (moving) {
             // the finger's page to the selection's own
             if (movePage != selPage) mapPt(movePage, selPage, x, y).let { x = it[0]; y = it[1] }
