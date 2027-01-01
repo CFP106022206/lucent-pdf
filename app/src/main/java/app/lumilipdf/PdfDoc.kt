@@ -58,8 +58,9 @@ class PdfDoc private constructor(
     @Volatile var baseSig: String?,
 ) : Closeable {
 
+    @Volatile private var docThread: Thread? = null
     private val executor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "pdf-render").apply { priority = Thread.NORM_PRIORITY + 1 }
+        Thread(r, "pdf-render").apply { priority = Thread.NORM_PRIORITY + 1; docThread = this }
     }
     private val dispatcher = executor.asCoroutineDispatcher()
 
@@ -98,7 +99,7 @@ class PdfDoc private constructor(
     // ---- stamps that draw text: never read through the platform ----
 
     /**
-     * Per page: 0 no stamps, 1 stamps, 2 a stamp that draws text (see [PdfRotate.stampKinds]). The platform's annotation
+     * Per page: 0 no stamps, 1 stamps, 2 a stamp the platform cannot read (see [PdfRotate.stampKinds], [kindsOf]). The platform's annotation
      * reader takes the app down on such a stamp (inside the platform, nothing to catch), so those
      * pages' annotations are never read: their stamps stay as they are, shown, not editable.
      */
@@ -129,7 +130,7 @@ class PdfDoc private constructor(
         val at = fileUri
         Thread({
             val r = runCatching {
-                PdfRotate.stampKinds(src?.readBytes() ?: appContext.contentResolver.openInputStream(at)!!.use { it.readBytes() })
+                kindsOf(src?.readBytes() ?: appContext.contentResolver.openInputStream(at)!!.use { it.readBytes() })
             }.getOrNull()
             val redraw = synchronized(stampsLock) {
                 if (v != fileVersion || closed) return@Thread
@@ -144,10 +145,41 @@ class PdfDoc private constructor(
         }, "pdf-stamps").start()
     }
 
+    /**
+     * [PdfRotate.stampKinds] of the document in [bytes]. An encrypted file's streams cannot be
+     * read from its bytes (only its fonts would tell, and a curve or a grey picture takes the
+     * platform's reader down as well): when it has stamps, they are looked at in a copy without
+     * the encryption, which the engine writes. If that cannot be had, no stamp of it is read.
+     */
+    private fun kindsOf(bytes: ByteArray): IntArray? {
+        val r = PdfRotate.stampKinds(bytes) ?: return null
+        if (!encrypted || r.all { it == 0 }) return r
+        val again = runCatching { PdfRotate.stampKinds(onDocThread { unlockedBytes() }) }
+            .onFailure { android.util.Log.w("LumiliPDF", "stamps of an encrypted file", it) }.getOrNull()
+        return if (again != null && again.size == r.size) again else IntArray(r.size) { if (r[it] != 0) 2 else 0 }
+    }
+
+    /** The open document written out without its encryption. On the document's own thread. */
+    private fun unlockedBytes(): ByteArray {
+        if (closed) throw CancellationException("document closed")
+        val f = cacheFile(appContext, "plain")
+        try {
+            ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
+                .use { renderer.write(it, true) }
+            return f.readBytes()
+        } finally {
+            f.delete()
+        }
+    }
+
+    /** Runs [block] on the document's own thread (where the renderer may be used), waiting for it. */
+    private fun <T> onDocThread(block: () -> T): T =
+        if (Thread.currentThread() === docThread) block() else executor.submit(java.util.concurrent.Callable { block() }).get()
+
     /** Page [index]'s annotations may be read through the platform (worked out here if not known yet). */
     private fun annotationsReadable(index: Int): Boolean {
         if (!stampsKnown) {
-            val r = runCatching { PdfRotate.stampKinds(fileBytes()) }.getOrNull()
+            val r = runCatching { kindsOf(fileBytes()) }.getOrNull()
             synchronized(stampsLock) {
                 fileVersion++ // a check still running is for nothing now
                 textStamps = r

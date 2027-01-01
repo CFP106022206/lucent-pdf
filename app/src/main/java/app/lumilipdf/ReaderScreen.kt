@@ -1148,15 +1148,24 @@ private fun Reader(
         paletteCollapsed = false
     }
 
-    fun exitInk() {
+    /** Ends markup mode (what is drawn is saved first), then [after]. */
+    fun exitInk(after: () -> Unit = {}) {
         colorOpen = false
         widthOpen = false
         selColorOpen = false
         plusOpen = false
-        commit(back = false) { ink.active = false }
+        commit(back = false) { ink.active = false; after() }
     }
 
     fun leave() = commit(after = onBack)
+
+    /**
+     * [then], for a copy of the document (另存副本, 加密副本, 解锁副本): markup mode ends first, what
+     * is drawn saved. While it is on, the marks edited are out of the open document, the ones not
+     * saved yet were never in it, and other apps' stamps taken up are hidden there: the copy would
+     * lack them (saving alone is not enough: the pages in view are taken out again at once).
+     */
+    fun markupIn(then: () -> Unit) = if (ink.active) exitInk(then) else then()
 
     /**
      * 恢复原版: the backup goes into the file; what was done since (saved or not) is dropped, and
@@ -1442,7 +1451,7 @@ private fun Reader(
                     // keeps its place (the menu grows out of it there), the title becomes [undo redo]
                     androidx.compose.runtime.CompositionLocalProvider(LocalBareGlass provides false) {
                         GlassTintButton(
-                            backdrop, style, Glyphs.Check, ::exitInk,
+                            backdrop, style, Glyphs.Check, { exitInk() },
                             // alpha per draw call: an offscreen layer would cut its shadow off at a square
                             Modifier.graphicsLayer {
                                 this.alpha = alpha()
@@ -1664,10 +1673,10 @@ private fun Reader(
                     }
                     MenuDivider(style)
                     if (doc.encrypted) {
-                        MenuRow(style, Glyphs.Unlock, stringResource(R.string.save_unlocked_menu)) { menuOpen = false; saveUnlocked() }
+                        MenuRow(style, Glyphs.Unlock, stringResource(R.string.save_unlocked_menu)) { menuOpen = false; markupIn { saveUnlocked() } }
                     }
-                    MenuRow(style, Glyphs.SaveCopy, stringResource(R.string.reader_save_copy)) { menuOpen = false; copyDark = false; saveCopy(CopyKind.Plain) }
-                    MenuRow(style, Glyphs.Lock, stringResource(R.string.save_protected_menu)) { menuOpen = false; protectOpen = true }
+                    MenuRow(style, Glyphs.SaveCopy, stringResource(R.string.reader_save_copy)) { menuOpen = false; markupIn { copyDark = false; saveCopy(CopyKind.Plain) } }
+                    MenuRow(style, Glyphs.Lock, stringResource(R.string.save_protected_menu)) { menuOpen = false; markupIn { protectOpen = true } }
                     MenuRow(style, Glyphs.Folder, stringResource(R.string.open_other_menu)) {
                         menuOpen = false
                         // the other file takes this one's place at once: what is not saved yet goes in first
