@@ -1023,7 +1023,13 @@ class PdfDoc private constructor(
         if ((0 until 4).all { k -> q[k * 2] in -0.5f..w && q[k * 2 + 1] in -0.5f..h }) {
             android.util.Log.i("LumiliPDF", "photo p$index on page: platform's"); return null
         }
-        val found = PdfStampFix.photos(fileBytes(), index)
+        val bytes = fileBytes()
+        runCatching {
+            val dir = appContext.getExternalFilesDir(null)
+            java.io.File(dir, "debug-p$index.pdf").writeBytes(bytes)
+            android.util.Log.i("LumiliPDF", "photo p$index bytes=${bytes.size} work=${workFile?.path} uri=$fileUri")
+        }
+        val found = PdfStampFix.photos(bytes, index)
         android.util.Log.i("LumiliPDF", "photo p$index q=${q.joinToString(",") { "%.1f".format(it) }} file=${found.size} " +
             found.joinToString(" ") { ph -> ph.m.joinToString(",") { "%.1f".format(it) } })
         for (ph in found) {
@@ -1034,12 +1040,14 @@ class PdfDoc private constructor(
                 val p = place.fromUser(user[k * 2], user[k * 2 + 1])
                 d[k * 2] = p[0]; d[k * 2 + 1] = p[1]
             }
+            android.util.Log.i("LumiliPDF", "photo p$index cand d=${d.joinToString(",") { "%.2f".format(it) }} q=${q.joinToString(",") { "%.2f".format(it) }} same=${sameQuad(d, q)} argbClear=${ph.argb.count { (it ushr 24) < 128 }}")
             if (sameQuad(d, q)) {
                 val b = Bitmap.createBitmap(ph.argb, ph.width, ph.height, Bitmap.Config.ARGB_8888)
                 keepPhoto(index, q, b)
                 return b
             }
         }
+        android.util.Log.i("LumiliPDF", "photo p$index no match: platform's")
         return null
     }
 
