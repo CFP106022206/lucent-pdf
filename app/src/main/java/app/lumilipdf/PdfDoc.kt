@@ -934,7 +934,6 @@ class PdfDoc private constructor(
         return InkStroke(page, tool, color or (0xFF shl 24), w, pts, smooth = false, fill = filled)
     }
 
-    @SuppressLint("NewApi")
     /**
      * 实验：this app's sign inside each of its stamps, a filled path of no size at all: [MARK_POINTS]
      * points all on the mark's own first point (so nothing is painted; a reader that paints a
