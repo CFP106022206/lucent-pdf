@@ -97,9 +97,32 @@ object FileInfo {
             }
             if (id.startsWith("raw:")) return id.removePrefix("raw:")
         }
+        mediaLocation(context, uri)?.let { return it }
         val path = Uri.decode(uri.encodedPath ?: "")
         return "${uri.authority ?: ""}$path"
     }
+
+    /**
+     * Where a file handed over as a media or downloads item is (下载, 最近, the media picker give
+     * document:1991 and the like): its folder, asked of the media store, as 内部存储/Download/….
+     */
+    private fun mediaLocation(context: Context, uri: Uri): String? = runCatching {
+        val media = if (uri.authority == android.provider.MediaStore.AUTHORITY) uri
+        else android.provider.MediaStore.getMediaUri(context, uri) ?: return null
+        val cols = arrayOf(
+            android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+            android.provider.MediaStore.MediaColumns.DISPLAY_NAME,
+            android.provider.MediaStore.MediaColumns.VOLUME_NAME,
+        )
+        context.contentResolver.query(media, cols, null, null, null)?.use { c ->
+            if (!c.moveToFirst()) return null
+            val rel = c.getString(0)?.trim('/') ?: return null
+            val name = c.getString(1).orEmpty()
+            val vol = c.getString(2).orEmpty()
+            val root = if (vol.isEmpty() || vol == android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY) context.getString(R.string.internal_storage) else vol
+            listOf(root, rel, name).filter { it.isNotEmpty() }.joinToString("/")
+        }
+    }.getOrNull()
 
     fun formatSize(bytes: Long): String = when {
         bytes < 0 -> "—"
