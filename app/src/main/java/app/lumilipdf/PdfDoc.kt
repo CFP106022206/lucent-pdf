@@ -1014,12 +1014,17 @@ class PdfDoc private constructor(
     }
 
     /**
-     * This app's sign inside each of its stamps (liuli:1): a filled path of no size at all, on the
-     * mark's own first point (so nothing is painted; a reader that paints a pixel for it paints it
-     * in the mark's own colour, on the mark). Only stamps with it are taken apart for editing.
-     * Paths are read back safely, unlike text (a text object in a stamp takes the platform's
-     * reader down). The engine merges the repeated points into one on the way into the file
-     * ("x y m x y l f"), so what is recognised is a fill of no size, not the count. Never fails the save.
+     * This app's sign inside each of its stamps: a filled path that goes out along a staircase and
+     * back the same way, so it encloses nothing and paints nothing. Its legs' lengths spell
+     * [MARK_CODE] ("liuli" and the version), 0.01 pt a unit (about 3 × 2 pt in all), from the mark's own first point: a
+     * reader that paints a pixel for it paints it in the mark's own colour, on the mark. Only
+     * stamps carrying it are taken apart for editing (anything else is left as it is).
+     *
+     * Read back by the legs' lengths relative to one another (so the page's turn and the 1/100
+     * matrix change nothing), in order, out and back: no other app's path matches by chance. A
+     * path rather than text or the annotation's own entries: the platform can write neither
+     * (and a text object in a stamp takes its reader down). If another program drops it, the stamp
+     * only stops being editable here; nothing is lost. Never fails the save.
      */
     @SuppressLint("NewApi")
     private fun markOf(s: InkStroke, up: Matrix, down: Matrix): PdfPagePathObject? = runCatching {
@@ -1033,9 +1038,20 @@ class PdfDoc private constructor(
             if (a.size >= 3) { at[0] = a[1]; at[1] = a[2] } else { at[0] = s.bounds.left; at[1] = s.bounds.top }
             s.argb
         }
+        // a staircase: across, down, across… (no leg lines up with the next). Written 100× larger, a
+        // unit is one whole step there: the engine rounds every corner alike, so the legs stay exact
+        val pts = ArrayList<FloatArray>()
+        // on that grid from the start
+        var x = kotlin.math.round(at[0] * PRECISION) / PRECISION; var y = kotlin.math.round(at[1] * PRECISION) / PRECISION
+        pts += floatArrayOf(x, y)
+        MARK_CODE.forEachIndexed { k, c ->
+            if (k % 2 == 0) x += c * MARK_UNIT else y += c * MARK_UNIT
+            pts += floatArrayOf(x, y)
+        }
         val p = android.graphics.Path().apply {
-            moveTo(at[0], at[1])
-            repeat(MARK_POINTS - 1) { lineTo(at[0], at[1]) }
+            moveTo(pts[0][0], pts[0][1])
+            for (k in 1 until pts.size) lineTo(pts[k][0], pts[k][1])
+            for (k in pts.size - 2 downTo 0) lineTo(pts[k][0], pts[k][1])
             close()
             transform(up)
         }
@@ -1046,13 +1062,34 @@ class PdfDoc private constructor(
         }
     }.onFailure { android.util.Log.w("LumiliPDF", "stamp mark", it) }.getOrNull()
 
-    /** The sign written by [markOf], as read back: a filled path of no size. */
+    /** The sign written by [markOf], as read back (see there). */
     @SuppressLint("NewApi")
-    private fun isMark(o: PdfPageObject): Boolean {
+    private fun isMark(o: PdfPageObject): Boolean = runCatching {
         if (o !is PdfPagePathObject || o.renderMode != PdfPagePathObject.RENDER_MODE_FILL) return false
-        val r = RectF().also { o.toPath().computeBounds(it, true) }
-        return r.width() < 0.001f && r.height() < 0.001f
-    }
+        val a = o.toPath().approximate(0.01f)
+        // its corners, in order (repeated points dropped: the engine merges them, the closing one too)
+        val v = ArrayList<FloatArray>()
+        var k = 0
+        while (k + 2 < a.size) {
+            val px = a[k + 1]; val py = a[k + 2]
+            val last = v.lastOrNull()
+            if (last == null || kotlin.math.abs(last[0] - px) > 1e-3f || kotlin.math.abs(last[1] - py) > 1e-3f) v += floatArrayOf(px, py)
+            k += 3
+        }
+        val n = MARK_CODE.size
+        if (v.size != 2 * n + 1) return false
+        val legs = FloatArray(n) { kotlin.math.hypot(v[it + 1][0] - v[it][0], v[it + 1][1] - v[it][1]) }
+        if (legs[0] <= 0f) return false
+        // a corner may round one step the other way: 1.5 units either way (the version steps by 20)
+        val unit = legs.sum() / MARK_CODE.sum()
+        val tol = unit * 1.5f
+        // back the same way
+        for (i in 0..n) {
+            val f = v[i]; val b = v[2 * n - i]
+            if (kotlin.math.hypot(f[0] - b[0], f[1] - b[1]) > tol) return false
+        }
+        MARK_CODE.indices.all { kotlin.math.abs(legs[it] - MARK_CODE[it] * unit) <= tol }
+    }.getOrDefault(false)
 
     /** Copies of a mark for the other pages it reaches (see InkSession.ghostsOf), written along with it. */
     @Volatile var ghostsOf: ((InkStroke) -> List<InkStroke>)? = null
@@ -1235,8 +1272,15 @@ class PdfDoc private constructor(
             }
         }
 
-        /** Points written for the sign in our stamps (liuli:1); merged into one by the engine. */
-        private const val MARK_POINTS = 7
+        /**
+         * The sign in our stamps (see markOf): its legs' lengths, in [MARK_UNIT]s: "liuli" in ASCII,
+         * then 20 × the sign's version. Never changed once files carry it.
+         */
+        private const val MARK_VERSION = 1
+        private val MARK_CODE = ("liuli".map { it.code } + MARK_VERSION * 20).toIntArray()
+
+        /** One unit of [MARK_CODE], in page points: one whole step once written [PRECISION] times larger. */
+        private const val MARK_UNIT = 1f / PRECISION
 
         /** How many page edits 管理页面 can undo. */
         const val MAX_PAGE_UNDO = 30
