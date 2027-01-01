@@ -201,6 +201,83 @@ public final class PdfRotate {
         }
     }
 
+    /**
+     * Per page: 0 no stamp annotation, 1 stamps, 2 a stamp that draws text (its appearance, or a
+     * form in it, has fonts). The platform's annotation reader takes the whole app down on such a
+     * stamp (a native JNI abort, which nothing can catch), so those pages are never handed to it.
+     * Null when the page tree cannot be read.
+     */
+    public static int[] stampKinds(byte[] pdf) {
+        try {
+            Parser p = new Parser(pdf);
+            p.keepStreams = false;
+            p.parseFile();
+            if (p.trailer == null) return null;
+            if (!p.trailer.map.containsKey("/Encrypt")) p.unpackObjectStreams();
+            Dict catalog = dict(p, p.trailer.map.get("/Root"));
+            if (catalog == null) return null;
+            List<Dict> pages = new ArrayList<>();
+            pageDicts(p, catalog.map.get("/Pages"), pages, new HashSet<>());
+            int[] r = new int[pages.size()];
+            for (int k = 0; k < r.length; k++) r[k] = stampKind(p, pages.get(k));
+            return r;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** The page dictionaries in reading order (an unreadable one as an empty dictionary, so the indices hold). */
+    private static void pageDicts(Parser p, Obj node, List<Dict> out, HashSet<Integer> seen) {
+        if (!(node instanceof Ref)) return;
+        if (!seen.add(((Ref) node).n)) return;
+        Indirect io = p.objects.get(((Ref) node).n);
+        if (io == null || !(io.value instanceof Dict)) { out.add(new Dict()); return; }
+        Dict d = (Dict) io.value;
+        Obj kids = resolve(p, d.map.get("/Kids"));
+        if (kids instanceof Arr && !Parser.isType(d, "/Page")) {
+            for (Obj k : ((Arr) kids).items) pageDicts(p, k, out, seen);
+        } else {
+            out.add(d);
+        }
+    }
+
+    private static int stampKind(Parser p, Dict page) {
+        Obj a = resolve(p, page.map.get("/Annots"));
+        if (!(a instanceof Arr)) return 0;
+        int kind = 0;
+        for (Obj item : ((Arr) a).items) {
+            Dict ad = dict(p, item);
+            if (ad == null) continue;
+            Obj st = resolve(p, ad.map.get("/Subtype"));
+            if (!(st instanceof Name) || !((Name) st).raw.equals("/Stamp")) continue;
+            kind = 1;
+            Dict ap = dict(p, ad.map.get("/AP"));
+            if (ap != null && drawsText(p, ap.map.get("/N"), 0)) return 2;
+        }
+        return kind;
+    }
+
+    /** [o] (a form, or a dictionary of appearance states) has fonts, itself or in a form it draws. */
+    private static boolean drawsText(Parser p, Obj o, int depth) {
+        if (o == null || depth > 4) return false;
+        Obj v = resolve(p, o);
+        if (!(v instanceof Dict)) return false;
+        Dict d = (Dict) v;
+        boolean form = d.map.containsKey("/BBox") || d.map.containsKey("/Resources") || Parser.isType(d, "/XObject");
+        if (!form) {
+            // appearance states (/On, /Off …): each is a form
+            for (Obj s : d.map.values()) if (drawsText(p, s, depth + 1)) return true;
+            return false;
+        }
+        Dict res = dict(p, d.map.get("/Resources"));
+        if (res == null) return false;
+        Dict fonts = dict(p, res.map.get("/Font"));
+        if (fonts != null && !fonts.map.isEmpty()) return true;
+        Dict xo = dict(p, res.map.get("/XObject"));
+        if (xo != null) for (Obj x : xo.map.values()) if (drawsText(p, x, depth + 1)) return true;
+        return false;
+    }
+
     static float[] box(Parser p, Obj o) {
         Obj r = resolve(p, o);
         if (!(r instanceof Arr) || ((Arr) r).items.size() < 4) return null;

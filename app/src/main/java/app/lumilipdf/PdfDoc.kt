@@ -11,8 +11,6 @@ import android.graphics.pdf.PdfRenderer
 import android.graphics.pdf.RenderParams
 import android.graphics.pdf.component.PdfPageImageObject
 import android.graphics.pdf.component.PdfPagePathObject
-import android.graphics.pdf.component.PdfPageTextObject
-import android.graphics.pdf.component.PdfPageTextObjectFont
 import android.graphics.pdf.component.StampAnnotation
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,15 +73,79 @@ class PdfDoc private constructor(
     private var geometry: FloatArray? = null
     private var geometryRead = false
 
+    /** The file the renderer reads, as bytes (it owns its descriptor: read again by name). */
+    private fun fileBytes(): ByteArray = workFile?.readBytes()
+        ?: appContext.contentResolver.openInputStream(fileUri)!!.use { it.readBytes() }
+
+    // ---- stamps that draw text: never read through the platform ----
+
+    /**
+     * Per page: 0 no stamps, 1 stamps, 2 a stamp that draws text (see [PdfRotate.stampKinds]). The platform's annotation
+     * reader takes the app down on such a stamp (inside the platform, nothing to catch), so those
+     * pages' annotations are never read: their stamps stay as they are, shown, not editable.
+     */
+    @Volatile private var textStamps: IntArray? = null
+    /** [textStamps] is known for the file as it is now. */
+    @Volatile private var stampsKnown = false
+    /** A page was shown before that (as it is, stamps drawn by the renderer): shown again once known. */
+    @Volatile private var shownUnknown = false
+    private var stampsChecking = false
+    private var fileVersion = 0
+    private val stampsLock = Any()
+
+    /** The file changed (saved, a page edit): its stamps are looked at again. */
+    private fun stampsUnknown() = synchronized(stampsLock) {
+        fileVersion++
+        stampsKnown = false
+        stampsChecking = false
+    }
+
+    /** Looks at the file's stamps in the background (a big file takes a while: pages show meanwhile). */
+    private fun checkStampsLater() {
+        val v = synchronized(stampsLock) {
+            if (stampsKnown || stampsChecking) return
+            stampsChecking = true
+            fileVersion
+        }
+        val src = workFile
+        val at = fileUri
+        Thread({
+            val r = runCatching {
+                PdfRotate.stampKinds(src?.readBytes() ?: appContext.contentResolver.openInputStream(at)!!.use { it.readBytes() })
+            }.getOrNull()
+            val redraw = synchronized(stampsLock) {
+                if (v != fileVersion || closed) return@Thread
+                textStamps = r
+                stampsKnown = true
+                stampsChecking = false
+                // redrawn only if there is something of ours it could be
+                (shownUnknown && (r == null || r.any { it != 0 })).also { shownUnknown = false }
+            }
+            // pages shown meanwhile: drawn again, our markup by the viewer now where it is ours
+            if (redraw) android.os.Handler(android.os.Looper.getMainLooper()).post { if (!closed) editGen += 1 }
+        }, "pdf-stamps").start()
+    }
+
+    /** Page [index]'s annotations may be read through the platform (worked out here if not known yet). */
+    private fun annotationsReadable(index: Int): Boolean {
+        if (!stampsKnown) {
+            val r = runCatching { PdfRotate.stampKinds(fileBytes()) }.getOrNull()
+            synchronized(stampsLock) {
+                fileVersion++ // a check still running is for nothing now
+                textStamps = r
+                stampsKnown = true
+                stampsChecking = false
+            }
+        }
+        val t = textStamps ?: return true // unknown (the file could not be read that way): as before
+        return index !in t.indices || t[index] != 2
+    }
+
     private fun geometryOf(index: Int): FloatArray {
         if (!geometryRead) {
             geometryRead = true
-            geometry = runCatching {
-                // the renderer owns its descriptor: read the file again by name
-                val bytes = workFile?.readBytes()
-                    ?: appContext.contentResolver.openInputStream(fileUri)!!.use { it.readBytes() }
-                PdfRotate.pageGeometry(bytes)
-            }.onFailure { android.util.Log.w("LumiliPDF", "page geometry", it) }.getOrNull()
+            geometry = runCatching { PdfRotate.pageGeometry(fileBytes()) }
+                .onFailure { android.util.Log.w("LumiliPDF", "page geometry", it) }.getOrNull()
         }
         val g = geometry
         return if (g != null && index * 3 + 2 < g.size) floatArrayOf(g[index * 3], g[index * 3 + 1], g[index * 3 + 2])
@@ -154,7 +216,8 @@ class PdfDoc private constructor(
     suspend fun renderFull(index: Int, width: Int, height: Int, withInk: Boolean = false, dark: Boolean = false): Bitmap = withPage(index) { page ->
         var bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         bmp.eraseColor(Color.WHITE)
-        page.render(bmp, null, null, paramsFor(index, page))
+        val params = paramsFor(index, page)
+        page.render(bmp, null, null, params)
         val darkOfItself = mostlyDark(bmp)
         darkPages[index] = darkOfItself
         if (dark && !darkOfItself) {
@@ -167,7 +230,8 @@ class PdfDoc private constructor(
             bmp.recycle()
             bmp = out
         }
-        val ours = drawnByUs[index]?.second.orEmpty()
+        // only when the stamps were left out of the render (else they are in the picture already)
+        val ours = if (params === NO_STAMPS) drawnByUs[index]?.second.orEmpty() else emptyList()
         if (withInk && ours.isNotEmpty()) {
             val c = android.graphics.Canvas(bmp)
             c.scale(width.toFloat() / page.width, height.toFloat() / page.height)
@@ -202,6 +266,12 @@ class PdfDoc private constructor(
         val gen = editGen
         val known = drawnByUs[index]
         val list = if (known != null && known.first == gen) known.second else {
+            if (!stampsKnown) {
+                // not known yet whether its stamps may be read: as it is for now (see checkStampsLater)
+                shownUnknown = true
+                checkStampsLater()
+                return RENDER_PARAMS
+            }
             val found = runCatching { ourInk(index, page) }.getOrNull().orEmpty()
             drawnByUs[index] = gen to found
             found
@@ -212,6 +282,7 @@ class PdfDoc private constructor(
     /** All of this app's markup on [page] as strokes, without taking it off; null if other stamps are there too. */
     @SuppressLint("NewApi")
     private fun ourInk(index: Int, page: PdfRenderer.Page): List<InkStroke>? {
+        if (!annotationsReadable(index)) return null
         val out = ArrayList<InkStroke>()
         for (pair in page.pageAnnotations) {
             val a = pair.second as? StampAnnotation ?: continue
@@ -399,12 +470,14 @@ class PdfDoc private constructor(
             dropWork()
             workFile = tmp
             geometryRead = false
+            stampsUnknown()
             throw e
         }
         pfd = seekablePfd(context, target)
         renderer = openRenderer(pfd, password)
         fileUri = target
         geometryRead = false
+        stampsUnknown()
         applied.clear()
         tmp.delete()
         dropWork()
@@ -639,6 +712,7 @@ class PdfDoc private constructor(
         pfd = nextPfd
         renderer = next
         geometryRead = false
+        stampsUnknown()
         if (workFile != f) dropWork()
         workFile = f
         drawnByUs.clear()
@@ -663,6 +737,7 @@ class PdfDoc private constructor(
     @SuppressLint("NewApi")
     suspend fun takeInk(index: Int): List<InkStroke> = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
+        if (!annotationsReadable(index)) return@withContext emptyList()
         renderer.openPage(index).use { page ->
             val out = ArrayList<InkStroke>()
             val remove = ArrayList<Int>()
@@ -734,20 +809,7 @@ class PdfDoc private constructor(
      */
     @SuppressLint("NewApi")
     private fun stampStrokes(index: Int, page: PdfRenderer.Page, a: StampAnnotation): List<InkStroke>? {
-        val all = a.objects
-        // 实验：what a stamp holds once read back (does our mark survive a save?)
-        val marks = all.filterIsInstance<PdfPageTextObject>().filter { it.text.startsWith(MARK) }
-        android.util.Log.i(
-            "LumiliPDF", "stamp p$index: " + all.joinToString {
-                when (it) {
-                    is PdfPageTextObject -> "text(${it.text.length} '${it.text.take(40)}' size ${it.fontSize})"
-                    is PdfPagePathObject -> "path"
-                    is PdfPageImageObject -> "image"
-                    else -> "other"
-                }
-            },
-        )
-        val objs = all.filterNot { it in marks }
+        val objs = a.objects
         if (objs.isEmpty()) return null
         val place = placement(index, page)
         val h = page.height.toFloat()
@@ -859,26 +921,6 @@ class PdfDoc private constructor(
     /** Copies of a mark for the other pages it reaches (see InkSession.ghostsOf), written along with it. */
     @Volatile var ghostsOf: ((InkStroke) -> List<InkStroke>)? = null
 
-    /**
-     * 实验：a mark only this app writes, inside each of its stamps: a text object too small to see
-     * (0.01 pt) at the mark's first point, saying [MARK] (and, for inserted text, what it says,
-     * Base64 of its JSON: the fonts here only write plain Latin letters). So a stamp can be known as
-     * ours when read back, and other apps' stamps left alone. Never fails the save.
-     */
-    @SuppressLint("NewApi")
-    private fun addMark(stamp: StampAnnotation, s: InkStroke, place: Placement) {
-        runCatching {
-            val words = s.text?.toJson()?.toString()?.let {
-                ";t=" + android.util.Base64.encodeToString(it.toByteArray(), android.util.Base64.NO_WRAP)
-            } ?: ""
-            val t = PdfPageTextObject(MARK + words, PdfPageTextObjectFont(PdfPageTextObjectFont.FONT_FAMILY_HELVETICA, false, false), 0.01f)
-            t.setRenderMode(PdfPageTextObject.RENDER_MODE_FILL)
-            t.setFillColor(s.argb or (0xFF shl 24))
-            val at = place.toUser(s.pts.getOrElse(0) { 0f }, s.pts.getOrElse(1) { 0f })
-            t.setMatrix(Matrix().apply { setTranslate(at[0], at[1]) })
-            stamp.addObject(t)
-        }.onFailure { android.util.Log.w("LumiliPDF", "stamp mark", it) }
-    }
 
     private fun applyInk(strokes0: List<InkStroke>) {
         val g = ghostsOf
@@ -918,7 +960,7 @@ class PdfDoc private constructor(
                         val obj = PdfPageImageObject(shown).apply { setMatrix(photoMatrix(s.pts, place, h)) }
                         val b = RectF(s.bounds).also { toPdf.mapRect(it) }
                         // a cropped photo is saved as just the part shown: the rest is gone from then on
-                        page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj); addMark(this, s, place) })
+                        page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj) })
                         applied += s
                         continue
                     }
@@ -958,13 +1000,13 @@ class PdfDoc private constructor(
                         if (sigObjs.isEmpty()) sigBounds.set(b) else sigBounds.union(b)
                         sigObjs += obj
                     } else {
-                        page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj); addMark(this, s, place) })
+                        page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj) })
                     }
                     applied += s
                 }
                 // (a one-stroke signature reads back as an ordinary stroke)
                 if (sigObjs.isNotEmpty()) {
-                    page.addPageAnnotation(StampAnnotation(sigBounds).apply { sigObjs.forEach { addObject(it) }; addMark(this, list.first { it.sig }, place) })
+                    page.addPageAnnotation(StampAnnotation(sigBounds).apply { sigObjs.forEach { addObject(it) } })
                 }
             }
         }
@@ -1035,9 +1077,6 @@ class PdfDoc private constructor(
                 if (f.isFile && f.name.endsWith(".pdf") && kinds.any { f.name.startsWith(it) } && f.lastModified() < week) f.delete()
             }
         }
-
-        /** Starts the hidden text that marks a stamp as this app's (see addMark). */
-        internal const val MARK = "lumili:1"
 
         /** How many page edits 管理页面 can undo. */
         const val MAX_PAGE_UNDO = 30
