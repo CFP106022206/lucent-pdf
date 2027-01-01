@@ -199,4 +199,6 @@
     <string name="file_changed_title">檔案已在別處被修改</string>
     <string name="file_changed_body">開啟之後，這個檔案被其他應用程式或視窗改過。覆蓋會捨棄那些改動；另存會把你的改動存成一個新檔案。</string>
     <string name="overwrite">覆蓋</string>
+    <string name="save_failed_retry">未儲存 · 點一下重試</string>
+    <string name="save_as_short">另存</string>
 </resources>

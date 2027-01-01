@@ -219,4 +219,6 @@
     <string name="file_changed_title">File Changed Elsewhere</string>
     <string name="file_changed_body">Another app or window changed this file after it was opened. Overwrite discards those changes; Save As keeps yours in a new file.</string>
     <string name="overwrite">Overwrite</string>
+    <string name="save_failed_retry">Not Saved · Tap to Retry</string>
+    <string name="save_as_short">Save As</string>
 </resources>

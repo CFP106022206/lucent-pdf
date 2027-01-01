@@ -11,6 +11,8 @@ import android.graphics.pdf.PdfRenderer
 import android.graphics.pdf.RenderParams
 import android.graphics.pdf.component.PdfPageImageObject
 import android.graphics.pdf.component.PdfPagePathObject
+import android.graphics.pdf.component.PdfPageTextObject
+import android.graphics.pdf.component.PdfPageTextObjectFont
 import android.graphics.pdf.component.StampAnnotation
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -732,7 +734,20 @@ class PdfDoc private constructor(
      */
     @SuppressLint("NewApi")
     private fun stampStrokes(index: Int, page: PdfRenderer.Page, a: StampAnnotation): List<InkStroke>? {
-        val objs = a.objects
+        val all = a.objects
+        // 实验：what a stamp holds once read back (does our mark survive a save?)
+        val marks = all.filterIsInstance<PdfPageTextObject>().filter { it.text.startsWith(MARK) }
+        android.util.Log.i(
+            "LumiliPDF", "stamp p$index: " + all.joinToString {
+                when (it) {
+                    is PdfPageTextObject -> "text(${it.text.length} '${it.text.take(40)}' size ${it.fontSize})"
+                    is PdfPagePathObject -> "path"
+                    is PdfPageImageObject -> "image"
+                    else -> "other"
+                }
+            },
+        )
+        val objs = all.filterNot { it in marks }
         if (objs.isEmpty()) return null
         val place = placement(index, page)
         val h = page.height.toFloat()
@@ -844,6 +859,27 @@ class PdfDoc private constructor(
     /** Copies of a mark for the other pages it reaches (see InkSession.ghostsOf), written along with it. */
     @Volatile var ghostsOf: ((InkStroke) -> List<InkStroke>)? = null
 
+    /**
+     * 实验：a mark only this app writes, inside each of its stamps: a text object too small to see
+     * (0.01 pt) at the mark's first point, saying [MARK] (and, for inserted text, what it says,
+     * Base64 of its JSON: the fonts here only write plain Latin letters). So a stamp can be known as
+     * ours when read back, and other apps' stamps left alone. Never fails the save.
+     */
+    @SuppressLint("NewApi")
+    private fun addMark(stamp: StampAnnotation, s: InkStroke, place: Placement) {
+        runCatching {
+            val words = s.text?.toJson()?.toString()?.let {
+                ";t=" + android.util.Base64.encodeToString(it.toByteArray(), android.util.Base64.NO_WRAP)
+            } ?: ""
+            val t = PdfPageTextObject(MARK + words, PdfPageTextObjectFont(PdfPageTextObjectFont.FONT_FAMILY_HELVETICA, false, false), 0.01f)
+            t.setRenderMode(PdfPageTextObject.RENDER_MODE_FILL)
+            t.setFillColor(s.argb or (0xFF shl 24))
+            val at = place.toUser(s.pts.getOrElse(0) { 0f }, s.pts.getOrElse(1) { 0f })
+            t.setMatrix(Matrix().apply { setTranslate(at[0], at[1]) })
+            stamp.addObject(t)
+        }.onFailure { android.util.Log.w("LumiliPDF", "stamp mark", it) }
+    }
+
     private fun applyInk(strokes0: List<InkStroke>) {
         val g = ghostsOf
         val strokes = if (g == null) strokes0 else strokes0 + strokes0.flatMap { runCatching { g(it) }.getOrDefault(emptyList()) }
@@ -882,7 +918,7 @@ class PdfDoc private constructor(
                         val obj = PdfPageImageObject(shown).apply { setMatrix(photoMatrix(s.pts, place, h)) }
                         val b = RectF(s.bounds).also { toPdf.mapRect(it) }
                         // a cropped photo is saved as just the part shown: the rest is gone from then on
-                        page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj) })
+                        page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj); addMark(this, s, place) })
                         applied += s
                         continue
                     }
@@ -922,13 +958,13 @@ class PdfDoc private constructor(
                         if (sigObjs.isEmpty()) sigBounds.set(b) else sigBounds.union(b)
                         sigObjs += obj
                     } else {
-                        page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj) })
+                        page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj); addMark(this, s, place) })
                     }
                     applied += s
                 }
                 // (a one-stroke signature reads back as an ordinary stroke)
                 if (sigObjs.isNotEmpty()) {
-                    page.addPageAnnotation(StampAnnotation(sigBounds).apply { sigObjs.forEach { addObject(it) } })
+                    page.addPageAnnotation(StampAnnotation(sigBounds).apply { sigObjs.forEach { addObject(it) }; addMark(this, list.first { it.sig }, place) })
                 }
             }
         }
@@ -999,6 +1035,9 @@ class PdfDoc private constructor(
                 if (f.isFile && f.name.endsWith(".pdf") && kinds.any { f.name.startsWith(it) } && f.lastModified() < week) f.delete()
             }
         }
+
+        /** Starts the hidden text that marks a stamp as this app's (see addMark). */
+        internal const val MARK = "lumili:1"
 
         /** How many page edits 管理页面 can undo. */
         const val MAX_PAGE_UNDO = 30

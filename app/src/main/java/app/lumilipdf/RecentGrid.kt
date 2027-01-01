@@ -55,7 +55,7 @@ object Thumbs {
      * home screen is built again (back from a document, a tile moving up the list) instead of an
      * empty page for one frame; [load] then checks it against the file as it is now.
      */
-    private val shown = android.util.LruCache<String, Bitmap>(24)
+    private val shown = android.util.LruCache<String, Bitmap>(40)
 
     /** [dark]: as 深色背景 shows the page (each look has its own thumbnail). */
     fun peek(uri: Uri, dark: Boolean): Bitmap? = shown.get(shownKey(uri, dark))
@@ -123,8 +123,8 @@ object Thumbs {
 
     private fun prune(dir: File) {
         val files = dir.listFiles() ?: return
-        if (files.size <= 40) return
-        files.sortedByDescending { it.lastModified() }.drop(40).forEach { it.delete() }
+        if (files.size <= 80) return
+        files.sortedByDescending { it.lastModified() }.drop(80).forEach { it.delete() }
     }
 }
 

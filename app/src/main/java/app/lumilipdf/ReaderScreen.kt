@@ -53,6 +53,8 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -195,6 +197,7 @@ fun ReaderScreen(uri: Uri, prefs: Prefs, onBack: () -> Unit, onOpenOther: () -> 
                 val persisted = uri.scheme == "file" ||
                     context.contentResolver.persistedUriPermissions.any { it.uri == uri }
                 if (persisted) prefs.addRecent(uri, basics.name, basics.size)
+                prefs.opened(uri, basics.name, basics.size)
             }
             Reader(l.doc, l.w0, l.h0, uri, basics, prefs, onBack, onOpenOther, onRenamed)
         }
@@ -290,6 +293,10 @@ private fun Reader(
     LaunchedEffect(doc) { fileSig = withContext(Dispatchers.IO) { FileInfo.signature(context, uri) } }
     /** The file was changed elsewhere: 覆盖 / 另存 is being asked. */
     var changedOpen by remember { mutableStateOf(false) }
+    /** Saves in a row that failed (0: the last one worked): 未保存 · 点击重试 shows, and 另存 after two retries. */
+    var saveFails by remember { mutableIntStateOf(0) }
+    /** Counts the failures, for the pill's red flash. */
+    var saveFlash by remember { mutableIntStateOf(0) }
     /** 覆盖 was chosen: the next save writes over the changes made elsewhere. */
     var overwriteOk by remember { mutableStateOf(false) }
 
@@ -715,6 +722,7 @@ private fun Reader(
         prefs.movePosition(basics.name, basics.name, was, now)
         runCatching { Ocr.move(context, basics.name, was, basics.name, now) }
         prefs.resizeRecent(uri, now)
+        prefs.opened(uri, basics.name, now)
         fileSize = now
     }
 
@@ -750,6 +758,7 @@ private fun Reader(
             val g = doc.editGen + 1
             ink.markSaved(list, g)
             doc.editGen = g
+            saveFails = 0
             true
         } catch (e: SecurityException) {
             if (interactive) requestWrite()
@@ -759,7 +768,10 @@ private fun Reader(
         } catch (e: Exception) {
             // a write that broke off halfway changed the file too: by us, not elsewhere
             if (saveTarget == uri) fileSig = withContext(Dispatchers.IO) { FileInfo.signature(context, uri) }
-            if (interactive) toast(context.getString(R.string.markup_save_failed, e.message ?: e.javaClass.simpleName))
+            // in the background too: the pill stays until a save works (what is drawn is in memory)
+            android.util.Log.w("LumiliPDF", "save markup", e)
+            saveFails++
+            saveFlash++
             false
         }
     }
@@ -1240,8 +1252,8 @@ private fun Reader(
                     }
                     Spacer(Modifier.width(10.dp))
                     GlassToolbar(backdrop, style, Modifier.onGloballyPositioned { inkRects[1] = it.boundsInRoot() }.then(fade)) {
-                        // Blue pen: markup is on; tap to finish (saves into the PDF).
-                        ToolbarItem(style, Glyphs.Markup, ::exitInk, active = true)
+                        // ✓ in the theme colour: tap to finish markup (saves into the PDF)
+                        ToolbarItem(style, Glyphs.Check, ::exitInk, active = true)
                         ToolbarItem(style, Glyphs.More, { menuOpen = true })
                     }
                 } else {
@@ -1317,6 +1329,15 @@ private fun Reader(
                 }
             }
         }
+
+        // ---- a save that failed: 未保存 · 点击重试 under the title's glass (and 另存 beside it) ----
+        SaveFailedPills(
+            backdrop, style, saveFails, saveFlash,
+            anchor = { (if (barInk) inkRects else normalRects)[0] },
+            topFallback = topInset + with(density) { (8.dp + BarHeight).toPx() },
+            onRetry = { commit(afterSave ?: {}) },
+            onSaveAs = { saveAs.launch(baseName + context.getString(R.string.markup_file_suffix) + ".pdf") },
+        )
 
         // ---- bottom toolbars ----
         AnimatedVisibility(
@@ -1905,6 +1926,67 @@ private fun Reader(
     }
 }
 }
+}
+
+/**
+ * 未保存 · 点击重试, popping out under the top left glass (its middle under the glass's middle) each
+ * time a save fails, with a red tint that fades in and out once; tapping it tries again. After two
+ * retries failed too, 另存 comes out beside it. It stays until a save works.
+ */
+@Composable
+private fun SaveFailedPills(
+    backdrop: LayerBackdrop,
+    style: GlassStyle,
+    fails: Int,
+    flash: Int,
+    anchor: () -> Rect,
+    topFallback: Float,
+    onRetry: () -> Unit,
+    onSaveAs: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val red = remember { Animatable(0f) }
+    LaunchedEffect(flash) {
+        if (flash == 0 || fails == 0) return@LaunchedEffect
+        red.snapTo(0f)
+        red.animateTo(1f, tween(220))
+        red.animateTo(0f, tween(700, easing = FastOutSlowInEasing))
+    }
+    var mainSize by remember { mutableStateOf(IntSize.Zero) }
+    val enter = androidx.compose.animation.expandHorizontally(spring(dampingRatio = 1f, stiffness = 700f), expandFrom = Alignment.CenterHorizontally, clip = false) +
+        androidx.compose.animation.scaleIn(spring(dampingRatio = 1f, stiffness = 900f), initialScale = 0.8f) + fadeIn(tween(120))
+    val exit = androidx.compose.animation.shrinkHorizontally(tween(260, delayMillis = 60), shrinkTowards = Alignment.CenterHorizontally, clip = false) +
+        androidx.compose.animation.scaleOut(tween(220), targetScale = 0.15f) + fadeOut(tween(200, delayMillis = 40))
+    /** Where the main pill's middle goes (root px): under the glass's middle, kept on the screen. */
+    fun place(w: Int): IntOffset = with(density) {
+        val a = anchor()
+        val m = 12.dp.toPx()
+        val cx = if (a.width > 0f) a.center.x else m + w / 2f
+        val top = (if (a.height > 0f) a.bottom else topFallback) + 8.dp.toPx()
+        IntOffset((cx - w / 2f).coerceAtLeast(m).roundToInt(), top.roundToInt())
+    }
+    @Composable
+    fun Pill(text: String, tinted: Boolean, onClick: () -> Unit) {
+        GlassBox(backdrop, style, Modifier.height(44.dp), onClick = onClick) {
+            Box(
+                Modifier.fillMaxHeight().drawBehind {
+                    val a = if (tinted) red.value else 0f
+                    if (a > 0.005f) drawRoundRect(Color(0xFFFF3B30), alpha = 0.42f * a, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f))
+                }.padding(horizontal = 18.dp),
+                contentAlignment = Alignment.Center,
+            ) { Txt(text, style.content, size = 15.sp, weight = FontWeight.Medium, maxLines = 1) }
+        }
+    }
+    Box(Modifier.offset { place(mainSize.width) }.onSizeChanged { mainSize = it }) {
+        AnimatedVisibility(visible = fails > 0, enter = enter, exit = exit) {
+            Pill(stringResource(R.string.save_failed_retry), tinted = true, onClick = onRetry)
+        }
+    }
+    Box(Modifier.offset { place(mainSize.width).let { IntOffset(it.x + mainSize.width + 8.dp.roundToPx(), it.y) } }) {
+        AnimatedVisibility(visible = fails >= 3, enter = enter, exit = exit) {
+            Pill(stringResource(R.string.save_as_short), tinted = false, onClick = onSaveAs)
+        }
+    }
 }
 
 /** Full-screen layer: tap outside the content to dismiss; keeps content composed while it animates out. */

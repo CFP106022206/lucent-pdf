@@ -46,6 +46,15 @@ internal var readableGlass by androidx.compose.runtime.mutableStateOf(false)
 internal var glassFollowsSystem by androidx.compose.runtime.mutableStateOf(true)
     private set
 
+/** Records kept per file (reading place, 深色背景, inserted texts' words), by their keys' start. */
+private val PerFile = listOf("pos:", "dark:", "texts:")
+
+/** A file off 最近打开 keeps them this many days after it was last opened. */
+private const val KEEP_DAYS = 90L
+
+/** How many files 最近打开 keeps. */
+const val MAX_RECENTS = 30
+
 data class RecentFile(val uri: Uri, val name: String, val size: Long = -1)
 
 class Prefs(context: Context) {
@@ -61,6 +70,7 @@ class Prefs(context: Context) {
         wallBlur = sp.getBoolean("wall_blur", false)
         Stylus.load(context)
         PageGap.load(context)
+        sweep()
         // 深色背景 was one setting for all files: the files listed then keep the look they had
         if (!sp.getBoolean("dark_per_file", false)) {
             val was = sp.getBoolean("dark", systemDark)
@@ -153,7 +163,7 @@ class Prefs(context: Context) {
         }
 
     private fun saveRecents(list: List<RecentFile>) {
-        sp.edit().putString("recents", list.take(12).joinToString("\n") { "${it.uri}\t${it.name}\t${it.size}" }).apply()
+        sp.edit().putString("recents", list.take(MAX_RECENTS).joinToString("\n") { "${it.uri}\t${it.name}\t${it.size}" }).apply()
     }
 
     /**
@@ -200,6 +210,51 @@ class Prefs(context: Context) {
         val list = recents()
         if (list.none { it.uri == uri && it.size != size }) return
         saveRecents(list.map { if (it.uri == uri) it.copy(size = size) else it })
+    }
+
+    // ---- what is kept per file, and for how long ----
+
+    private fun today() = System.currentTimeMillis() / 86_400_000L
+
+    /** When each per-file record ([PerFile]) was last used, in days: "key\tday" lines. */
+    private fun seen(): MutableMap<String, Long> =
+        (sp.getString("seen", "") ?: "").lines().mapNotNull { l ->
+            val t = l.lastIndexOf('\t')
+            if (t <= 0) null else l.substring(0, t) to (l.substring(t + 1).toLongOrNull() ?: return@mapNotNull null)
+        }.toMap(LinkedHashMap())
+
+    private fun keys(uri: Uri, name: String, size: Long) = listOf(darkKey(uri), "texts:$uri", posKey(name, size))
+
+    /** The file was opened: its records (place, 深色背景, texts) count as used today. */
+    fun opened(uri: Uri, name: String, size: Long) {
+        val m = seen()
+        val d = today()
+        keys(uri, name, size).forEach { m[it] = d }
+        sp.edit().putString("seen", m.entries.joinToString("\n") { "${it.key}\t${it.value}" }).apply()
+    }
+
+    /**
+     * Once a day: the records of files no longer in 最近打开 and not opened for [KEEP_DAYS] days go
+     * (a file that drops off the list keeps its place for a while, in case it is picked again).
+     * One found without a date gets today's: its days start now.
+     */
+    private fun sweep() {
+        val d = today()
+        if (sp.getLong("sweep_day", -1) == d) return
+        val listed = recents().flatMap { keys(it.uri, it.name, it.size) }.toSet()
+        val m = seen()
+        val e = sp.edit()
+        val all = sp.all.keys.filter { k -> PerFile.any { k.startsWith(it) } }.toSet()
+        for (k in all) {
+            if (k in listed) { m[k] = d; continue }
+            val at = m[k]
+            if (at == null) m[k] = d
+            else if (d - at > KEEP_DAYS) { e.remove(k); m.remove(k) }
+        }
+        m.keys.retainAll(all)
+        e.putString("seen", m.entries.joinToString("\n") { "${it.key}\t${it.value}" })
+        e.putLong("sweep_day", d)
+        e.apply()
     }
 
     /** Saved signatures (newest first): strokes split by ';', numbers by ','. */
