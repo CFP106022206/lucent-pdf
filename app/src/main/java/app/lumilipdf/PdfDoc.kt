@@ -589,6 +589,7 @@ class PdfDoc private constructor(
         // pdfium reads lazily: never from a file being written
         runCatching { renderer.close() }
         runCatching { pfd.close() }
+        photoBook.clear()
         try {
             (cr.openOutputStream(original, "wt") ?: error("can't write the file")).use { out ->
                 backup.inputStream().use { it.copyTo(out, 1 shl 16) }
@@ -840,6 +841,7 @@ class PdfDoc private constructor(
         if (workFile != f) dropWork()
         workFile = f
         drawnByUs.clear()
+        photoBook.clear() // pages moved: other numbers
         darkPages.clear()
         val n = next.pageCount
         withContext(Dispatchers.Main) {
@@ -944,7 +946,8 @@ class PdfDoc private constructor(
         if (objs.size == 1 && objs[0] is PdfPageImageObject) {
             val o = objs[0] as PdfPageImageObject
             val q = photoQuad(o, place, h) ?: return null
-            return listOf(InkStroke(index, InkTool.Pen, 0, 0f, q, smooth = false, image = argb(o.bitmap)))
+            val img = runCatching { wholePhoto(index, page, q, place) }.getOrNull() ?: argb(o.bitmap)
+            return listOf(InkStroke(index, InkTool.Pen, 0, 0f, q, smooth = false, image = img))
         }
         if (objs.any { it !is PdfPagePathObject }) return null
         val strokes = objs.mapNotNull { toStroke(index, it as PdfPagePathObject, place) }
@@ -986,6 +989,48 @@ class PdfDoc private constructor(
             pts[k * 2] = d[0]; pts[k * 2 + 1] = d[1]
         }
         return pts
+    }
+
+    /**
+     * Photos as they were put into the pages this time (page → corners, picture). The platform hands
+     * a stamp's picture over only as far as the stamp's box shows it, the rest transparent (and on
+     * a turned photo not even that part right): a photo reaching past its page would lose the
+     * rest at the next save. So it is taken from here, or else from the file ([PdfStampFix.photos]).
+     */
+    private val photoBook = java.util.concurrent.ConcurrentHashMap<Int, MutableList<Pair<FloatArray, Bitmap>>>()
+
+    private fun keepPhoto(page: Int, q: FloatArray, bmp: Bitmap) {
+        val l = photoBook.getOrPut(page) { ArrayList() }
+        synchronized(l) {
+            l.removeAll { sameQuad(it.first, q) }
+            l += q.copyOf() to bmp
+        }
+    }
+
+    private fun sameQuad(a: FloatArray, b: FloatArray) = a.size >= 8 && b.size >= 8 && (0 until 8).all { kotlin.math.abs(a[it] - b[it]) < 0.5f }
+
+    /** The whole picture of the photo with corners [q] on page [index]; null when the platform's is all of it. */
+    @SuppressLint("NewApi")
+    private fun wholePhoto(index: Int, page: PdfRenderer.Page, q: FloatArray, place: Placement): Bitmap? {
+        photoBook[index]?.let { l -> synchronized(l) { l.firstOrNull { sameQuad(it.first, q) }?.second } }?.let { return it }
+        // all on the page: nothing cut off
+        val w = page.width + 0.5f; val h = page.height + 0.5f
+        if ((0 until 4).all { k -> q[k * 2] in -0.5f..w && q[k * 2 + 1] in -0.5f..h }) return null
+        for (ph in PdfStampFix.photos(fileBytes(), index)) {
+            val m = ph.m
+            val user = floatArrayOf(m[2] + m[4], m[3] + m[5], m[0] + m[2] + m[4], m[1] + m[3] + m[5], m[0] + m[4], m[1] + m[5], m[4], m[5])
+            val d = FloatArray(8)
+            for (k in 0 until 4) {
+                val p = place.fromUser(user[k * 2], user[k * 2 + 1])
+                d[k * 2] = p[0]; d[k * 2 + 1] = p[1]
+            }
+            if (sameQuad(d, q)) {
+                val b = Bitmap.createBitmap(ph.argb, ph.width, ph.height, Bitmap.Config.ARGB_8888)
+                keepPhoto(index, q, b)
+                return b
+            }
+        }
+        return null
     }
 
     private fun argb(bmp: Bitmap): Bitmap =
@@ -1130,7 +1175,9 @@ class PdfDoc private constructor(
 
     private fun applyInk(strokes0: List<InkStroke>) {
         val g = ghostsOf
-        val strokes = if (g == null) strokes0 else strokes0 + strokes0.flatMap { runCatching { g(it) }.getOrDefault(emptyList()) }
+        // a copy right after its mark: each page gets them in the marks' own order, so one mark
+        // over another is over it on every page both reach
+        val strokes = if (g == null) strokes0 else strokes0.flatMap { listOf(it) + runCatching { g(it) }.getOrDefault(emptyList()) }
         for ((index, list) in strokes.groupBy { it.page }) {
             renderer.openPage(index).use { page ->
                 val toPdf = Matrix()
@@ -1169,6 +1216,7 @@ class PdfDoc private constructor(
                             Bitmap.createBitmap(img, x0, y0, x1 - x0, y1 - y0)
                         }
                         val obj = PdfPageImageObject(shown).apply { setMatrix(photoMatrix(s.pts, place, h)) }
+                        keepPhoto(index, s.pts, shown)
                         val b = RectF(s.bounds).also { toPdf.mapRect(it) }
                         // a cropped photo is saved as just the part shown: the rest is gone from then on
                         page.addPageAnnotation(StampAnnotation(onPage(b)).apply { addObject(obj); markOf(s, up, down)?.let { addObject(it) } })

@@ -811,12 +811,21 @@ class InkSession {
         if (laidOut() == null) return emptyList()
         val sel = if (moving) selection.toHashSet() else emptySet()
         val out = ArrayList<Pair<InkStroke, IntRange>>()
+        val crop = cropTarget
         for (st in strokes) {
-            val b = if (st in sel) RectF(st.bounds).also { moveMatrix(st).mapRect(it) } else st.bounds
+            val b = if (st in sel && st !== crop) RectF(st.bounds).also { moveMatrix(st).mapRect(it) }
+            // cropping: the whole photo is shown (faint), so as far as it goes
+            else if (st === crop) quadBounds(st.fullQuad).also { it.union(st.bounds) }
+            else st.bounds
             val r = reach(st, b)
             if (!r.isEmpty()) out += st to r
         }
         return out
+    }
+
+    private fun quadBounds(q: FloatArray) = RectF(q[0], q[1], q[0], q[1]).also { r ->
+        var k = 2
+        while (k + 1 < q.size) { r.union(q[k], q[k + 1]); k += 2 }
     }
 
     /** Pages the live stroke (the lasso's line) reaches, its own included. */
@@ -1299,7 +1308,11 @@ class InkSession {
         val list = if (book == null) list0 else list0.map { st -> book.find(st)?.let { st.withText(it, rebuild = false) } ?: st }
         // the saved copies still drawn over the page until it is rendered again: these are them
         if (list.isNotEmpty()) strokes.removeAll { it.page == page && it.savedGen != 0 }
-        strokes.addAll(list)
+        // in page order, before the marks of later pages: which of two marks from different pages
+        // is on top (where one reaches the other's page) does not depend on which page was taken
+        // out first
+        val at = strokes.indexOfFirst { it.page > page }
+        if (at < 0) strokes.addAll(list) else strokes.addAll(at, list)
     }
 
     /** Strokes that belong in the document but are not in it now. */

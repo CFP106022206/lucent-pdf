@@ -1700,7 +1700,8 @@ private fun Reader(
         // where the bar was last placed: kept while it fades out after the selection is gone
         val selBarAt = remember { arrayOf(IntOffset.Zero) }
         AnimatedVisibility(
-            visible = ink.active && ink.selection.isNotEmpty() && !ink.moving,
+            // not while cropping: a tap anywhere but the photo ends it, a button there would only look like the way out
+            visible = ink.active && ink.selection.isNotEmpty() && !ink.moving && !ink.cropping,
             modifier = Modifier.fillMaxSize(),
             enter = fadeIn(tween(160)),
             exit = fadeOut(tween(120)),
@@ -1789,10 +1790,7 @@ private fun Reader(
                 }
                 // right of the line a little closer together
                 val itemW = 46.dp
-                if (ink.cropping) {
-                    // cropping a photo: only the way out of it
-                    ToolbarItem(style, Glyphs.Crop, ink::toggleCrop, active = true, width = itemW)
-                } else {
+                run {
                     // filled or outline, for closed shapes: the square shows which it is now
                     if (ink.canFill) {
                         val filled = ink.selectionFilled

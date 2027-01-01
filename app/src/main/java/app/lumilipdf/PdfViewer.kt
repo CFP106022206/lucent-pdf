@@ -390,8 +390,9 @@ fun PdfViewer(
                             nc.translate(left, top)
                             nc.scale(w / state.ptsW(i), h / state.ptsH(i))
                             val g = cacheGen[i] ?: 0
-                            for (st in strokes) {
-                                if (st.page != i || (st.savedGen != 0 && g >= st.savedGen)) continue
+                            val space = ink.space
+                            val from = if (space != null) over.mapTo(HashSet()) { it.first } else emptySet()
+                            fun mark(st: InkStroke) {
                                 if (ink.cropping && st === ink.cropTarget) {
                                     painter.drawCropping(nc, st, ink.liveCrop(), unit)
                                 } else if (ink.moving && st in movingSel) {
@@ -400,13 +401,19 @@ fun PdfViewer(
                                     painter.draw(nc, st, dark)
                                 }
                             }
-                            val space = ink.space
-                            if (space != null) for ((st, _) in over) {
-                                nc.save()
-                                nc.concat(space.map(st.page, i))
-                                if (ink.moving && st in movingSel) drawMoving(nc, st, ink.moveMatrix(st))
-                                else painter.draw(nc, st, dark)
-                                nc.restore()
+                            // in the marks' own order, those reaching here from another page among
+                            // them: one mark over another is over it on every page (as written, see
+                            // PdfDoc.applyInk)
+                            for (st in strokes) {
+                                if (st.page == i) {
+                                    if (st.savedGen != 0 && g >= st.savedGen) continue
+                                    mark(st)
+                                } else if (space != null && st in from) {
+                                    nc.save()
+                                    nc.concat(space.map(st.page, i))
+                                    mark(st)
+                                    nc.restore()
+                                }
                             }
                             // the line being drawn, where it has gone on past its page (pen and highlighter as well)
                             if (liveOver && space != null && !ink.moving && ink.tool != InkTool.Eraser) {

@@ -10,6 +10,7 @@ import app.lumilipdf.PdfEncryptor.Parser;
 import app.lumilipdf.PdfEncryptor.Ref;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -30,6 +31,9 @@ import java.util.TreeMap;
  *       in the viewer: under the text instead of a tinted film over it. The platform writes the
  *       stroke's transparency but no blend mode; a highlighter is what is translucent in our
  *       stamps (PdfDoc.toStroke reads it back the same way).</li>
+ *   <li>line ends and corners as the viewer draws them (InkPainter): round, a highlighter's ends
+ *       square. The platform writes none, and the default (flat ends, sharp corners) shortens a
+ *       highlighter by half its width at each end and spikes a pen's sharp turns.</li>
  * </ul>
  *
  * <p>An encrypted file is left as it is (its strings would need encrypting again).
@@ -63,6 +67,148 @@ public final class PdfStampFix {
         return PdfRotate.updateOnly(pdf, p, changed);
     }
 
+    /** A photo in one of our stamps, as the file has it: all of it, whatever the stamp's box cuts off. */
+    public static final class Photo {
+        /** Where the picture's unit square goes on the page (PDF space): a b c d e f. */
+        public final float[] m;
+        public final int width, height;
+        /** Its pixels, ARGB, top row first. */
+        public final int[] argb;
+
+        Photo(float[] m, int width, int height, int[] argb) { this.m = m; this.width = width; this.height = height; this.argb = argb; }
+    }
+
+    /**
+     * The photos in our stamps on page [index] (from 0), read from the file itself. The platform
+     * hands a stamp's picture over only as far as the stamp's box shows it (the rest transparent,
+     * and on a turned photo not even that part right), so a photo reaching past its page would
+     * lose the rest at the next save. Only pictures the way the platform writes them (8-bit RGB,
+     * Flate, with an 8-bit grey Flate soft mask or none); others are left out.
+     */
+    public static List<Photo> photos(byte[] pdf, int index) throws IOException {
+        List<Photo> out = new ArrayList<>();
+        Parser p = new Parser(pdf);
+        p.keepStreams = false;
+        p.parseFile();
+        if (p.trailer == null || !(p.trailer.map.get("/Root") instanceof Ref)) return out;
+        if (p.trailer.map.containsKey("/Encrypt")) return out;
+        p.unpackObjectStreams();
+        Dict catalog = PdfRotate.dict(p, p.trailer.map.get("/Root"));
+        if (catalog == null) return out;
+        List<Indirect> pages = new ArrayList<>();
+        collect(p, catalog.map.get("/Pages"), pages, new HashSet<>());
+        if (index < 0 || index >= pages.size()) return out;
+        Obj annots = PdfRotate.resolve(p, ((Dict) pages.get(index).value).map.get("/Annots"));
+        if (!(annots instanceof Arr)) return out;
+        for (Obj item : ((Arr) annots).items) {
+            Dict ad = PdfRotate.dict(p, item);
+            Indirect fo = ad == null ? null : ours(p, pdf, ad);
+            if (fo == null) continue;
+            try {
+                Photo ph = photo(p, pdf, ad, fo);
+                if (ph != null) out.add(ph);
+            } catch (IOException | RuntimeException e) {
+                // this one as the platform gives it
+            }
+        }
+        return out;
+    }
+
+    private static Photo photo(Parser p, byte[] pdf, Dict ad, Indirect fo) throws IOException {
+        Dict form = (Dict) fo.value;
+        byte[] c = content(p, pdf, fo);
+        if (c == null) return null;
+        // "a b c d e f cm /Name Do": the last six numbers before cm, the name before Do
+        String s = new String(c, StandardCharsets.ISO_8859_1);
+        java.util.regex.Matcher mt = java.util.regex.Pattern.compile(
+            "(-?[\\d.]+)\\s+(-?[\\d.]+)\\s+(-?[\\d.]+)\\s+(-?[\\d.]+)\\s+(-?[\\d.]+)\\s+(-?[\\d.]+)\\s+cm\\s+/([^\\s/\\[\\]<>()]+)\\s+Do").matcher(s);
+        if (!mt.find()) return null;
+        float[] cm = new float[6];
+        for (int k = 0; k < 6; k++) cm[k] = Float.parseFloat(mt.group(k + 1));
+        Dict res = PdfRotate.dict(p, form.map.get("/Resources"));
+        Dict xo = res == null ? null : PdfRotate.dict(p, res.map.get("/XObject"));
+        Obj ir = xo == null ? null : xo.map.get("/" + mt.group(7));
+        if (!(ir instanceof Ref)) return null;
+        Indirect img = p.objects.get(((Ref) ir).n);
+        if (img == null || !img.hasStream || !(img.value instanceof Dict)) return null;
+        Dict id = (Dict) img.value;
+        int w = (int) num(p, id.map.get("/Width")), h = (int) num(p, id.map.get("/Height"));
+        if (w <= 0 || h <= 0 || (long) w * h > 40_000_000L) return null;
+        if (num(p, id.map.get("/BitsPerComponent")) != 8) return null;
+        Obj cs = PdfRotate.resolve(p, id.map.get("/ColorSpace"));
+        if (!(cs instanceof Name) || !((Name) cs).raw.equals("/DeviceRGB")) return null;
+        if (id.map.containsKey("/Decode") || id.map.containsKey("/Mask")) return null;
+        byte[] rgb = content(p, pdf, img);
+        if (rgb == null || rgb.length < w * h * 3) return null;
+        byte[] alpha = null;
+        Obj sm = id.map.get("/SMask");
+        if (sm != null) {
+            Indirect mo = sm instanceof Ref ? p.objects.get(((Ref) sm).n) : null;
+            if (mo == null || !mo.hasStream || !(mo.value instanceof Dict)) return null;
+            Dict md = (Dict) mo.value;
+            if (num(p, md.map.get("/Width")) != w || num(p, md.map.get("/Height")) != h || num(p, md.map.get("/BitsPerComponent")) != 8) return null;
+            if (md.map.containsKey("/Decode") || md.map.containsKey("/Matte")) return null;
+            alpha = content(p, pdf, mo);
+            if (alpha == null || alpha.length < w * h) return null;
+        }
+        int[] px = new int[w * h];
+        for (int k = 0; k < px.length; k++) {
+            int a = alpha == null ? 255 : alpha[k] & 0xFF;
+            px[k] = a << 24 | (rgb[k * 3] & 0xFF) << 16 | (rgb[k * 3 + 1] & 0xFF) << 8 | (rgb[k * 3 + 2] & 0xFF);
+        }
+        // the unit square on the page: through cm, the form's matrix, and the fit of its box onto /Rect
+        float[] fm = matrix(p, form.map.get("/Matrix"));
+        float[] rect = PdfRotate.box(p, ad.map.get("/Rect"));
+        float[] bbox = PdfRotate.box(p, form.map.get("/BBox"));
+        float[] m = times(cm, fm);
+        if (rect != null && bbox != null) m = times(m, fit(bbox, fm, rect));
+        return new Photo(m, w, h, px);
+    }
+
+    private static double num(Parser p, Obj o) {
+        Obj v = PdfRotate.resolve(p, o);
+        if (!(v instanceof Num)) return -1;
+        try { return Double.parseDouble(((Num) v).raw); } catch (NumberFormatException e) { return -1; }
+    }
+
+    private static float[] matrix(Parser p, Obj o) {
+        float[] m = {1, 0, 0, 1, 0, 0};
+        Obj r = PdfRotate.resolve(p, o);
+        if (!(r instanceof Arr) || ((Arr) r).items.size() < 6) return m;
+        for (int k = 0; k < 6; k++) {
+            double v = num(p, ((Arr) r).items.get(k));
+            if (v == -1 && !(PdfRotate.resolve(p, ((Arr) r).items.get(k)) instanceof Num)) return new float[] {1, 0, 0, 1, 0, 0};
+            m[k] = (float) v;
+        }
+        return m;
+    }
+
+    /** [a] then [b] (PDF matrices, points as rows). */
+    private static float[] times(float[] a, float[] b) {
+        return new float[] {
+            a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3],
+            a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3],
+            a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5],
+        };
+    }
+
+    /** How a reader fits the form's box (through its matrix) onto the annotation's rectangle. */
+    private static float[] fit(float[] bbox, float[] m, float[] rect) {
+        float bx0 = Float.MAX_VALUE, by0 = Float.MAX_VALUE, bx1 = -Float.MAX_VALUE, by1 = -Float.MAX_VALUE;
+        for (int c = 0; c < 4; c++) {
+            float x = c % 2 == 0 ? bbox[0] : bbox[2];
+            float y = c < 2 ? bbox[1] : bbox[3];
+            float tx = m[0] * x + m[2] * y + m[4], ty = m[1] * x + m[3] * y + m[5];
+            bx0 = Math.min(bx0, tx); bx1 = Math.max(bx1, tx);
+            by0 = Math.min(by0, ty); by1 = Math.max(by1, ty);
+        }
+        float rx0 = Math.min(rect[0], rect[2]), rx1 = Math.max(rect[0], rect[2]);
+        float ry0 = Math.min(rect[1], rect[3]), ry1 = Math.max(rect[1], rect[3]);
+        if (bx1 - bx0 <= 0 || by1 - by0 <= 0) return new float[] {1, 0, 0, 1, 0, 0};
+        float sx = (rx1 - rx0) / (bx1 - bx0), sy = (ry1 - ry0) / (by1 - by0);
+        return new float[] {sx, 0, 0, sy, rx0 - bx0 * sx, ry0 - by0 * sy};
+    }
+
     private static void collect(Parser p, Obj node, List<Indirect> out, HashSet<Integer> seen) {
         if (!(node instanceof Ref) || !seen.add(((Ref) node).n)) return;
         Indirect io = p.objects.get(((Ref) node).n);
@@ -94,6 +240,7 @@ public final class PdfStampFix {
                 continue;
             }
             blend(p, pdf, form, blend, changed, done);
+            style(p, pdf, form, changed, done);
             Dict nd = new Dict();
             nd.map.putAll(ad.map);
             boolean flag = printFlag(p, nd);
@@ -194,7 +341,7 @@ public final class PdfStampFix {
             }
             int s = i;
             while (i < len && !Parser.ws(c[i] & 0xFF) && !Parser.delim(c[i] & 0xFF)) i++;
-            String w = new String(c, s, i - s, java.nio.charset.StandardCharsets.ISO_8859_1);
+            String w = new String(c, s, i - s, StandardCharsets.ISO_8859_1);
             char w0 = w.charAt(0);
             if (w0 == '-' || w0 == '+' || w0 == '.' || Character.isDigit(w0)) {
                 try {
@@ -326,6 +473,74 @@ public final class PdfStampFix {
                 changed.put(copy.num, copy);
             }
         }
+    }
+
+    /** Round corners, and round ends (square for a highlighter), set first thing in our appearance [fo]. */
+    private static void style(Parser p, byte[] pdf, Indirect fo, TreeMap<Integer, Indirect> changed, HashSet<Integer> done) {
+        if (!done.add(-2_000_000_000 + fo.num)) return;
+        Indirect cur = changed.containsKey(fo.num) ? changed.get(fo.num) : fo;
+        byte[] c = content(p, pdf, cur);
+        if (c == null) return;
+        String head = new String(c, 0, Math.min(c.length, 16), StandardCharsets.ISO_8859_1);
+        if (head.startsWith(STYLE)) return;
+        if (!strokes(c)) return;
+        int cap = translucent(p, (Dict) cur.value) ? 2 : 1;
+        byte[] pre = (STYLE + cap + " J\n").getBytes(StandardCharsets.ISO_8859_1);
+        byte[] all = new byte[pre.length + c.length];
+        System.arraycopy(pre, 0, all, 0, pre.length);
+        System.arraycopy(c, 0, all, pre.length, c.length);
+        Indirect copy = new Indirect(fo.num, fo.gen);
+        Dict cd = new Dict();
+        cd.map.putAll(((Dict) cur.value).map);
+        cd.map.remove("/Length");
+        cd.map.remove("/DecodeParms");
+        cd.map.put("/Filter", new Name("/FlateDecode"));
+        copy.value = cd;
+        copy.stream = deflate(all);
+        copy.hasStream = true;
+        changed.put(copy.num, copy);
+    }
+
+    /** How our style starts an appearance: line join round, then the line cap. */
+    private static final String STYLE = "1 j ";
+
+    /** The content strokes a path somewhere (S, s, B, b and their even-odd forms). */
+    private static boolean strokes(byte[] c) {
+        for (int i = 0; i < c.length; i++) {
+            int ch = c[i];
+            if (ch != 'S' && ch != 's' && ch != 'B' && ch != 'b') continue;
+            boolean before = i == 0 || Parser.ws(c[i - 1] & 0xFF);
+            int j = i + 1;
+            if (j < c.length && c[j] == '*' && ch != 'S' && ch != 's') j++;
+            boolean after = j >= c.length || Parser.ws(c[j] & 0xFF);
+            if (before && after) return true;
+        }
+        return false;
+    }
+
+    /** A graphics state of [form]'s own is translucent (a highlighter). */
+    private static boolean translucent(Parser p, Dict form) {
+        Dict res = PdfRotate.dict(p, form.map.get("/Resources"));
+        Dict states = res == null ? null : PdfRotate.dict(p, res.map.get("/ExtGState"));
+        if (states == null) return false;
+        for (Obj v : states.map.values()) {
+            Dict gs = PdfRotate.dict(p, v);
+            if (gs == null) continue;
+            double ca = alpha(p, gs.map.get("/CA"));
+            if (ca > 0 && ca < TRANSLUCENT) return true;
+        }
+        return false;
+    }
+
+    private static byte[] deflate(byte[] in) {
+        java.util.zip.Deflater d = new java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION);
+        d.setInput(in);
+        d.finish();
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(Math.max(64, in.length / 3));
+        byte[] buf = new byte[65536];
+        while (!d.finished()) bo.write(buf, 0, d.deflate(buf));
+        d.end();
+        return bo.toByteArray();
     }
 
     private static void put(TreeMap<Integer, Indirect> changed, Ref r, Obj value) {
