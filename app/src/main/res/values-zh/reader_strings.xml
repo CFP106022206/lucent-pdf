@@ -206,5 +206,4 @@
     <string name="restore_body">文件会回到 %1$s 在这里第一次修改之前的样子。之后加的标注和页面修改都会丢失。</string>
     <string name="restore">恢复</string>
     <string name="restore_failed">恢复失败：%1$s</string>
-    <string name="recovered_edits">已找回上次还没写回文件的修改</string>
 </resources>

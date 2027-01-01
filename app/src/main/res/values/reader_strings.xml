@@ -226,5 +226,4 @@
     <string name="restore_body">The file goes back to how it was before it was first changed here on %1$s. Markup and page edits made since then are lost.</string>
     <string name="restore">Restore</string>
     <string name="restore_failed">Couldn\'t restore: %1$s</string>
-    <string name="recovered_edits">Recovered changes not yet written into the file last time</string>
 </resources>

@@ -440,6 +440,9 @@ fun GlassIconButton(
     }
 }
 
+/** How much of the theme colour a tinted button shows (the rest is what is behind): every ✓ in the theme colour. */
+const val TintAlpha = 0.62f
+
 /**
  * [GlassIconButton] in tinted glass: the theme colour fills it (still bending what is behind at
  * the rim), the icon white. iOS's 完成 button. [appear]: 0..1 as it comes in (it grows and fades in).
@@ -463,7 +466,7 @@ fun GlassTintButton(
     )
     val glow = remember { GlassGlow() }
     androidx.compose.runtime.LaunchedEffect(pressed) { glow.follow(pressed) }
-    val tint = accentColor(style.dark).copy(alpha = 0.86f)
+    val tint = accentColor(style.dark).copy(alpha = TintAlpha)
     // its own glass always: it has nothing to morph from (see LocalBareGlass)
     androidx.compose.runtime.CompositionLocalProvider(LocalBareGlass provides false) {
         Box(

@@ -84,9 +84,6 @@ class PdfDoc private constructor(
         private set
     @Volatile private var waiting = copyFile != null
 
-    /** Opened from a copy that was never written back (the app was closed first): see [WorkCopy]. */
-    val recovered = copyFile != null
-
     /**
      * Per page {rotate, x0, y0} (see [PdfRotate.pageGeometry]) of the file the renderer reads; read
      * the first time markup is written or taken out, again after the file changes.
@@ -237,7 +234,9 @@ class PdfDoc private constructor(
     suspend fun renderFull(index: Int, width: Int, height: Int, withInk: Boolean = false, dark: Boolean = false): Bitmap = withPage(index) { page ->
         var bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         bmp.eraseColor(Color.WHITE)
-        val params = paramsFor(index, page)
+        // a picture of the page (thumbnails, 管理页面): the stamps looked at now, not later, or our
+        // markup would be drawn by the renderer and go through the dark filter with the page
+        val params = paramsFor(index, page, now = withInk)
         page.render(bmp, null, null, params)
         val darkOfItself = mostlyDark(bmp)
         darkPages[index] = darkOfItself
@@ -283,11 +282,11 @@ class PdfDoc private constructor(
     val drawnByUs = java.util.concurrent.ConcurrentHashMap<Int, Pair<Int, List<InkStroke>>>()
 
     @SuppressLint("NewApi")
-    private fun paramsFor(index: Int, page: PdfRenderer.Page): RenderParams {
+    private fun paramsFor(index: Int, page: PdfRenderer.Page, now: Boolean = false): RenderParams {
         val gen = editGen
         val known = drawnByUs[index]
         val list = if (known != null && known.first == gen) known.second else {
-            if (!stampsKnown) {
+            if (!stampsKnown && !now) {
                 // not known yet whether its stamps may be read: as it is for now (see checkStampsLater)
                 shownUnknown = true
                 checkStampsLater()

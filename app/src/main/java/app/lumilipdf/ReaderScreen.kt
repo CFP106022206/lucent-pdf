@@ -1078,8 +1078,6 @@ private fun Reader(
         }
     }
 
-    // saved into a copy last time and never written into the file: said once, it goes in when the file is left
-    LaunchedEffect(doc) { if (doc.recovered) toast(context.getString(R.string.recovered_edits)) }
 
     // ---- top bar: markup on/off morphs it like the search bar does (EdgeMorph): the title's glass
     // becomes [undo redo], ⋯ stays ⋯ (✓ grows in beside it) and back, edge by edge; the old content fades out,

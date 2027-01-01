@@ -71,7 +71,8 @@ object Thumbs {
         runCatching {
             val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return@runCatching null
             val key = MessageDigest.getInstance("SHA-1")
-                .digest("$uri|${pfd.statSize}|ink${if (dark) "|dark" else ""}".toByteArray())
+                // ink2: dark ones made before the stamps were looked at first had the markup turned dark too
+                .digest("$uri|${pfd.statSize}|ink2${if (dark) "|dark" else ""}".toByteArray())
                 .joinToString("") { "%02x".format(it) }
             mem.get(key)?.let { pfd.close(); return@runCatching it }
             val dir = File(context.cacheDir, "thumbs").apply { mkdirs() }
