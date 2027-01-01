@@ -767,6 +767,7 @@ private fun Reader(
             saveFails = 0
             true
         } catch (e: SecurityException) {
+            android.util.Log.w("LumiliPDF", "save markup: no access", e)
             if (interactive) requestWrite()
             false
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -803,6 +804,7 @@ private fun Reader(
             saveFails = 0
             true
         } catch (e: SecurityException) {
+            android.util.Log.w("LumiliPDF", "write back: no access", e)
             if (interactive) requestWrite()
             false
         } catch (e: kotlinx.coroutines.CancellationException) {

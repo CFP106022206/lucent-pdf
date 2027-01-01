@@ -202,7 +202,8 @@ fun PdfViewer(
                     // Old bitmap stays up until the new one is ready: no flash after a save.
                     cache[i] = bmp.asImageBitmap()
                     cacheGen[i] = gen
-                    ink?.pruneSaved(i, gen)
+                    // (a page not shown shows nothing to wait for)
+                    ink?.pruneSaved { p -> if (cache[p] == null) Int.MAX_VALUE else cacheGen[p] ?: 0 }
                     evict(cache, range)
                     currentCoroutineContext().ensureActive()
                 }

@@ -1339,10 +1339,18 @@ class InkSession {
         sync()
     }
 
-    /** Drop saved strokes once the page bitmap shows them (generation [gen] rendered for [page]). */
-    fun pruneSaved(page: Int, gen: Int) {
-        if (strokes.none { it.page == page && it.savedGen in 1..gen }) return
-        strokes.removeAll { it.page == page && it.savedGen in 1..gen }
+    /**
+     * Drop saved strokes once the page bitmaps show them ([shown]: the generation a page is shown
+     * rendered at). A mark reaching onto another page goes only when that page shows its copy too:
+     * its own page may be drawn first, and the part over there would go missing for a moment.
+     */
+    fun pruneSaved(shown: (Int) -> Int) {
+        val gone = strokes.filter { st ->
+            st.savedGen != 0 && shown(st.page) >= st.savedGen && reach(st).all { shown(it) >= st.savedGen }
+        }
+        if (gone.isEmpty()) return
+        val set = gone.toHashSet()
+        strokes.removeAll { it in set }
     }
 }
 
