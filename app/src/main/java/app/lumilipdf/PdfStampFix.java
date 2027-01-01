@@ -363,7 +363,7 @@ public final class PdfStampFix {
         return data != null && hasMark(data) ? fo : null;
     }
 
-    private static byte[] content(Parser p, byte[] pdf, Indirect io) {
+    static byte[] content(Parser p, byte[] pdf, Indirect io) {
         byte[] raw = io.stream;
         if (raw == null) {
             if (io.streamStart < 0 || io.streamEnd > pdf.length) return null;

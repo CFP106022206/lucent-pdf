@@ -202,10 +202,10 @@ public final class PdfRotate {
     }
 
     /**
-     * Per page: 0 no stamp annotation, 1 stamps, 2 a stamp that draws text (its appearance, or a
-     * form in it, has fonts). The platform's annotation reader takes the whole app down on such a
-     * stamp (a native JNI abort, which nothing can catch), so those pages are never handed to it.
-     * Null when the page tree cannot be read.
+     * Per page: 0 no stamp annotation, 1 stamps, 2 a stamp the platform's annotation reader cannot
+     * hand over ([platformReads]: text, curves, forms and more). It takes the whole app down on
+     * such a stamp (a native JNI abort, which nothing can catch), so those pages are never handed
+     * to it. Null when the page tree cannot be read.
      */
     public static int[] stampKinds(byte[] pdf) {
         try {
@@ -219,7 +219,8 @@ public final class PdfRotate {
             List<Dict> pages = new ArrayList<>();
             pageDicts(p, catalog.map.get("/Pages"), pages, new HashSet<>());
             int[] r = new int[pages.size()];
-            for (int k = 0; k < r.length; k++) r[k] = stampKind(p, pages.get(k));
+            boolean enc = p.trailer.map.containsKey("/Encrypt");
+            for (int k = 0; k < r.length; k++) r[k] = stampKind(p, pdf, pages.get(k), enc);
             return r;
         } catch (Exception e) {
             return null;
@@ -241,7 +242,7 @@ public final class PdfRotate {
         }
     }
 
-    private static int stampKind(Parser p, Dict page) {
+    private static int stampKind(Parser p, byte[] pdf, Dict page, boolean encrypted) {
         Obj a = resolve(p, page.map.get("/Annots"));
         if (!(a instanceof Arr)) return 0;
         int kind = 0;
@@ -252,7 +253,9 @@ public final class PdfRotate {
             if (!(st instanceof Name) || !((Name) st).raw.equals("/Stamp")) continue;
             kind = 1;
             Dict ap = dict(p, ad.map.get("/AP"));
-            if (ap != null && drawsText(p, ap.map.get("/N"), 0)) return 2;
+            if (ap == null) continue;
+            // an encrypted file's streams cannot be read here: its fonts decide, as before
+            if (encrypted ? drawsText(p, ap.map.get("/N"), 0) : !platformReads(p, pdf, ap.map.get("/N"), 0)) return 2;
         }
         return kind;
     }
@@ -275,6 +278,111 @@ public final class PdfRotate {
         if (fonts != null && !fonts.map.isEmpty()) return true;
         Dict xo = dict(p, res.map.get("/XObject"));
         if (xo != null) for (Obj x : xo.map.values()) if (drawsText(p, x, depth + 1)) return true;
+        return false;
+    }
+
+    /**
+     * [o] (an appearance form, or a dictionary of appearance states) draws only what the
+     * platform's annotation reader can hand over (Android 16 pdfClient, StampAnnotation): paths of
+     * straight lines, and RGB pictures. Anything else (text, curves, forms inside it, shadings,
+     * inline or grey pictures) it hands over as nothing, and then aborts on it (ToJavaStampAnnotation
+     * adds the null). Content that cannot be read here counts as not readable.
+     */
+    private static boolean platformReads(Parser p, byte[] pdf, Obj o, int depth) {
+        if (o == null) return true;
+        if (depth > 4) return false;
+        Obj v = resolve(p, o);
+        if (!(v instanceof Dict)) return true;
+        Dict d = (Dict) v;
+        Indirect io = o instanceof Ref ? p.objects.get(((Ref) o).n) : null;
+        if (io == null || !io.hasStream) {
+            // appearance states (/On, /Off …): each is a form
+            for (Obj s : d.map.values()) if (s instanceof Ref && !platformReads(p, pdf, s, depth + 1)) return false;
+            return true;
+        }
+        byte[] c = PdfStampFix.content(p, pdf, io);
+        if (c == null) return false;
+        return readableOps(p, c, dict(p, d.map.get("/Resources")));
+    }
+
+    /** The content [c] uses only operators [platformReads] allows (pictures looked up in [res]). */
+    private static boolean readableOps(Parser p, byte[] c, Dict res) {
+        int i = 0, n = c.length;
+        String name = null;
+        while (i < n) {
+            int b = c[i] & 0xFF;
+            if (b == 0 || b == 9 || b == 10 || b == 12 || b == 13 || b == 32) { i++; continue; }
+            if (b == '%') { while (i < n && c[i] != '\n' && c[i] != '\r') i++; continue; }
+            if (b == '(') {
+                int level = 0;
+                while (i < n) {
+                    int x = c[i++];
+                    if (x == '\\') i++;
+                    else if (x == '(') level++;
+                    else if (x == ')' && --level == 0) break;
+                }
+                continue;
+            }
+            if (b == '<') {
+                if (i + 1 < n && c[i + 1] == '<') { i += 2; continue; }
+                while (i < n && c[i] != '>') i++;
+                i++;
+                continue;
+            }
+            if (b == '>' || b == '[' || b == ']' || b == '{' || b == '}' || b == ')') { i++; continue; }
+            int start = i;
+            if (b == '/') i++;
+            while (i < n) {
+                int x = c[i] & 0xFF;
+                if (x == 0 || x == 9 || x == 10 || x == 12 || x == 13 || x == 32 || x == '(' || x == ')' || x == '<' || x == '>'
+                    || x == '[' || x == ']' || x == '{' || x == '}' || x == '/' || x == '%') break;
+                i++;
+            }
+            String w = new String(c, start, i - start, StandardCharsets.ISO_8859_1);
+            if (w.isEmpty()) { i++; continue; }
+            if (w.charAt(0) == '/') { name = w; continue; }
+            char f = w.charAt(0);
+            if ((f >= '0' && f <= '9') || f == '-' || f == '+' || f == '.') continue;
+            switch (w) {
+                case "BT": case "Tj": case "TJ": case "'": case "\"":
+                case "c": case "v": case "y": case "sh": case "BI": case "ID": case "EI":
+                    return false;
+                case "Do": {
+                    Dict xo = res == null ? null : dict(p, res.map.get("/XObject"));
+                    Dict img = xo == null || name == null ? null : dict(p, xo.map.get(name));
+                    if (img == null || !rgbPicture(p, img)) return false;
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+        return true;
+    }
+
+    /** [d] is a picture the platform hands over: 8-bit RGB (with a soft mask or not), no stencil mask. */
+    private static boolean rgbPicture(Parser p, Dict d) {
+        Obj st = resolve(p, d.map.get("/Subtype"));
+        if (!(st instanceof Name) || !((Name) st).raw.equals("/Image")) return false;
+        Obj im = resolve(p, d.map.get("/ImageMask"));
+        if (im instanceof PdfEncryptor.Kw && ((PdfEncryptor.Kw) im).raw.equals("true")) return false;
+        Obj bpc = resolve(p, d.map.get("/BitsPerComponent"));
+        Obj f = resolve(p, d.map.get("/Filter"));
+        boolean jpeg = f instanceof Name && ((Name) f).raw.equals("/DCTDecode");
+        if (!jpeg && !(bpc instanceof Num && ((Num) bpc).raw.equals("8"))) return false;
+        Obj cs = resolve(p, d.map.get("/ColorSpace"));
+        if (cs instanceof Name) return ((Name) cs).raw.equals("/DeviceRGB");
+        if (cs instanceof Arr && ((Arr) cs).items.size() >= 2) {
+            Obj kind = resolve(p, ((Arr) cs).items.get(0));
+            if (!(kind instanceof Name)) return false;
+            String k = ((Name) kind).raw;
+            if (k.equals("/CalRGB")) return true;
+            if (k.equals("/ICCBased")) {
+                Dict icc = dict(p, ((Arr) cs).items.get(1));
+                Obj nn = icc == null ? null : resolve(p, icc.map.get("/N"));
+                return nn instanceof Num && ((Num) nn).raw.equals("3");
+            }
+        }
         return false;
     }
 
