@@ -289,6 +289,19 @@ internal fun Modifier.popIn(p: () -> Float, origin: TransformOrigin) = graphicsL
     transformOrigin = origin
 }
 
+/**
+ * [popIn] for a glass panel's own layer (glassPanel's layer block): the glass and what is on it
+ * come and go together (with [popIn] after the panel only the contents fade, and the glass stays
+ * whole until the overlay is gone).
+ */
+internal fun popInLayer(p: () -> Float, origin: TransformOrigin): androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = {
+    val v = p()
+    alpha = v.coerceIn(0f, 1f)
+    scaleX = 0.88f + 0.12f * v
+    scaleY = 0.88f + 0.12f * v
+    transformOrigin = origin
+}
+
 internal fun Modifier.eatTaps() = pointerInput(Unit) { detectTapGestures { } }
 
 @Composable
@@ -362,8 +375,7 @@ fun TextDialog(
     Column(
         modifier
             .width(320.dp)
-            .glassPanel(backdrop, style, { panelShape(28.dp) }, export = under)
-            .popIn(p, TransformOrigin(0.5f, 0.5f))
+            .glassPanel(backdrop, style, { panelShape(28.dp) }, export = under, layer = popInLayer(p, TransformOrigin(0.5f, 0.5f)))
             .eatTaps()
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),

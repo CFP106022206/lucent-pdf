@@ -361,7 +361,11 @@ internal fun PageBoard(
                         modifier = drag.track(key)
                             .then(
                                 if (heldId == id) Modifier.zIndex(1f).graphicsLayer {
-                                    val sc = 1f + (liftScale(size.width, size.height, this.density) - 1f) * heldGrow.value
+                                    // full size from the first frame its menu is up (heldGrow only gets
+                                    // there a frame later: the card would drop back to its own size
+                                    // for a frame, between the press's swell and the lift)
+                                    val grow = if (menuFor == id) 1f else heldGrow.value
+                                    val sc = 1f + (liftScale(size.width, size.height, this.density) - 1f) * grow
                                     scaleX = sc
                                     scaleY = sc
                                 }

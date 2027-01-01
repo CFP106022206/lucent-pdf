@@ -64,8 +64,7 @@ fun PasswordDialog(
     Column(
         modifier
             .width(320.dp)
-            .glassPanel(backdrop, style, panelShape(28.dp))
-            .popIn(p, TransformOrigin(0.5f, 0.5f))
+            .glassPanel(backdrop, style, panelShape(28.dp), popInLayer(p, TransformOrigin(0.5f, 0.5f)))
             .eatTaps()
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -147,8 +146,7 @@ fun SaveCopyDialog(
     Column(
         modifier
             .width(320.dp)
-            .glassPanel(backdrop, style, panelShape(28.dp))
-            .popIn(p, TransformOrigin(0.5f, 0.5f))
+            .glassPanel(backdrop, style, panelShape(28.dp), popInLayer(p, TransformOrigin(0.5f, 0.5f)))
             .eatTaps()
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
