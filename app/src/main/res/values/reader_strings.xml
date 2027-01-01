@@ -226,4 +226,7 @@
     <string name="restore_body">The file goes back to how it was before it was first changed here on %1$s. Markup and page edits made since then are lost.</string>
     <string name="restore">Restore</string>
     <string name="restore_failed">Couldn\'t restore: %1$s</string>
+    <string name="flatten_markup">Flatten Markup</string>
+    <string name="flatten_on">Shows in any reader and when printed; it can\'t be edited or moved anymore.</string>
+    <string name="flatten_off">Markup stays markup that other apps can edit.</string>
 </resources>

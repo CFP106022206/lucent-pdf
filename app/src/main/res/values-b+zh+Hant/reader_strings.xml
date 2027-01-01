@@ -206,4 +206,7 @@
     <string name="restore_body">檔案會回到 %1$s 在這裡第一次修改之前的樣子。之後加的標示和頁面修改都會遺失。</string>
     <string name="restore">恢復</string>
     <string name="restore_failed">恢復失敗：%1$s</string>
+    <string name="flatten_markup">把標示固定到頁面</string>
+    <string name="flatten_on">任何閱讀器和列印都看得到，但不能再編輯或移動</string>
+    <string name="flatten_off">標示仍是標示，其他軟體可以編輯</string>
 </resources>

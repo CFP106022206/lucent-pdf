@@ -404,16 +404,17 @@ class PdfDoc private constructor(
      * Writes a copy of the document to [out]: as it is (still encrypted, if it was), or, with
      * [unlock], without encryption and permission flags. With [dark], 深色背景 goes into the copy
      * ([PdfDark]); an encrypted document is then unlocked for it and, if it has an open password,
-     * encrypted again with that password (AES-256, all permissions).
+     * encrypted again with that password (AES-256, all permissions). With [flat], the annotations
+     * are painted into the pages ([PdfFlatten], 把标注固定到页面), the same way.
      */
-    suspend fun writeCopy(context: Context, out: ParcelFileDescriptor, unlock: Boolean, dark: Boolean) = withContext(dispatcher) {
+    suspend fun writeCopy(context: Context, out: ParcelFileDescriptor, unlock: Boolean, dark: Boolean, flat: Boolean = false) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
-        if (!dark && (!pagesEdited || (encrypted && !unlock))) {
+        if (!dark && !flat && (!pagesEdited || (encrypted && !unlock))) {
             renderer.write(out, unlock)
             return@withContext
         }
         val tmp = cacheFile(context, "copy")
-        if (!dark) {
+        if (!dark && !flat) {
             try {
                 writeTo(tmp, unlock)
                 java.io.FileOutputStream(out.fileDescriptor).use { o -> tmp.inputStream().use { it.copyTo(o, 1 shl 16) } }
@@ -426,8 +427,16 @@ class PdfDoc private constructor(
             writeTo(tmp, unlock = true)
             val plain = tmp.readBytes()
             tmp.delete()
-            val already = BooleanArray(pageCount) { isDarkPageNow(it) }
-            val tail = PdfDark.darkUpdate(plain, already)
+            // dark first: the annotations painted in after it keep their colours, as in the viewer
+            var tail = ByteArray(0)
+            if (dark) {
+                val already = BooleanArray(pageCount) { isDarkPageNow(it) }
+                tail = PdfDark.darkUpdate(plain, already)
+            }
+            if (flat) {
+                val before = if (tail.isEmpty()) plain else plain + tail
+                tail += PdfFlatten.flattenUpdate(before)
+            }
             java.io.FileOutputStream(out.fileDescriptor).buffered().use { o ->
                 val pw = password
                 if (encrypted && !unlock && !pw.isNullOrEmpty()) {

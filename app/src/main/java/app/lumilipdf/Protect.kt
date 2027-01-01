@@ -44,10 +44,12 @@ fun PasswordDialog(
     modifier: Modifier,
     /** 深色背景 is on: offer to keep it in the copy. */
     darkOption: Boolean,
-    onConfirm: (String, Boolean) -> Unit,
+    /** The password, 保留深色背景, 把标注固定到页面. */
+    onConfirm: (String, Boolean, Boolean) -> Unit,
     onCancel: () -> Unit,
 ) {
     var keepDark by remember { mutableStateOf(true) }
+    var flat by remember { mutableStateOf(false) }
     var pw by remember { mutableStateOf("") }
     var again by remember { mutableStateOf("") }
     var tried by remember { mutableStateOf(false) }
@@ -58,7 +60,7 @@ fun PasswordDialog(
     val ok = pw.isNotEmpty() && pw == again
     fun submit() {
         tried = true
-        if (ok) onConfirm(pw, darkOption && keepDark)
+        if (ok) onConfirm(pw, darkOption && keepDark, flat)
     }
 
     Column(
@@ -109,6 +111,7 @@ fun PasswordDialog(
         }
         Txt(note, if (mismatch || (tried && pw.isEmpty())) Color(0xFFFF453A) else style.secondary, size = 13.sp)
         if (darkOption) KeepDarkRow(style, keepDark) { keepDark = it }
+        FlattenRow(style, flat) { flat = it }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DialogButton(stringResource(R.string.cancel), style.content, style.separator, Modifier.weight(1f), onCancel)
             DialogButton(stringResource(R.string.save_as), Color.White, if (ok) accentColor(style.dark) else accentColor(style.dark).copy(alpha = 0.4f), Modifier.weight(1f)) { submit() }
@@ -118,19 +121,28 @@ fun PasswordDialog(
 
 /** The 「保留深色背景」 switch of the save dialogs, with what it means. */
 @Composable
-fun KeepDarkRow(style: GlassStyle, on: Boolean, onChange: (Boolean) -> Unit) {
+fun KeepDarkRow(style: GlassStyle, on: Boolean, onChange: (Boolean) -> Unit) =
+    SwitchRow(style, stringResource(R.string.keep_dark), stringResource(if (on) R.string.keep_dark_on else R.string.keep_dark_off), on, onChange)
+
+/** The 「把标注固定到页面」 switch of the save dialogs (off unless turned on; see PdfFlatten). */
+@Composable
+fun FlattenRow(style: GlassStyle, on: Boolean, onChange: (Boolean) -> Unit) =
+    SwitchRow(style, stringResource(R.string.flatten_markup), stringResource(if (on) R.string.flatten_on else R.string.flatten_off), on, onChange)
+
+@Composable
+private fun SwitchRow(style: GlassStyle, title: String, sub: String, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Txt(stringResource(R.string.keep_dark), style.content, size = 16.sp)
-            Txt(stringResource(if (on) R.string.keep_dark_on else R.string.keep_dark_off), style.secondary, size = 13.sp)
+            Txt(title, style.content, size = 16.sp)
+            Txt(sub, style.secondary, size = 13.sp)
         }
         GlassSwitch(on, onChange, style.dark, Modifier.padding(start = 10.dp), surface = style.well)
     }
 }
 
 /**
- * Asked before a copy is saved while 深色背景 is on: keep it in the copy (the default) or not.
- * [title] names the kind of copy.
+ * Asked before a copy is saved: 把标注固定到页面 (off by default) and, while 深色背景 is on
+ * ([darkOption]), whether to keep it in the copy (on by default). [title] names the kind of copy.
  */
 @Composable
 fun SaveCopyDialog(
@@ -139,10 +151,13 @@ fun SaveCopyDialog(
     title: String,
     p: () -> Float,
     modifier: Modifier,
-    onConfirm: (Boolean) -> Unit,
+    darkOption: Boolean,
+    /** 保留深色背景, 把标注固定到页面. */
+    onConfirm: (Boolean, Boolean) -> Unit,
     onCancel: () -> Unit,
 ) {
     var keepDark by remember { mutableStateOf(true) }
+    var flat by remember { mutableStateOf(false) }
     Column(
         modifier
             .width(320.dp)
@@ -152,19 +167,16 @@ fun SaveCopyDialog(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Txt(title, style.content, size = 17.sp, weight = FontWeight.SemiBold)
-        KeepDarkRow(style, keepDark) { keepDark = it }
+        if (darkOption) KeepDarkRow(style, keepDark) { keepDark = it }
+        FlattenRow(style, flat) { flat = it }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DialogButton(stringResource(R.string.cancel), style.content, style.separator, Modifier.weight(1f), onCancel)
-            DialogButton(stringResource(R.string.save_as), Color.White, accentColor(style.dark), Modifier.weight(1f)) { onConfirm(keepDark) }
+            DialogButton(stringResource(R.string.save_as), Color.White, accentColor(style.dark), Modifier.weight(1f)) { onConfirm(darkOption && keepDark, flat) }
         }
     }
 }
 
-/**
- * Asked before saving into the file when it was changed elsewhere after it was opened (another
- * app, another window): write over those changes, or keep ours in a new file. Tapping outside
- * leaves it unsaved for now.
- */
+/** 恢复原版: asked first (what was done since is lost); [time] is when the backup was made. */
 @Composable
 fun RestoreDialog(
     backdrop: LayerBackdrop,
@@ -192,6 +204,11 @@ fun RestoreDialog(
     }
 }
 
+/**
+ * Asked before saving into the file when it was changed elsewhere after it was opened (another
+ * app, another window): write over those changes, or keep ours in a new file. Tapping outside
+ * leaves it unsaved for now.
+ */
 @Composable
 fun FileChangedDialog(
     backdrop: LayerBackdrop,

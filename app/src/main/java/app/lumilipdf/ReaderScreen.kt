@@ -318,6 +318,8 @@ private fun Reader(
     var protectPw by remember { mutableStateOf("") }
     /** The copy being saved gets 深色背景 written in. */
     var copyDark by remember { mutableStateOf(false) }
+    /** 把标注固定到页面 for the copy being saved (asked each time, off unless turned on). */
+    var copyFlat by remember { mutableStateOf(false) }
     /** The 「保留深色背景」 question is open, for this kind of copy. */
     var copyAsk by remember { mutableStateOf<CopyKind?>(null) }
     var copyAsked by remember { mutableStateOf(CopyKind.Plain) }
@@ -528,7 +530,7 @@ private fun Reader(
             val ok = runCatching {
                 val out = withContext(Dispatchers.IO) { context.contentResolver.openFileDescriptor(dest, "wt") }
                     ?: error("can't write the file")
-                out.use { doc.writeCopy(context, it, unlock = true, dark = copyDark) }
+                out.use { doc.writeCopy(context, it, unlock = true, dark = copyDark, flat = copyFlat) }
             }.onFailure { android.util.Log.w("LumiliPDF", "save unlocked", it) }.isSuccess
             Toast.makeText(context, context.getString(if (ok) R.string.saved_unlocked else R.string.save_failed), Toast.LENGTH_SHORT).show()
         }
@@ -542,7 +544,7 @@ private fun Reader(
             val ok = runCatching {
                 val out = withContext(Dispatchers.IO) { context.contentResolver.openFileDescriptor(dest, "wt") }
                     ?: error("can't write the file")
-                out.use { doc.writeCopy(context, it, unlock = false, dark = copyDark) }
+                out.use { doc.writeCopy(context, it, unlock = false, dark = copyDark, flat = copyFlat) }
             }.onFailure { android.util.Log.w("LumiliPDF", "save copy", it) }.isSuccess
             if (!ok) runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, dest) }
             Toast.makeText(context, context.getString(if (ok) R.string.saved_copy else R.string.save_failed), Toast.LENGTH_SHORT).show()
@@ -564,11 +566,14 @@ private fun Reader(
                 )
                 plain.use { doc.writeUnlocked(context, it) }
                 val keepDark = copyDark
+                val flat = copyFlat
                 val already = if (keepDark) doc.darkOfThemselves() else null
                 withContext(Dispatchers.Default) {
                     var bytes = tmp.readBytes()
                     tmp.delete()
                     if (keepDark) bytes = PdfDark.dark(bytes, already)
+                    // after the dark: the annotations painted in keep their colours
+                    if (flat) bytes = PdfFlatten.flatten(bytes)
                     val out = context.contentResolver.openOutputStream(dest, "wt") ?: error("can't write the file")
                     out.buffered().use { PdfEncryptor.encrypt(bytes, pw, it) }
                 }
@@ -693,7 +698,7 @@ private fun Reader(
     fun darkSuffix() = if (copyDark) context.getString(R.string.dark_file_suffix) else ""
 
     /** Saves a copy of [kind]; while 深色背景 is on, asks first whether to keep it in the copy. */
-    fun saveCopy(kind: CopyKind, ask: Boolean = dark) {
+    fun saveCopy(kind: CopyKind, ask: Boolean = true) {
         if (ask) {
             copyAsk = kind
             copyAsked = kind
@@ -1901,10 +1906,11 @@ private fun Reader(
                     .align(Alignment.Center)
                     .windowInsetsPadding(WindowInsets.ime),
                 darkOption = dark,
-                onConfirm = { pw, keepDark ->
+                onConfirm = { pw, keepDark, flat ->
                     protectOpen = false
                     protectPw = pw
                     copyDark = keepDark
+                    copyFlat = flat
                     protectSaver.launch(baseName + context.getString(R.string.protected_file_suffix) + darkSuffix() + ".pdf")
                 },
                 onCancel = { protectOpen = false },
@@ -1932,9 +1938,11 @@ private fun Reader(
                 stringResource(if (kind == CopyKind.Unlocked) R.string.save_unlocked_menu else R.string.reader_save_copy),
                 p,
                 Modifier.align(Alignment.Center),
-                onConfirm = { keep ->
+                darkOption = dark,
+                onConfirm = { keep, flat ->
                     copyAsk = null
                     copyDark = keep
+                    copyFlat = flat
                     saveCopy(kind, ask = false)
                 },
                 onCancel = { copyAsk = null },
