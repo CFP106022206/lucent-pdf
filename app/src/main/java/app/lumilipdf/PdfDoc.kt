@@ -948,7 +948,6 @@ class PdfDoc private constructor(
             val q = photoQuad(o, place, h) ?: return null
             val img = runCatching { wholePhoto(index, page, q, place) }
                 .onFailure { android.util.Log.w("LumiliPDF", "whole photo p$index", it) }.getOrNull() ?: argb(o.bitmap)
-            android.util.Log.i("LumiliPDF", "photo read p$index ${img.width}x${img.height} clear=${clearOf(img)} q=${q.joinToString(",") { "%.1f".format(it) }}")
             return listOf(InkStroke(index, InkTool.Pen, 0, 0f, q, smooth = false, image = img))
         }
         if (objs.any { it !is PdfPagePathObject }) return null
@@ -1011,28 +1010,28 @@ class PdfDoc private constructor(
 
     private fun sameQuad(a: FloatArray, b: FloatArray) = a.size >= 8 && b.size >= 8 && (0 until 8).all { kotlin.math.abs(a[it] - b[it]) < 0.5f }
 
+    /**
+     * [a] is [b] moved a little, all corners alike: the platform turns its page height into whole
+     * points (594.96 → 594) where the file has the real one, so a photo read through it sits up to
+     * a point off from the same photo read from the file.
+     */
+    private fun shiftedQuad(a: FloatArray, b: FloatArray): Boolean {
+        if (a.size < 8 || b.size < 8) return false
+        val dx = a[0] - b[0]; val dy = a[1] - b[1]
+        if (kotlin.math.abs(dx) > 1.5f || kotlin.math.abs(dy) > 1.5f) return false
+        return (0 until 4).all { k -> kotlin.math.abs(a[k * 2] - b[k * 2] - dx) < 0.5f && kotlin.math.abs(a[k * 2 + 1] - b[k * 2 + 1] - dy) < 0.5f }
+    }
+
     /** The whole picture of the photo with corners [q] on page [index]; null when the platform's is all of it. */
     @SuppressLint("NewApi")
     private fun wholePhoto(index: Int, page: PdfRenderer.Page, q: FloatArray, place: Placement): Bitmap? {
-        photoBook[index]?.let { l -> synchronized(l) { l.firstOrNull { sameQuad(it.first, q) }?.second } }?.let {
-            android.util.Log.i("LumiliPDF", "photo p$index from book"); return it
-        }
-        android.util.Log.i("LumiliPDF", "photo p$index not in book: " + photoBook[index].orEmpty().joinToString(" | ") { e -> e.first.joinToString(",") { "%.1f".format(it) } })
+        photoBook[index]?.let { l -> synchronized(l) { l.firstOrNull { sameQuad(it.first, q) }?.second } }?.let { return it }
         // all on the page: nothing cut off
         val w = page.width + 0.5f; val h = page.height + 0.5f
-        if ((0 until 4).all { k -> q[k * 2] in -0.5f..w && q[k * 2 + 1] in -0.5f..h }) {
-            android.util.Log.i("LumiliPDF", "photo p$index on page: platform's"); return null
-        }
-        val bytes = fileBytes()
-        runCatching {
-            val dir = appContext.getExternalFilesDir(null)
-            java.io.File(dir, "debug-p$index.pdf").writeBytes(bytes)
-            android.util.Log.i("LumiliPDF", "photo p$index bytes=${bytes.size} work=${workFile?.path} uri=$fileUri")
-        }
-        val found = PdfStampFix.photos(bytes, index)
-        android.util.Log.i("LumiliPDF", "photo p$index q=${q.joinToString(",") { "%.1f".format(it) }} file=${found.size} " +
-            found.joinToString(" ") { ph -> ph.m.joinToString(",") { "%.1f".format(it) } })
-        for (ph in found) {
+        if ((0 until 4).all { k -> q[k * 2] in -0.5f..w && q[k * 2 + 1] in -0.5f..h }) return null
+        var best: PdfStampFix.Photo? = null
+        var bestErr = Float.MAX_VALUE
+        for (ph in PdfStampFix.photos(fileBytes(), index)) {
             val m = ph.m
             val user = floatArrayOf(m[2] + m[4], m[3] + m[5], m[0] + m[2] + m[4], m[1] + m[3] + m[5], m[0] + m[4], m[1] + m[5], m[4], m[5])
             val d = FloatArray(8)
@@ -1040,22 +1039,15 @@ class PdfDoc private constructor(
                 val p = place.fromUser(user[k * 2], user[k * 2 + 1])
                 d[k * 2] = p[0]; d[k * 2 + 1] = p[1]
             }
-            android.util.Log.i("LumiliPDF", "photo p$index cand d=${d.joinToString(",") { "%.2f".format(it) }} q=${q.joinToString(",") { "%.2f".format(it) }} same=${sameQuad(d, q)} argbClear=${ph.argb.count { (it ushr 24) < 128 }}")
-            if (sameQuad(d, q)) {
-                val b = Bitmap.createBitmap(ph.argb, ph.width, ph.height, Bitmap.Config.ARGB_8888)
-                keepPhoto(index, q, b)
-                return b
-            }
+            if (!shiftedQuad(d, q)) continue
+            val err = (0 until 8).maxOf { kotlin.math.abs(d[it] - q[it]) }
+            if (err < bestErr) { best = ph; bestErr = err }
         }
-        android.util.Log.i("LumiliPDF", "photo p$index no match: platform's")
-        return null
+        val ph = best ?: return null
+        val b = Bitmap.createBitmap(ph.argb, ph.width, ph.height, Bitmap.Config.ARGB_8888)
+        keepPhoto(index, q, b)
+        return b
     }
-
-    // debugging: pixels less than half opaque
-    private fun clearOf(b: Bitmap): Int = runCatching {
-        val a = IntArray(b.width * b.height); val sw = if (b.config == Bitmap.Config.HARDWARE) b.copy(Bitmap.Config.ARGB_8888, false) else b
-        sw.getPixels(a, 0, b.width, 0, 0, b.width, b.height); a.count { (it ushr 24) < 128 }
-    }.getOrDefault(-1)
 
     private fun argb(bmp: Bitmap): Bitmap =
         if (bmp.config == Bitmap.Config.ARGB_8888) bmp else bmp.copy(Bitmap.Config.ARGB_8888, false)
@@ -1239,7 +1231,6 @@ class PdfDoc private constructor(
                             val y1 = (c[3] * img.height).roundToInt().coerceIn(y0 + 1, img.height)
                             Bitmap.createBitmap(img, x0, y0, x1 - x0, y1 - y0)
                         }
-                        android.util.Log.i("LumiliPDF", "photo write p$index img=${img.width}x${img.height} ${img.config} clear=${clearOf(img)} crop=${c?.joinToString(",") { "%.3f".format(it) }} shown=${shown.width}x${shown.height} clear=${clearOf(shown)} q=${s.pts.joinToString(",") { "%.1f".format(it) }}")
                         val obj = PdfPageImageObject(shown).apply { setMatrix(photoMatrix(s.pts, place, h)) }
                         keepPhoto(index, s.pts, shown)
                         val b = RectF(s.bounds).also { toPdf.mapRect(it) }
