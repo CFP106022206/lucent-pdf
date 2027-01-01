@@ -301,6 +301,13 @@ private fun Reader(
     var saveFlash by remember { mutableIntStateOf(0) }
     /** 覆盖 was chosen: the next save writes over the changes made elsewhere. */
     var overwriteOk by remember { mutableStateOf(false) }
+    /**
+     * The same file through a link that may write it, when the one it was opened with may only
+     * read (a file manager hands files over so): found among the links kept, or chosen once.
+     */
+    var writeUri by remember { mutableStateOf<Uri?>(null) }
+    /** The file may only be read through its link, and no other is known: 选择文件 / 另存 is being asked. */
+    var accessOpen by remember { mutableStateOf(false) }
 
     // each file keeps its own 深色背景 (a new one opens light)
     var dark by remember { mutableStateOf(prefs.darkFor(uri, basics.name, basics.size)) }
@@ -799,12 +806,21 @@ private fun Reader(
             }
         }
         return try {
-            doc.writeBack(context)
+            val to = writeUri
+            if (to != null) doc.writeBack(context, to) else doc.writeBack(context)
             followSize()
             saveFails = 0
             true
         } catch (e: SecurityException) {
             android.util.Log.w("LumiliPDF", "write back: no access", e)
+            // the same file through a link kept from 打开 PDF: written there, nothing asked
+            if (writeUri == null) {
+                val twin = withContext(Dispatchers.IO) { FileInfo.writableTwin(context, uri) }
+                if (twin != null) {
+                    writeUri = twin
+                    return writeBack(interactive)
+                }
+            }
             if (interactive) requestWrite()
             false
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -943,11 +959,46 @@ private fun Reader(
             afterSave = null
         }
     }
+    // The file chosen for 选择文件: kept (read and write), and written back through from now on if
+    // it is the same file (the same bytes).
+    val grantPick = rememberLauncherForActivityResult(object : ActivityResultContracts.OpenDocument() {
+        override fun createIntent(context: android.content.Context, input: Array<String>): Intent =
+            super.createIntent(context, input).apply {
+                FileInfo.pickerFolder(context, uri)?.let { putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, it) }
+            }
+    }) { picked ->
+        if (picked == null) {
+            toast(context.getString(R.string.markup_not_saved))
+            afterSave = null
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            val same = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        picked, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                    )
+                }
+                val a = FileInfo.signature(context, picked)
+                a != null && a == FileInfo.signature(context, uri)
+            }
+            if (!same) {
+                toast(context.getString(R.string.access_not_same))
+                afterSave = null
+                return@launch
+            }
+            writeUri = picked
+            retry()
+        }
+    }
     requestWrite = {
         val media = saveTarget == uri && uri.authority == MediaStore.AUTHORITY
         val sender = if (media) runCatching { MediaStore.createWriteRequest(context.contentResolver, listOf(uri)).intentSender }.getOrNull() else null
         if (sender != null) {
             writeRequest.launch(IntentSenderRequest.Builder(sender).build())
+        } else if (saveTarget == uri) {
+            // the file itself: it may be chosen once in the system file picker (which may write it)
+            accessOpen = true
         } else {
             toast(context.getString(R.string.markup_choose_location))
             saveAs.launch(basics.name.removeSuffix(".pdf").removeSuffix(".PDF") + context.getString(R.string.markup_file_suffix) + ".pdf")
@@ -1069,7 +1120,13 @@ private fun Reader(
     fun restoreNow() {
         scope.launch {
             try {
-                doc.restore(context, WorkCopy.backupFile(context, uri))
+                val backup = WorkCopy.backupFile(context, uri)
+                val to = writeUri ?: run {
+                    // may the file be written through its own link? if not, through one kept
+                    val ok = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openFileDescriptor(uri, "rw")?.close() }.isSuccess }
+                    if (ok) null else withContext(Dispatchers.IO) { FileInfo.writableTwin(context, uri) }?.also { writeUri = it }
+                }
+                if (to != null) doc.restore(context, backup, to) else doc.restore(context, backup)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: SecurityException) {
@@ -1207,10 +1264,11 @@ private fun Reader(
     /** Something over the page that back closes first (the handler below). */
     val popupOpen = titleMenuOpen || renameOpen || selector.sel != null || protectOpen || copyAsk != null || menuOpen || infoOpen ||
         gotoOpen || searchOpen || colorOpen || widthOpen || selColorOpen || plusOpen || sigPadOpen || sigManageOpen || sigPopOpen ||
-        textOpen || shapeOpen || changedOpen || restoreOpen
+        textOpen || shapeOpen || changedOpen || accessOpen || restoreOpen
     BackHandler(enabled = popupOpen || ink.active) {
         when {
             changedOpen -> { changedOpen = false; afterSave = null; toast(context.getString(R.string.markup_not_saved)) }
+            accessOpen -> { accessOpen = false; afterSave = null; toast(context.getString(R.string.markup_not_saved)) }
             restoreOpen -> restoreOpen = false
             renameOpen -> renameOpen = false
             titleMenuOpen -> titleMenuOpen = false
@@ -1927,6 +1985,20 @@ private fun Reader(
                 },
                 onSaveAs = {
                     changedOpen = false
+                    saveAs.launch(baseName + context.getString(R.string.markup_file_suffix) + ".pdf")
+                },
+            )
+        }
+        Overlay(accessOpen, { accessOpen = false; afterSave = null; toast(context.getString(R.string.markup_not_saved)) }) { p ->
+            ReadOnlyDialog(
+                backdrop, style, p,
+                Modifier.align(Alignment.Center),
+                onChoose = {
+                    accessOpen = false
+                    grantPick.launch(arrayOf("application/pdf"))
+                },
+                onSaveAs = {
+                    accessOpen = false
                     saveAs.launch(baseName + context.getString(R.string.markup_file_suffix) + ".pdf")
                 },
             )

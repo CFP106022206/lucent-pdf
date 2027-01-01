@@ -38,6 +38,97 @@ object FileInfo {
         }
     }.getOrNull()
 
+    private const val EXTERNAL_DOCS = "com.android.externalstorage.documents"
+
+    /** Where volume [vol] (primary, or a card's id such as 1A2B-3C4D) is mounted. */
+    private fun volumeRoot(vol: String) = if (vol == "primary") "/storage/emulated/0" else "/storage/$vol"
+
+    /** The system file picker's document id (primary:Download/a.pdf) as a path on the device. */
+    private fun volumePath(id: String): String? {
+        val vol = id.substringBefore(':', "")
+        if (vol.isEmpty()) return null
+        return volumeRoot(vol) + "/" + id.substringAfter(':')
+    }
+
+    /**
+     * Where the file is on the device (/storage/emulated/0/Download/a.pdf), as far as its link
+     * tells: a file path, the system file picker's documents, media and downloads items, or a file
+     * provider's path under shared storage (a file manager hands over external_files/Download/a.pdf).
+     * A guess for other providers: only used to find the same file, whose bytes are compared too.
+     */
+    fun devicePath(context: Context, uri: Uri): String? = runCatching {
+        if (uri.scheme == "file") return@runCatching uri.path
+        if (uri.scheme != "content") return@runCatching null
+        if (DocumentsContract.isDocumentUri(context, uri)) {
+            val id = DocumentsContract.getDocumentId(uri)
+            if (uri.authority == EXTERNAL_DOCS) return@runCatching volumePath(id)
+            if (id.startsWith("raw:")) return@runCatching id.removePrefix("raw:")
+        }
+        mediaPath(context, uri)?.let { return@runCatching it }
+        // a file provider: /<its name for the root>/<path under it>
+        val segs = uri.pathSegments
+        if (segs.size < 2) return@runCatching null
+        val rest = segs.drop(1).joinToString("/")
+        if (rest.startsWith("storage/")) "/$rest" else "/storage/emulated/0/$rest"
+    }.getOrNull()
+
+    private fun mediaPath(context: Context, uri: Uri): String? = runCatching {
+        val media = if (uri.authority == android.provider.MediaStore.AUTHORITY) uri
+        else android.provider.MediaStore.getMediaUri(context, uri) ?: return null
+        val cols = arrayOf(
+            android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+            android.provider.MediaStore.MediaColumns.DISPLAY_NAME,
+            android.provider.MediaStore.MediaColumns.VOLUME_NAME,
+        )
+        context.contentResolver.query(media, cols, null, null, null)?.use { c ->
+            if (!c.moveToFirst()) return null
+            val rel = c.getString(0)?.trim('/') ?: return null
+            val name = c.getString(1) ?: return null
+            val vol = c.getString(2).orEmpty()
+            val root = if (vol.isEmpty() || vol == android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY) volumeRoot("primary")
+            else volumeRoot(vol.uppercase(Locale.ROOT))
+            "$root/$rel/$name"
+        }
+    }.getOrNull()
+
+    /**
+     * The same file through a link this app may write (kept from when it was opened with 打开 PDF
+     * or chosen in the system file picker), when [uri] only lets it read (a file manager hands a
+     * file over for reading). The same place on the device and the same bytes; null if there is none.
+     */
+    fun writableTwin(context: Context, uri: Uri): Uri? {
+        val path = devicePath(context, uri) ?: return null
+        val sig = signature(context, uri) ?: return null
+        for (perm in context.contentResolver.persistedUriPermissions) {
+            if (!perm.isWritePermission || perm.uri == uri) continue
+            val cand = runCatching { twinIn(context, perm.uri, path) }.getOrNull() ?: continue
+            if (signature(context, cand) == sig) return cand
+        }
+        return null
+    }
+
+    /** [granted] itself if it is the file at [path], or the file in it if it is a folder holding [path]. */
+    private fun twinIn(context: Context, granted: Uri, path: String): Uri? {
+        if (DocumentsContract.isTreeUri(granted)) {
+            if (granted.authority != EXTERNAL_DOCS) return null
+            val treeId = DocumentsContract.getTreeDocumentId(granted)
+            val treePath = volumePath(treeId)?.trimEnd('/') ?: return null
+            if (!path.startsWith("$treePath/")) return null
+            val vol = treeId.substringBefore(':')
+            return DocumentsContract.buildDocumentUriUsingTree(granted, vol + ":" + path.removePrefix(volumeRoot(vol) + "/"))
+        }
+        return if (devicePath(context, granted) == path) granted else null
+    }
+
+    /** The folder holding [uri] in the system file picker, to open it there; null when not known. */
+    fun pickerFolder(context: Context, uri: Uri): Uri? {
+        val path = devicePath(context, uri) ?: return null
+        val root = volumeRoot("primary")
+        if (!path.startsWith("$root/")) return null
+        val folder = path.removePrefix("$root/").substringBeforeLast('/', "")
+        return DocumentsContract.buildDocumentUri(EXTERNAL_DOCS, "primary:$folder")
+    }
+
     /**
      * The file is there but this app may not read it: the access it was given has ended (a file
      * handed over by another app for one look), or a file:// path outside what it may read.

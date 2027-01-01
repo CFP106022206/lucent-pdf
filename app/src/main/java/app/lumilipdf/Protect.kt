@@ -234,3 +234,34 @@ fun FileChangedDialog(
         }
     }
 }
+
+/**
+ * The file may only be read through the link it was opened with (a file manager hands files over
+ * so): 选择文件 opens the system file picker at its folder, where choosing it once lets it be
+ * written; 另存 saves into a new file.
+ */
+@Composable
+fun ReadOnlyDialog(
+    backdrop: LayerBackdrop,
+    style: GlassStyle,
+    p: () -> Float,
+    modifier: Modifier,
+    onChoose: () -> Unit,
+    onSaveAs: () -> Unit,
+) {
+    Column(
+        modifier
+            .width(320.dp)
+            .glassPanel(backdrop, style, panelShape(28.dp), popInLayer(p, TransformOrigin(0.5f, 0.5f)))
+            .eatTaps()
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Txt(stringResource(R.string.read_only_title), style.content, size = 17.sp, weight = FontWeight.SemiBold)
+        Txt(stringResource(R.string.read_only_body), style.secondary, size = 14.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DialogButton(stringResource(R.string.save_as), style.content, style.separator, Modifier.weight(1f), onSaveAs)
+            DialogButton(stringResource(R.string.choose_file), Color.White, accentColor(style.dark), Modifier.weight(1f), onChoose)
+        }
+    }
+}

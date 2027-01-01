@@ -199,6 +199,10 @@
     <string name="file_changed_title">文件已在别处被修改</string>
     <string name="file_changed_body">你开始修改之后，这个文件又被其他应用或窗口改过。覆盖会丢掉那些改动；另存会把你的改动存成一个新文件。</string>
     <string name="overwrite">覆盖</string>
+    <string name="read_only_title">只有读取权限</string>
+    <string name="read_only_body">打开它的应用只给了读取权限。在接下来的窗口里点一下这个文件，就能直接存回原文件，以后不用再选。</string>
+    <string name="choose_file">选择文件</string>
+    <string name="access_not_same">选的不是同一个文件，标注尚未保存</string>
     <string name="save_failed_retry">未保存 · 点击重试</string>
     <string name="save_as_short">另存</string>
     <string name="restore_original">恢复原版</string>

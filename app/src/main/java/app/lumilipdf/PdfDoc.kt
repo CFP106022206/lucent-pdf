@@ -549,19 +549,20 @@ class PdfDoc private constructor(
      * Puts what was saved into the app's copy into the file itself (when the file is left). The
      * file as it was is kept first (see [WorkCopy.backupIfNone]). If writing breaks off, the copy
      * is still there, complete, to be written again. Throws [SecurityException] when the file is
-     * not writable.
+     * not writable. [to]: the same file through a link that may write it, when the one it was
+     * opened with may only read (see [FileInfo.writableTwin]).
      */
-    suspend fun writeBack(context: Context) = withContext(dispatcher) {
+    suspend fun writeBack(context: Context, to: Uri = original) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
         val f = copyFile
         if (!waiting || f == null) return@withContext
         val cr = context.contentResolver
         // Probe write access before anything irreversible.
-        (cr.openFileDescriptor(original, "rw") ?: error("can't write the file")).close()
+        (cr.openFileDescriptor(to, "rw") ?: error("can't write the file")).close()
         runCatching { WorkCopy.backupIfNone(context, original) }
             .onFailure { android.util.Log.w("LumiliPDF", "backup", it) }
         // the renderer reads the copy, never the file being written
-        (cr.openOutputStream(original, "wt") ?: error("can't write the file")).use { out ->
+        (cr.openOutputStream(to, "wt") ?: error("can't write the file")).use { out ->
             f.inputStream().use { it.copyTo(out, 1 shl 16) }
         }
         WorkCopy.clearPending(context, original)
@@ -582,16 +583,16 @@ class PdfDoc private constructor(
      * 恢复原版: [backup] goes into the file, over what is there (the open copy and its edits are
      * dropped). The reader opens the file anew afterwards.
      */
-    suspend fun restore(context: Context, backup: File) = withContext(dispatcher) {
+    suspend fun restore(context: Context, backup: File, to: Uri = original) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
         val cr = context.contentResolver
-        (cr.openFileDescriptor(original, "rw") ?: error("can't write the file")).close()
+        (cr.openFileDescriptor(to, "rw") ?: error("can't write the file")).close()
         // pdfium reads lazily: never from a file being written
         runCatching { renderer.close() }
         runCatching { pfd.close() }
         photoBook.clear()
         try {
-            (cr.openOutputStream(original, "wt") ?: error("can't write the file")).use { out ->
+            (cr.openOutputStream(to, "wt") ?: error("can't write the file")).use { out ->
                 backup.inputStream().use { it.copyTo(out, 1 shl 16) }
             }
         } finally {
