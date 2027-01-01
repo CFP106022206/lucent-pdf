@@ -122,7 +122,7 @@ object WorkCopy {
      * Old files: backups after [BACKUP_DAYS] days, copies nothing points at (a document open then
      * has its own copy for far less than a week), copies never written back after [PENDING_DAYS].
      */
-    fun sweep(context: Context) = synchronized(this) {
+    fun sweep(context: Context): Unit = synchronized(this) {
         val now = System.currentTimeMillis()
         val files = dir(context).listFiles() ?: return
         val kept = HashSet<String>()
