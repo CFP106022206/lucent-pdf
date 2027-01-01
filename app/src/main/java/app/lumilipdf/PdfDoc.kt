@@ -854,7 +854,24 @@ class PdfDoc private constructor(
     /** Puts strokes taken out by [takeInk] back into the open document, without writing the file. */
     suspend fun putBackInk(strokes: List<InkStroke>) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
-        applyInk(strokes.filter { it !in applied })
+        val pages = applyInk(strokes.filter { it !in applied })
+        // Where the engine draws our stamps itself (another app's stamp on the page too), it draws
+        // them as put back, without what PdfStampFix gives them at a save (line ends, a highlighter
+        // under the text): the renderer reads them finished from a copy; the file is not touched.
+        if (encrypted || pages.isEmpty()) return@withContext
+        val byEngine = pages.any { p ->
+            !annotationsReadable(p) || runCatching { renderer.openPage(p).use { ourInk(p, it) } == null }.getOrDefault(false)
+        }
+        if (!byEngine) return@withContext
+        val f = cacheFile(appContext, "work")
+        try {
+            writeTo(f, unlock = false)
+            reopen(f)
+        } catch (e: Exception) {
+            f.delete()
+            android.util.Log.w("LumiliPDF", "finish stamps put back", e)
+        }
+        Unit
     }
 
     /**
@@ -1282,12 +1299,14 @@ class PdfDoc private constructor(
     @Volatile var ghostsOf: ((InkStroke) -> List<InkStroke>)? = null
 
 
-    private fun applyInk(strokes0: List<InkStroke>) {
+    /** Adds [strokes0] (and their copies on other pages) to the open document; the pages written on. */
+    private fun applyInk(strokes0: List<InkStroke>): Set<Int> {
         val g = ghostsOf
         // a copy right after its mark: each page gets them in the marks' own order, so one mark
         // over another is over it on every page both reach
         val strokes = if (g == null) strokes0 else strokes0.flatMap { listOf(it) + runCatching { g(it) }.getOrDefault(emptyList()) }
-        for ((index, list) in strokes.groupBy { it.page }) {
+        val byPage = strokes.groupBy { it.page }
+        for ((index, list) in byPage) {
             renderer.openPage(index).use { page ->
                 val toPdf = Matrix()
                 if (INK_FLIP_Y) {
@@ -1383,6 +1402,7 @@ class PdfDoc private constructor(
                 }
             }
         }
+        return byPage.keys
     }
 
     override fun close() {
