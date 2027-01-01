@@ -120,6 +120,8 @@ class MainActivity : ComponentActivity() {
             return
         }
         setContent {
+            // first: it reads the settings, the theme colour among them
+            val prefs = remember { Prefs(this) }
             // text chosen in our own fields (file names, search, the hex codes): the theme colour,
             // its handles too, instead of Compose's own blue (the magnifier stays the system's)
             val accent = accentColor(androidx.compose.foundation.isSystemInDarkTheme())
@@ -127,7 +129,6 @@ class MainActivity : ComponentActivity() {
                 androidx.compose.foundation.text.selection.LocalTextSelectionColors provides
                     androidx.compose.foundation.text.selection.TextSelectionColors(handleColor = accent, backgroundColor = accent.copy(alpha = 0.35f)),
             ) {
-            val prefs = remember { Prefs(this) }
             androidx.compose.runtime.LaunchedEffect(Unit) { Wallpapers.load(applicationContext) }
             var current by remember { mutableStateOf(launchUri) }
             var showUnder by remember { mutableStateOf(false) }
