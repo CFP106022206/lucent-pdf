@@ -288,7 +288,7 @@ public final class PdfRotate {
      * inline or grey pictures) it hands over as nothing, and then aborts on it (ToJavaStampAnnotation
      * adds the null). Content that cannot be read here counts as not readable.
      */
-    private static boolean platformReads(Parser p, byte[] pdf, Obj o, int depth) {
+    static boolean platformReads(Parser p, byte[] pdf, Obj o, int depth) {
         if (o == null) return true;
         if (depth > 4) return false;
         Obj v = resolve(p, o);

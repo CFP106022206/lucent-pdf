@@ -105,7 +105,13 @@ public final class PdfStampFix {
         Arr mine = new Arr(), rest = new Arr();
         for (Obj item : ((Arr) annots).items) {
             Dict ad = PdfRotate.dict(p, item);
-            (ad != null && ours(p, pdf, ad) != null ? mine : rest).items.add(item);
+            // ours, and still as the platform wrote it (another app may have drawn it anew since)
+            boolean take = ad != null && ours(p, pdf, ad) != null;
+            if (take) {
+                Dict ap = PdfRotate.dict(p, ad.map.get("/AP"));
+                take = ap != null && PdfRotate.platformReads(p, pdf, ap.map.get("/N"), 0);
+            }
+            (take ? mine : rest).items.add(item);
         }
         if (mine.items.isEmpty()) return null;
         return new Split(listed(pdf, p, io, raw, mine), listed(pdf, p, io, raw, rest), mine.items.size());

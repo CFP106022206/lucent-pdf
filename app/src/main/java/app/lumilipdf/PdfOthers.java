@@ -53,7 +53,11 @@ public final class PdfOthers {
                     Obj st = PdfRotate.resolve(p, ad.map.get("/Subtype"));
                     if (!(st instanceof Name) || !((Name) st).raw.equals("/Stamp")) continue;
                     if ((flags(p, ad) & KEEP) != 0 || ad.map.get("/AP") == null) continue;
-                    if (PdfStampFix.ours(p, pdf, ad) != null) continue;
+                    // ours are taken apart instead, unless the platform could not read them any more
+                    if (PdfStampFix.ours(p, pdf, ad) != null) {
+                        Dict ap = PdfRotate.dict(p, ad.map.get("/AP"));
+                        if (ap != null && PdfRotate.platformReads(p, pdf, ap.map.get("/N"), 0)) continue;
+                    }
                     float[] r = PdfRotate.box(p, ad.map.get("/Rect"));
                     if (r == null) continue;
                     float x0 = Math.min(r[0], r[2]), x1 = Math.max(r[0], r[2]);
