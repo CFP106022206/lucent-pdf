@@ -238,6 +238,8 @@ fun Modifier.glass(
     stretchY: () -> Float = { 1f },
     /** Tinted glass (a button in the theme colour): this over what is behind instead of the style's film. */
     surface: Color? = null,
+    /** As [surface], read at each draw (a colour on its way from one to another). */
+    surfaceNow: (() -> Color)? = null,
 ): Modifier {
     val bits = remember { GlassBits() }
     if (LocalBareGlass.current) return this.onGloballyPositioned { bits.rect = it.boundsInRoot(); glow?.rect = bits.rect }
@@ -265,7 +267,7 @@ fun Modifier.glass(
                 scaleY = s * stretchY()
             },
             onDrawSurface = {
-                drawRect(surface ?: style.tint)
+                drawRect(surfaceNow?.invoke() ?: surface ?: style.tint)
                 glow?.let { drawGlow(it, style.dark) }
             },
         )

@@ -154,9 +154,14 @@ class PdfDoc private constructor(
     private fun kindsOf(bytes: ByteArray): IntArray? {
         val r = PdfRotate.stampKinds(bytes) ?: return null
         if (!encrypted || r.all { it == 0 }) return r
-        val again = runCatching { PdfRotate.stampKinds(onDocThread { unlockedBytes() }) }
-            .onFailure { android.util.Log.w("LumiliPDF", "stamps of an encrypted file", it) }.getOrNull()
-        return if (again != null && again.size == r.size) again else IntArray(r.size) { if (r[it] != 0) 2 else 0 }
+        val again = runCatching {
+            val plain = onDocThread { unlockedBytes() }
+            // the engine may keep the encryption (a file with only restrictions): then not known
+            if (PdfRotate.encrypted(plain)) null else PdfRotate.stampKinds(plain)
+        }.onFailure { android.util.Log.w("LumiliPDF", "stamps of an encrypted file", it) }.getOrNull()
+        val out = if (again != null && again.size == r.size) again else IntArray(r.size) { if (r[it] != 0) 2 else 0 }
+        android.util.Log.i("LumiliPDF", "stamps of an encrypted file: ${r.contentToString()} -> ${again?.contentToString()} -> ${out.contentToString()}")
+        return out
     }
 
     /** The open document written out without its encryption. On the document's own thread. */

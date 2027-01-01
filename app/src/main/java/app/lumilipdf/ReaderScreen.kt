@@ -1203,7 +1203,7 @@ private fun Reader(
     var barInk by remember { mutableStateOf(ink.active) }
     var barPhase by remember { mutableIntStateOf(0) }
     val normalRects = remember { mutableStateListOf(Rect.Zero, Rect.Zero) } // title, ⋯
-    val inkRects = remember { mutableStateListOf(Rect.Zero, Rect.Zero) } // [undo redo], ⋯ (✓ comes in on its own)
+    val inkRects = remember { mutableStateListOf(Rect.Zero, Rect.Zero) } // [undo redo], ✓ (the ⋯ becomes it)
     var barFrom by remember { mutableStateOf(listOf(Rect.Zero, Rect.Zero)) }
     var barOrigin by remember { mutableStateOf(Offset.Zero) }
     val barMorphs = remember { List(2) { EdgeMorph() } }
@@ -1446,28 +1446,13 @@ private fun Reader(
                         ToolbarItem(style, Glyphs.Redo, ink::redo, enabled = ink.canRedo)
                     }
                     Spacer(Modifier.width(10.dp))
-                    // ✓ on its own, a theme-coloured button (its icon white or black, whichever stands
-                    // out): finishes markup. It comes in by itself, with glass of its own: the ⋯
-                    // keeps its place (the menu grows out of it there), the title becomes [undo redo]
-                    androidx.compose.runtime.CompositionLocalProvider(LocalBareGlass provides false) {
-                        GlassTintButton(
-                            backdrop, style, Glyphs.Check, { exitInk() },
-                            // alpha per draw call: an offscreen layer would cut its shadow off at a square
-                            Modifier.graphicsLayer {
-                                this.alpha = alpha()
-                                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                            },
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    GlassIconButton(
-                        backdrop, style, Glyphs.More, { menuOpen = true },
-                        Modifier
-                            .onGloballyPositioned { inkRects[1] = it.boundsInRoot() }
-                            .graphicsLayer {
-                                this.alpha = alpha() * (1f - (menuAnim.value * 5f).coerceIn(0f, 1f))
-                                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                            },
+                    // ✓, a theme-coloured button (its icon white or black, whichever stands out), in
+                    // the ⋯'s place: finishes markup. No menu meanwhile (a copy, 管理页面, another file
+                    // would each have to settle the markup first). Its glass is the ⋯'s, morphed and
+                    // tinted on the way (see the morphing glass below)
+                    GlassTintButton(
+                        backdrop, style, Glyphs.Check, { exitInk() },
+                        Modifier.onGloballyPositioned { inkRects[1] = it.boundsInRoot() }.then(fade),
                     )
                 } else {
                 // Title takes all the room between the two buttons, but only as wide as it needs.
@@ -1531,7 +1516,14 @@ private fun Reader(
                                 alpha = barGlass.value
                                 compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                             }
-                            .glass(backdrop, style, CapsuleShape),
+                            .glass(
+                                backdrop, style, CapsuleShape,
+                                // the ⋯ becoming ✓ (or back) takes on the theme colour as it goes
+                                surfaceNow = if (i == 1) ({
+                                    val k = if (barInk) barNew.value else 1f - barNew.value
+                                    androidx.compose.ui.graphics.lerp(style.tint, accentColor(style.dark).copy(alpha = TintAlpha), k)
+                                }) else null,
+                            ),
                     )
                 }
                 if (barPhase == 1) {
