@@ -9,8 +9,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * 设置 → 紧凑页距. Off by default: pages 8 dp apart, so where one ends is plain. On: one thin line
- * between them, like one long sheet, for writing and marking up across pages. Shared with the
+ * 设置 → 紧凑页距. Off by default: pages 8 dp apart, so where one ends is plain. On: no space at
+ * all, like one long sheet, for writing and marking up across pages; a hairline drawn over the
+ * seam (under the markup) still shows where a page ends (see PdfViewer). Shared with the
  * browser's reader (kept in the reader's own preferences file in both apps).
  */
 object PageGap {
@@ -32,5 +33,5 @@ object PageGap {
     }
 
     /** The space between pages, at zoom 1. */
-    val gap: Dp get() = if (compact) 1.dp else 8.dp
+    val gap: Dp get() = if (compact) 0.dp else 8.dp
 }

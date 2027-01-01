@@ -2292,10 +2292,16 @@ private fun InfoSheet(
             },
         )
         basics.modified?.let { add(context.getString(R.string.info_file_modified) to FileInfo.formatTime(it)) }
-        addAll(meta)
+        // what the file says of itself: the technical part (version, the title and tools it was
+        // made with: often a web page's name) last; where it is comes before the dates
+        val times = listOf(R.string.info_created, R.string.info_modified).map { context.getString(it) }
+        val tech = listOf(R.string.info_pdf_version, R.string.info_title, R.string.info_creator, R.string.info_producer).map { context.getString(it) }
+        addAll(meta.filter { it.first !in times && it.first !in tech })
+        add(stringResource(R.string.info_location) to basics.location)
+        addAll(meta.filter { it.first in times })
         add(stringResource(R.string.info_encryption) to stringResource(if (doc.encrypted) R.string.info_encrypted else R.string.info_not_encrypted))
         doc.ocr.count { it.value.lines.isNotEmpty() }.takeIf { it > 0 }?.let { add(context.getString(R.string.info_ocr) to context.resources.getQuantityString(R.plurals.info_ocr_pages, it, it)) }
-        add(stringResource(R.string.info_location) to basics.location)
+        tech.forEach { label -> meta.firstOrNull { it.first == label }?.let { add(it) } }
     }
     Column(
         modifier

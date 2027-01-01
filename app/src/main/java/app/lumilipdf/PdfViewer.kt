@@ -353,6 +353,14 @@ fun PdfViewer(
                             colorFilter = filterFor(i),
                         )
                     }
+                    // 紧凑页距: the pages touch; a one-pixel line at the top of each (over the page,
+                    // under its markup) shows where the one before ended
+                    if (PageGap.compact && i > 0) {
+                        drawRect(
+                            if (dark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.13f),
+                            Offset(dstOff.x.toFloat(), dstOff.y.toFloat()), Size(dstSize.width.toFloat(), 1f),
+                        )
+                    }
                     // our saved markup the page was rendered without: drawn here, unfiltered, so the
                     // highlighter blends under the text and ink keeps its colour (see PdfDoc.drawnByUs)
                     doc.drawnByUs[i]?.takeIf { it.second.isNotEmpty() && it.first == (cacheGen[i] ?: -1) }?.let { (_, list) ->

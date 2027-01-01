@@ -903,20 +903,8 @@ class PdfDoc private constructor(
     private fun stampStrokes(index: Int, page: PdfRenderer.Page, a: StampAnnotation): List<InkStroke>? {
         val all = a.objects
         val marks = all.filter { isMark(it) }
-        // 实验：what a stamp holds once read back (does our sign survive a save?)
-        android.util.Log.i(
-            "LumiliPDF", "stamp p$index: " + all.joinToString { o ->
-                when {
-                    o in marks -> (o as PdfPagePathObject).let { m ->
-                        val n = m.toPath().approximate(0.5f).size / 3
-                        "MARK(points~$n color=${"%08X".format(m.fillColor)})"
-                    }
-                    o is PdfPagePathObject -> "path"
-                    o is PdfPageImageObject -> "image"
-                    else -> "other(${o.pdfObjectType})"
-                }
-            },
-        )
+        // not ours (another app's, or from before the sign): never taken apart, left as it is
+        if (marks.isEmpty()) return null
         val objs = all.filterNot { it in marks }
         if (objs.isEmpty()) return null
         val place = placement(index, page)
@@ -1026,10 +1014,12 @@ class PdfDoc private constructor(
     }
 
     /**
-     * 实验：this app's sign inside each of its stamps, a filled path of no size at all: [MARK_POINTS]
-     * points all on the mark's own first point (so nothing is painted; a reader that paints a
-     * pixel for it paints it in the mark's own colour, on the mark). Paths are read back safely,
-     * unlike text. Never fails the save.
+     * This app's sign inside each of its stamps (liuli:1): a filled path of no size at all, on the
+     * mark's own first point (so nothing is painted; a reader that paints a pixel for it paints it
+     * in the mark's own colour, on the mark). Only stamps with it are taken apart for editing.
+     * Paths are read back safely, unlike text (a text object in a stamp takes the platform's
+     * reader down). The engine merges the repeated points into one on the way into the file
+     * ("x y m x y l f"), so what is recognised is a fill of no size, not the count. Never fails the save.
      */
     @SuppressLint("NewApi")
     private fun markOf(s: InkStroke, up: Matrix, down: Matrix): PdfPagePathObject? = runCatching {
@@ -1056,7 +1046,7 @@ class PdfDoc private constructor(
         }
     }.onFailure { android.util.Log.w("LumiliPDF", "stamp mark", it) }.getOrNull()
 
-    /** 实验：the sign written by [markOf], as read back: a filled path of no size. */
+    /** The sign written by [markOf], as read back: a filled path of no size. */
     @SuppressLint("NewApi")
     private fun isMark(o: PdfPageObject): Boolean {
         if (o !is PdfPagePathObject || o.renderMode != PdfPagePathObject.RENDER_MODE_FILL) return false
@@ -1088,6 +1078,11 @@ class PdfDoc private constructor(
                 up.preTranslate(sx, sy)
                 val down = Matrix().apply { setScale(1f / PRECISION, 1f / PRECISION) }
                 val place = placement(index, page)
+                // A stamp's picture is cut off at its rect (its /BBox). Each page's copy of a mark
+                // reaching past it gets a rect ending at the page: other readers draw stamps past
+                // the page edge too (Preview: over the gap and the next page, out of line with the
+                // copy there), and that way every page shows just its own part.
+                fun onPage(r: RectF) = RectF(r).apply { if (!intersect(0f, 0f, page.width.toFloat(), page.height.toFloat())) set(r) }
                 // a signature's strokes go into one stamp (so it reads back as one)
                 val sigObjs = ArrayList<PdfPagePathObject>()
                 val sigBounds = RectF()
@@ -1106,7 +1101,7 @@ class PdfDoc private constructor(
                         val obj = PdfPageImageObject(shown).apply { setMatrix(photoMatrix(s.pts, place, h)) }
                         val b = RectF(s.bounds).also { toPdf.mapRect(it) }
                         // a cropped photo is saved as just the part shown: the rest is gone from then on
-                        page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj); markOf(s, up, down)?.let { addObject(it) } })
+                        page.addPageAnnotation(StampAnnotation(onPage(b)).apply { addObject(obj); markOf(s, up, down)?.let { addObject(it) } })
                         applied += s
                         continue
                     }
@@ -1146,14 +1141,14 @@ class PdfDoc private constructor(
                         if (sigObjs.isEmpty()) sigBounds.set(b) else sigBounds.union(b)
                         sigObjs += obj
                     } else {
-                        page.addPageAnnotation(StampAnnotation(b).apply { addObject(obj); markOf(s, up, down)?.let { addObject(it) } })
+                        page.addPageAnnotation(StampAnnotation(onPage(b)).apply { addObject(obj); markOf(s, up, down)?.let { addObject(it) } })
                     }
                     applied += s
                 }
                 // (a one-stroke signature reads back as an ordinary stroke)
                 if (sigObjs.isNotEmpty()) {
                     page.addPageAnnotation(
-                        StampAnnotation(sigBounds).apply {
+                        StampAnnotation(onPage(sigBounds)).apply {
                             sigObjs.forEach { addObject(it) }
                             markOf(list.first { it.sig }, up, down)?.let { addObject(it) }
                         },
@@ -1240,7 +1235,7 @@ class PdfDoc private constructor(
             }
         }
 
-        /** 实验：how many points the sign in our stamps has (liuli:1, seven letters). */
+        /** Points written for the sign in our stamps (liuli:1); merged into one by the engine. */
         private const val MARK_POINTS = 7
 
         /** How many page edits 管理页面 can undo. */
