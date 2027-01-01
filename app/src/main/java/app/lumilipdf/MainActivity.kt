@@ -119,9 +119,10 @@ class MainActivity : ComponentActivity() {
             finish()
             return
         }
+        // the settings (theme colour, glass, …) read before anything is shown, as the browser does
+        val startPrefs = Prefs(this)
         setContent {
-            // first: it reads the settings, the theme colour among them
-            val prefs = remember { Prefs(this) }
+            val prefs = remember { startPrefs }
             // text chosen in our own fields (file names, search, the hex codes): the theme colour,
             // its handles too, instead of Compose's own blue (the magnifier stays the system's)
             val accent = accentColor(androidx.compose.foundation.isSystemInDarkTheme())
