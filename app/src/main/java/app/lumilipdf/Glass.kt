@@ -236,6 +236,8 @@ fun Modifier.glass(
     /** Extra non-uniform scale on top of [scale] (jelly). */
     stretchX: () -> Float = { 1f },
     stretchY: () -> Float = { 1f },
+    /** Tinted glass (a button in the theme colour): this over what is behind instead of the style's film. */
+    surface: Color? = null,
 ): Modifier {
     val bits = remember { GlassBits() }
     if (LocalBareGlass.current) return this.onGloballyPositioned { bits.rect = it.boundsInRoot(); glow?.rect = bits.rect }
@@ -263,7 +265,7 @@ fun Modifier.glass(
                 scaleY = s * stretchY()
             },
             onDrawSurface = {
-                drawRect(style.tint)
+                drawRect(surface ?: style.tint)
                 glow?.let { drawGlow(it, style.dark) }
             },
         )
@@ -437,6 +439,53 @@ fun GlassIconButton(
         contentAlignment = Alignment.Center,
     ) {
         Glyph(icon, tint)
+    }
+}
+
+/** How much of the theme colour a theme-coloured button shows: nearly solid, so it stands out. */
+const val TintAlpha = 0.9f
+
+/**
+ * The icon's colour on a theme-coloured button [bg]: white (as iOS) while it stands out from it
+ * at least 3 : 1 or more than black would, else black (a light theme colour: yellow, mint).
+ */
+fun onAccent(bg: Color): Color {
+    val w = contrastOf(Color.White.toArgb(), bg.toArgb())
+    return if (w >= 3.0 || w >= contrastOf(Color.Black.toArgb(), bg.toArgb())) Color.White else Color.Black
+}
+
+/**
+ * [GlassIconButton] in tinted glass: the theme colour fills it (still bending what is behind at
+ * the rim), the icon white or black, whichever stands out (see [onAccent]). iOS's 完成 button.
+ */
+@Composable
+fun GlassTintButton(
+    backdrop: LayerBackdrop,
+    style: GlassStyle,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 50.dp,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        if (pressed) 1.12f else 1f,
+        spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
+        label = "press",
+    )
+    val glow = remember { GlassGlow() }
+    androidx.compose.runtime.LaunchedEffect(pressed) { glow.follow(pressed) }
+    val tint = accentColor(style.dark).copy(alpha = TintAlpha)
+    val under = style.tint.compositeOver(if (style.dark) Color(0xFF161618) else Color.White)
+    Box(
+        modifier
+            .size(size)
+            .glass(backdrop, style, CapsuleShape, glow, scale = { scale }, surface = tint)
+            .clickable(interaction, indication = null, onClick = { glow.tapped = true; onClick() }),
+        contentAlignment = Alignment.Center,
+    ) {
+        Glyph(icon, onAccent(tint.compositeOver(under)))
     }
 }
 

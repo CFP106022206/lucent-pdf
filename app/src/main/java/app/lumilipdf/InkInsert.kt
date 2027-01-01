@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -532,11 +533,11 @@ private fun RoundButton(style: GlassStyle, icon: androidx.compose.ui.graphics.ve
     Box(
         Modifier
             .size(48.dp)
-            .background(if (blue && enabled) accentColor(style.dark) else style.well, CapsuleShape)
+            .background(if (blue && enabled) accentColor(style.dark).copy(alpha = TintAlpha) else style.well, CapsuleShape)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .pressable(Color(0x22000000)) { if (enabled) onClick() },
         contentAlignment = Alignment.Center,
-    ) { Glyph(icon, if (blue && enabled) Color.White else style.content, size = 22.dp) }
+    ) { Glyph(icon, if (blue && enabled) onAccent(accentColor(style.dark).copy(alpha = TintAlpha).compositeOver(style.panelTint.copy(alpha = 1f))) else style.content, size = 22.dp) }
 }
 
 /** Manage saved signatures: + draws a new one, the red minus removes one. */
