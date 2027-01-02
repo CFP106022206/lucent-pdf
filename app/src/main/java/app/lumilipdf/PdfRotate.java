@@ -68,7 +68,7 @@ public final class PdfRotate {
      * section (a table, or a stream when the file uses cross-reference streams).
      */
     static byte[] writeUpdate(byte[] pdf, Parser p, TreeMap<Integer, Indirect> changed) throws IOException {
-        byte[] tail = updateOnly(pdf, p, changed);
+        byte[] tail = updateOnly(PdfBytes.of(pdf), p, changed);
         byte[] all = new byte[pdf.length + tail.length];
         System.arraycopy(pdf, 0, all, 0, pdf.length);
         System.arraycopy(tail, 0, all, pdf.length, tail.length);
@@ -79,16 +79,16 @@ public final class PdfRotate {
      * The bytes [writeUpdate] appends to [pdf], without [pdf] itself: the file after the update is
      * [pdf] followed by these (no second copy of a large file in memory).
      */
-    static byte[] updateOnly(byte[] pdf, Parser p, TreeMap<Integer, Indirect> changed) throws IOException {
+    static byte[] updateOnly(PdfBytes pdf, Parser p, TreeMap<Integer, Indirect> changed) throws IOException {
         long prev = lastStartXref(pdf);
         boolean classic = prev >= 0 && startsWith(pdf, (int) prev, "xref");
-        int size = Math.max(trailerSize(pdf, prev, classic), (p.objects.isEmpty() ? 0 : p.objects.lastKey()) + 1);
+        int size = Math.max(trailerSize(pdf, prev, classic), p.maxNum() + 1);
         if (!changed.isEmpty()) size = Math.max(size, changed.lastKey() + 1);
 
         ByteArrayOutputStream bo = new ByteArrayOutputStream(4096);
         Writer w = new Writer(bo);
         w.pos = pdf.length; // offsets count from the start of the whole file
-        if (pdf.length > 0 && pdf[pdf.length - 1] != '\n' && pdf[pdf.length - 1] != '\r') w.ascii("\n");
+        if (pdf.length > 0 && pdf.at(pdf.length - 1) != '\n' && pdf.at(pdf.length - 1) != '\r') w.ascii("\n");
         TreeMap<Integer, Long> offsets = new TreeMap<>();
         TreeMap<Integer, Integer> gens = new TreeMap<>();
         for (Indirect o : changed.values()) {
@@ -172,17 +172,19 @@ public final class PdfRotate {
     }
 
     /** The first object number not used yet: for an object added by [writeUpdate]. */
-    static int nextFree(byte[] pdf, Parser p) {
+    static int nextFree(PdfBytes pdf, Parser p) {
         long prev = lastStartXref(pdf);
         boolean classic = prev >= 0 && startsWith(pdf, (int) prev, "xref");
-        return Math.max(trailerSize(pdf, prev, classic), (p.objects.isEmpty() ? 0 : p.objects.lastKey()) + 1);
+        return Math.max(trailerSize(pdf, prev, classic), p.maxNum() + 1);
     }
 
     /**
      * Per page: /Rotate and the lower-left corner of the visible box (CropBox, else MediaBox, both
      * inherited from the page tree), as {rotate, x0, y0} triples; null when the tree cannot be read.
      */
-    public static float[] pageGeometry(byte[] pdf) {
+    public static float[] pageGeometry(byte[] pdf) { return pageGeometry(PdfBytes.of(pdf)); }
+
+    public static float[] pageGeometry(PdfBytes pdf) {
         try {
             Parser p = new Parser(pdf);
             p.keepStreams = false;
@@ -207,7 +209,9 @@ public final class PdfRotate {
      * such a stamp (a native JNI abort, which nothing can catch), so those pages are never handed
      * to it. Null when the page tree cannot be read.
      */
-    public static int[] stampKinds(byte[] pdf) {
+    public static int[] stampKinds(byte[] pdf) { return stampKinds(PdfBytes.of(pdf)); }
+
+    public static int[] stampKinds(PdfBytes pdf) {
         try {
             Parser p = new Parser(pdf);
             p.keepStreams = false;
@@ -242,7 +246,7 @@ public final class PdfRotate {
         }
     }
 
-    private static int stampKind(Parser p, byte[] pdf, Dict page, boolean encrypted) {
+    private static int stampKind(Parser p, PdfBytes pdf, Dict page, boolean encrypted) {
         Obj a = resolve(p, page.map.get("/Annots"));
         if (!(a instanceof Arr)) return 0;
         int kind = 0;
@@ -288,7 +292,7 @@ public final class PdfRotate {
      * inline or grey pictures) it hands over as nothing, and then aborts on it (ToJavaStampAnnotation
      * adds the null). Content that cannot be read here counts as not readable.
      */
-    static boolean platformReads(Parser p, byte[] pdf, Obj o, int depth) {
+    static boolean platformReads(Parser p, PdfBytes pdf, Obj o, int depth) {
         if (o == null) return true;
         if (depth > 4) return false;
         Obj v = resolve(p, o);
@@ -471,41 +475,34 @@ public final class PdfRotate {
         }
     }
 
-    private static boolean startsWith(byte[] b, int at, String s) {
+    private static boolean startsWith(PdfBytes b, int at, String s) {
         if (at < 0 || at + s.length() > b.length) return false;
-        for (int k = 0; k < s.length(); k++) if (b[at + k] != s.charAt(k)) return false;
+        for (int k = 0; k < s.length(); k++) if (b.at(at + k) != s.charAt(k)) return false;
         return true;
     }
 
     /** The /Size [pdf]'s last cross-reference section gives (0 when not known). */
-    static int fileSize(byte[] pdf) {
+    static int fileSize(byte[] pdf) { return fileSize(PdfBytes.of(pdf)); }
+
+    static int fileSize(PdfBytes pdf) {
         long prev = lastStartXref(pdf);
         return trailerSize(pdf, prev, prev >= 0 && startsWith(pdf, (int) prev, "xref"));
     }
 
     /** Offset after the last "startxref", or -1. */
-    private static long lastStartXref(byte[] b) {
-        String tail = new String(b, Math.max(0, b.length - 2048), Math.min(b.length, 2048), StandardCharsets.ISO_8859_1);
-        int k = tail.lastIndexOf("startxref");
-        if (k < 0) return -1;
-        int s = k + 9;
-        while (s < tail.length() && !Character.isDigit(tail.charAt(s))) s++;
-        int e = s;
-        while (e < tail.length() && Character.isDigit(tail.charAt(e))) e++;
-        if (e == s) return -1;
-        long v = Long.parseLong(tail.substring(s, e));
-        return v < b.length ? v : -1;
+    private static long lastStartXref(PdfBytes b) {
+        return Parser.lastStartXref(b);
     }
 
     /** /Size of the cross-reference section at [at] (its trailer, or the stream's dictionary). */
-    private static int trailerSize(byte[] b, long at, boolean classic) {
+    private static int trailerSize(PdfBytes b, long at, boolean classic) {
         if (at < 0) return 0;
         try {
             Parser q = new Parser(b);
             q.i = (int) at;
             Dict d = null;
             if (classic) {
-                String s = new String(b, (int) at, Math.min(b.length - (int) at, 1 << 22), StandardCharsets.ISO_8859_1);
+                String s = b.ascii((int) at, (int) at + Math.min(b.length - (int) at, 1 << 22));
                 int k = s.indexOf("trailer");
                 if (k < 0) return 0;
                 q.i = (int) at + k + 7;

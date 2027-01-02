@@ -37,8 +37,10 @@ import java.util.TreeMap;
 public final class PdfFlatten {
     private PdfFlatten() {}
 
+    public static byte[] flattenUpdate(byte[] pdf) throws IOException { return flattenUpdate(PdfBytes.of(pdf)); }
+
     /** The bytes to append to [pdf] (an incremental update); empty when no page has anything to paint in. */
-    public static byte[] flattenUpdate(byte[] pdf) throws IOException {
+    public static byte[] flattenUpdate(PdfBytes pdf) throws IOException {
         Parser p = new Parser(pdf);
         p.keepStreams = false; // appearance streams are referred to, not read
         p.parseFile();
@@ -56,7 +58,7 @@ public final class PdfFlatten {
 
     /** [pdf] with [flattenUpdate] appended. */
     public static byte[] flatten(byte[] pdf) throws IOException {
-        byte[] tail = flattenUpdate(pdf);
+        byte[] tail = flattenUpdate(PdfBytes.of(pdf));
         if (tail.length == 0) return pdf;
         byte[] all = Arrays.copyOf(pdf, pdf.length + tail.length);
         System.arraycopy(tail, 0, all, pdf.length, tail.length);
@@ -64,7 +66,7 @@ public final class PdfFlatten {
     }
 
     private static void walk(
-        Parser p, byte[] pdf, Obj node, Obj resources,
+        Parser p, PdfBytes pdf, Obj node, Obj resources,
         TreeMap<Integer, Indirect> changed, int[] next, HashSet<Integer> seen
     ) throws IOException {
         if (!(node instanceof Ref)) return;
@@ -82,7 +84,7 @@ public final class PdfFlatten {
     }
 
     private static void page(
-        Parser p, byte[] pdf, Indirect io, Dict d, Obj res,
+        Parser p, PdfBytes pdf, Indirect io, Dict d, Obj res,
         TreeMap<Integer, Indirect> changed, int[] next
     ) throws IOException {
         Obj annots = PdfRotate.resolve(p, d.map.get("/Annots"));
@@ -151,7 +153,7 @@ public final class PdfFlatten {
      * What paints annotation [ad] into the page, its form put in [xobjects] as [name]; null when it
      * stays an annotation (see the class).
      */
-    private static String paint(Parser p, byte[] pdf, Dict ad, String name, Dict xobjects, TreeMap<Integer, Indirect> changed) throws IOException {
+    private static String paint(Parser p, PdfBytes pdf, Dict ad, String name, Dict xobjects, TreeMap<Integer, Indirect> changed) throws IOException {
         Obj st = PdfRotate.resolve(p, ad.map.get("/Subtype"));
         if (!(st instanceof Name)) return null;
         String sub = ((Name) st).raw;
@@ -205,7 +207,7 @@ public final class PdfFlatten {
             cd.map.put("/Subtype", new Name("/Form"));
             copy.value = cd;
             if (fo.stream != null) copy.stream = fo.stream;
-            else if (fo.streamStart >= 0 && fo.streamEnd <= pdf.length) copy.stream = Arrays.copyOfRange(pdf, fo.streamStart, fo.streamEnd);
+            else if (fo.streamStart >= 0 && fo.streamEnd <= pdf.length) copy.stream = pdf.slice(fo.streamStart, fo.streamEnd);
             else return null;
             copy.hasStream = true;
             changed.put(copy.num, copy);

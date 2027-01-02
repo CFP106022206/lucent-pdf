@@ -33,11 +33,13 @@ public final class PdfOthers {
     /** What [place] does with a stamp. */
     public static final int STAY = 0, MOVE = 1, DELETE = 2;
 
+    public static double[][] list(byte[] pdf) throws IOException { return list(PdfBytes.of(pdf)); }
+
     /**
      * Per page (from 0): for each stamp that may be moved, object number, generation and its
      * /Rect (x0, y0, x1, y1, PDF space, lower left first). Null when the file cannot be read so.
      */
-    public static double[][] list(byte[] pdf) throws IOException {
+    public static double[][] list(PdfBytes pdf) throws IOException {
         Parser p = open(pdf);
         if (p == null) return null;
         List<Indirect> pages = pages(p);
@@ -75,11 +77,13 @@ public final class PdfOthers {
         return out;
     }
 
+    public static byte[] alone(byte[] pdf, int index, int num, int gen) throws IOException { return alone(PdfBytes.of(pdf), index, num, gen); }
+
     /**
      * To append to [pdf]: page [index] with nothing on it but the stamp [num] (no page content,
      * no other annotation), so that what the stamp draws can be drawn alone.
      */
-    public static byte[] alone(byte[] pdf, int index, int num, int gen) throws IOException {
+    public static byte[] alone(PdfBytes pdf, int index, int num, int gen) throws IOException {
         Parser p = open(pdf);
         if (p == null) throw new IOException("not readable");
         List<Indirect> pages = pages(p);
@@ -104,12 +108,14 @@ public final class PdfOthers {
         return PdfRotate.updateOnly(pdf, p, changed);
     }
 
+    public static byte[] stampsOnly(byte[] pdf) throws IOException { return stampsOnly(PdfBytes.of(pdf)); }
+
     /**
      * To append to [pdf]: every page with annotations drawn without its own content, so that
      * only the annotations show (PdfDoc.stampLayer: other apps' stamps kept out of 深色背景's
      * filter). Empty when no page has any.
      */
-    public static byte[] stampsOnly(byte[] pdf) throws IOException {
+    public static byte[] stampsOnly(PdfBytes pdf) throws IOException {
         Parser p = open(pdf);
         if (p == null) throw new IOException("not readable");
         List<Indirect> pages = pages(p);
@@ -137,8 +143,10 @@ public final class PdfOthers {
         return PdfRotate.updateOnly(pdf, p, changed);
     }
 
+    public static byte[] hide(byte[] pdf, int[] nums) throws IOException { return hide(PdfBytes.of(pdf), nums); }
+
     /** To append to [pdf]: the stamps [nums] hidden (shown by the viewer meanwhile, as marks). */
-    public static byte[] hide(byte[] pdf, int[] nums) throws IOException {
+    public static byte[] hide(PdfBytes pdf, int[] nums) throws IOException {
         Parser p = open(pdf);
         if (p == null) throw new IOException("not readable");
         TreeMap<Integer, Indirect> changed = new TreeMap<>();
@@ -155,13 +163,15 @@ public final class PdfOthers {
         return PdfRotate.updateOnly(pdf, p, changed);
     }
 
+    public static byte[] place(byte[] pdf, int[] nums, int[] from, int[] to, int[] what, float[] rects) throws IOException { return place(PdfBytes.of(pdf), nums, from, to, what, rects); }
+
     /**
      * To append to [pdf]: the stamps [nums] (hidden by [hide], on pages [from]) shown again:
      * where they were ([STAY]), at [rects] (four each, PDF space of page [to], which may be
      * another page: [MOVE]), or taken off their page ([DELETE]). A stamp's note window goes
      * along to another page, and off with it.
      */
-    public static byte[] place(byte[] pdf, int[] nums, int[] from, int[] to, int[] what, float[] rects) throws IOException {
+    public static byte[] place(PdfBytes pdf, int[] nums, int[] from, int[] to, int[] what, float[] rects) throws IOException {
         Parser p = open(pdf);
         if (p == null) throw new IOException("not readable");
         List<Indirect> pages = pages(p);
@@ -248,7 +258,7 @@ public final class PdfOthers {
         l.items.removeIf(it -> it instanceof Ref && ((Ref) it).n == num);
     }
 
-    private static Parser open(byte[] pdf) throws IOException {
+    private static Parser open(PdfBytes pdf) throws IOException {
         Parser p = new Parser(pdf);
         p.keepStreams = false;
         p.parseFile();

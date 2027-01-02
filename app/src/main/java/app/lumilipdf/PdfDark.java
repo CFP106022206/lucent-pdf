@@ -46,11 +46,13 @@ public final class PdfDark {
     /** The paper's dark grey, #161618: the viewer's DarkPaper (PdfViewer.kt). */
     private static final String PAPER = f(0x16 / 255f) + " " + f(0x16 / 255f) + " " + f(0x18 / 255f) + " rg\n";
 
+    public static byte[] darkUpdate(byte[] pdf, boolean[] already) throws IOException { return darkUpdate(PdfBytes.of(pdf), already); }
+
     /**
      * The bytes to append to [pdf] (an incremental update) that make every page dark, except
      * those [already] dark of themselves (null: none), which stay as they are.
      */
-    public static byte[] darkUpdate(byte[] pdf, boolean[] already) throws IOException {
+    public static byte[] darkUpdate(PdfBytes pdf, boolean[] already) throws IOException {
         Parser p = new Parser(pdf);
         p.keepStreams = false; // content streams are read from [pdf] when needed
         p.parseFile();
@@ -75,14 +77,14 @@ public final class PdfDark {
 
     /** [pdf] with [darkUpdate] appended. */
     public static byte[] dark(byte[] pdf, boolean[] already) throws IOException {
-        byte[] tail = darkUpdate(pdf, already);
+        byte[] tail = darkUpdate(PdfBytes.of(pdf), already);
         byte[] all = Arrays.copyOf(pdf, pdf.length + tail.length);
         System.arraycopy(tail, 0, all, pdf.length, tail.length);
         return all;
     }
 
     private static void walk(
-        Parser p, byte[] pdf, Obj node, Obj resources, float[] media,
+        Parser p, PdfBytes pdf, Obj node, Obj resources, float[] media,
         TreeMap<Integer, Indirect> changed, int[] next, HashSet<Integer> seen,
         Ref diff, Ref hue, Ref mul, Ref scr, int[] done, boolean[] already
     ) throws IOException {
@@ -183,7 +185,7 @@ public final class PdfDark {
      * The page's content as one stream for [form] (its filter set there): a single stream is
      * taken as it is; several are decompressed, joined and compressed again.
      */
-    private static byte[] contents(Parser p, byte[] pdf, Obj c, Dict form) throws IOException {
+    private static byte[] contents(Parser p, PdfBytes pdf, Obj c, Dict form) throws IOException {
         Obj v = c;
         if (v instanceof Ref) {
             Indirect io = p.objects.get(((Ref) v).n);
@@ -210,10 +212,10 @@ public final class PdfDark {
         return deflate(all.toByteArray());
     }
 
-    private static byte[] raw(byte[] pdf, Indirect io) throws IOException {
+    private static byte[] raw(PdfBytes pdf, Indirect io) throws IOException {
         if (io.stream != null) return io.stream;
         if (io.streamStart < 0 || io.streamEnd > pdf.length) throw new IOException("page content unreadable");
-        return Arrays.copyOfRange(pdf, io.streamStart, io.streamEnd);
+        return pdf.slice(io.streamStart, io.streamEnd);
     }
 
     /** Stream data without its filter; only Flate (without predictors) or none. */

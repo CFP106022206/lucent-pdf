@@ -92,43 +92,20 @@ class PdfDoc private constructor(
     private var geometryRead = false
 
     /**
-     * The file the renderer reads, as bytes (it owns its descriptor: read again by name). One
-     * array for every reader while the file stays as it is, kept softly (let go before memory
-     * runs out), read by one thread at a time: a big file is in memory once, not once per reader.
+     * The file the renderer reads, for the Java readers ([PdfBytes]: read as it is looked at, a
+     * few blocks in memory, however big the file). Each caller its own, closed when done; the
+     * renderer owns its descriptor, so the file is opened again by name.
      */
-    private fun fileBytes(): ByteArray {
-        synchronized(bytesLock) {
-            val w = workFile
-            val key = listOf(w?.path ?: fileUri.toString(), w?.length() ?: -1L, w?.lastModified() ?: -1L, bytesVersion)
-            bytesCache?.takeIf { it.first == key }?.second?.get()?.let { return it }
-            bytesCache = null // the old one may go before the new one is read
-            val b = w?.readBytes() ?: readWhole(fileUri)
-            bytesCache = key to java.lang.ref.SoftReference(b)
-            return b
-        }
-    }
-    private val bytesLock = Any()
-    /** Changes with the file ([stampsUnknown]): [bytesCache] is for it as it was. */
-    @Volatile private var bytesVersion = 0
-    @Volatile private var bytesCache: Pair<List<Any>, java.lang.ref.SoftReference<ByteArray>>? = null
-
-    /** [uri] whole, into an array of its size (a plain readBytes() holds it twice at the end). */
-    private fun readWhole(uri: Uri): ByteArray {
+    private fun fileBytes(): PdfBytes {
+        workFile?.let { return PdfBytes.open(it) }
         val cr = appContext.contentResolver
-        val n = runCatching { cr.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull() ?: -1L
-        return cr.openInputStream(uri)!!.use { input ->
-            if (n !in 1L..(Int.MAX_VALUE - 8).toLong()) return@use input.readBytes()
-            val b = ByteArray(n.toInt())
-            var at = 0
-            while (at < b.size) {
-                val r = input.read(b, at, b.size - at)
-                if (r < 0) break
-                at += r
-            }
-            when {
-                at < b.size -> b.copyOf(at)
-                else -> input.readBytes().let { more -> if (more.isEmpty()) b else b + more }
-            }
+        val pfd = cr.openFileDescriptor(fileUri, "r") ?: error("can't open the file")
+        return try {
+            PdfBytes.open(java.io.FileInputStream(pfd.fileDescriptor).channel, pfd)
+        } catch (e: Exception) {
+            // not a file that can be read at any place (a pipe): whole, into memory
+            runCatching { pfd.close() }
+            PdfBytes.of(cr.openInputStream(fileUri)!!.use { it.readBytes() })
         }
     }
 
@@ -151,7 +128,6 @@ class PdfDoc private constructor(
     /** The file changed (saved, a page edit): its stamps are looked at again. */
     private fun stampsUnknown() = synchronized(stampsLock) {
         fileVersion++
-        bytesVersion++
         stampsKnown = false
         stampsChecking = false
     }
@@ -167,7 +143,7 @@ class PdfDoc private constructor(
         val at = fileUri
         Thread({
             val res = runCatching {
-                if (src != workFile || at != fileUri) null else kindsOf(fileBytes())
+                if (src != workFile || at != fileUri) null else fileBytes().use { kindsOf(it) }
             }.onFailure { android.util.Log.w("LumiliPDF", "stamp kinds", it) }
             val r = res.getOrNull()
             val redraw = synchronized(stampsLock) {
@@ -192,10 +168,10 @@ class PdfDoc private constructor(
      * [PdfRotate.stampKinds] of the document in [bytes]. An encrypted file's stamps are looked
      * at decrypted ([PdfDecryptor]); if it cannot be decrypted, no stamp of it is read.
      */
-    private fun kindsOf(bytes: ByteArray): IntArray? {
+    private fun kindsOf(bytes: PdfBytes): IntArray? {
         val r = PdfRotate.stampKinds(bytes) ?: return null
         if (!encrypted || r.all { it == 0 }) return r
-        val again = runCatching { PdfRotate.stampKinds(PdfDecryptor.decrypt(bytes, password)) }
+        val again = runCatching { plainOf(bytes).use { PdfRotate.stampKinds(it) } }
             .onFailure { android.util.Log.w("LumiliPDF", "stamps of an encrypted file", it) }.getOrNull()
         val out = if (again != null && again.size == r.size) again else IntArray(r.size) { if (r[it] != 0) 2 else 0 }
         android.util.Log.i("LumiliPDF", "stamps of an encrypted file: ${again?.contentToString()} -> ${out.contentToString()}")
@@ -204,22 +180,32 @@ class PdfDoc private constructor(
 
     /**
      * [bytes] (the open document, or a file written from it, still encrypted if it is) as the
-     * Java readers and updaters take it: decrypted when [locked] ([PdfDecryptor]).
+     * Java readers and updaters take it, to close when done: decrypted when [locked]
+     * ([PdfDecryptor], into a file of its own), else [bytes] itself (closing it twice is fine).
      */
-    private fun plainOf(bytes: ByteArray, locked: Boolean = encrypted): ByteArray =
-        if (locked) PdfDecryptor.decrypt(bytes, password) else bytes
-
-    /** [plainOf] the file the renderer reads, kept while it stays that file ([fileVersion]). */
-    private fun plainFileBytes(): ByteArray {
-        if (!encrypted) return fileBytes()
-        val v = fileVersion
-        plainCache?.takeIf { it.first == v }?.second?.get()?.let { return it }
-        return plainOf(fileBytes()).also { plainCache = v to java.lang.ref.SoftReference(it) }
+    private fun plainOf(bytes: PdfBytes, locked: Boolean = encrypted): PdfBytes {
+        if (!locked) return bytes
+        val f = cacheFile(appContext, "plain")
+        try {
+            val did = f.outputStream().buffered().use { PdfDecryptor.decrypt(bytes, password, it) }
+            if (!did) return bytes
+            return PdfBytes.open(f)
+        } finally {
+            f.delete() // read while open; gone when closed
+        }
     }
-    @Volatile private var plainCache: Pair<Int, java.lang.ref.SoftReference<ByteArray>>? = null
+
+    /** [plainOf] the file the renderer reads. */
+    private fun plainFileBytes(): PdfBytes {
+        val b = fileBytes()
+        if (!encrypted) return b
+        val p = try { plainOf(b) } catch (e: Throwable) { b.close(); throw e }
+        if (p !== b) b.close()
+        return p
+    }
 
     /** An update worked out on [plain] ([plainOf] [bytes]), to append to [bytes] itself: encrypted as it is when [locked]. */
-    private fun tailFor(bytes: ByteArray, plain: ByteArray, tail: ByteArray, locked: Boolean = encrypted): ByteArray =
+    private fun tailFor(bytes: PdfBytes, plain: PdfBytes, tail: ByteArray, locked: Boolean = encrypted): ByteArray =
         if (!locked || tail.isEmpty()) tail else PdfDecryptor.encryptUpdate(bytes, plain, tail, password)
 
     /** Tries since the file last changed that ran out of memory: after a few, the kinds stay unknown. */
@@ -236,7 +222,7 @@ class PdfDoc private constructor(
     /** Page [index]'s annotations may be read through the platform (worked out here if not known yet). */
     private fun annotationsReadable(index: Int): Boolean {
         if (!stampsKnown) {
-            val res = runCatching { kindsOf(fileBytes()) }
+            val res = runCatching { fileBytes().use { kindsOf(it) } }
                 .onFailure { android.util.Log.w("LumiliPDF", "stamp kinds", it) }
             // out of memory just then (the check of the file as it was still holds that): none read now, looked at again later
             if (outOfMemory(res)) return false
@@ -256,7 +242,7 @@ class PdfDoc private constructor(
 
     private fun geometryOf(index: Int): FloatArray {
         if (!geometryRead) {
-            val r = runCatching { PdfRotate.pageGeometry(readFrom ?: plainFileBytes()) }
+            val r = runCatching { readFrom?.let { PdfRotate.pageGeometry(it) } ?: plainFileBytes().use { PdfRotate.pageGeometry(it) } }
                 .onFailure { android.util.Log.w("LumiliPDF", "page geometry", it) }
             geometry = r.getOrNull()
             // out of memory just then (another big read at the same time): tried again next time
@@ -433,9 +419,16 @@ class PdfDoc private constructor(
             ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
                 .use { renderer.write(it, false) }
             // only rendered from: decrypted, the stamps alone
-            val plain = plainOf(f.readBytes())
-            val tail = PdfOthers.stampsOnly(plain)
-            f.outputStream().use { it.write(plain); it.write(tail) }
+            val tail = PdfBytes.open(f).use { b -> plainOf(b).use { plain ->
+                val t = PdfOthers.stampsOnly(plain)
+                if (plain !== b) {
+                    val g2 = cacheFile(appContext, "stamps")
+                    g2.outputStream().buffered().use { plain.writeTo(it); it.write(t) }
+                    if (!g2.renameTo(f)) error("can't replace the file")
+                    ByteArray(0)
+                } else t
+            } }
+            if (tail.isNotEmpty()) java.io.FileOutputStream(f, true).use { it.write(tail) }
             val fd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
             val r = try {
                 openRenderer(fd, password)
@@ -586,12 +579,20 @@ class PdfDoc private constructor(
         // still encrypted (as the file is): what is done to it below is encrypted the same way
         val locked = encrypted && !unlock
         // the engine would keep the encryption of a file with only restrictions: taken off here
-        if (encrypted && unlock) f.writeBytes(PdfDecryptor.decrypt(f.readBytes(), password))
+        if (encrypted && unlock) {
+            val d = File(f.path + ".plain")
+            try {
+                val did = PdfBytes.open(f).use { src -> d.outputStream().buffered().use { PdfDecryptor.decrypt(src, password, it) } }
+                if (did && !d.renameTo(f)) error("can't replace the file")
+            } finally {
+                d.delete()
+            }
+        }
         // (PdfCompact reads no encrypted file: pages taken out stay in it, unseen)
         if (pagesEdited && !locked) {
             val c = File(f.path + ".compact")
             try {
-                val did = c.outputStream().buffered().use { PdfCompact.compact(f.readBytes(), it) }
+                val did = PdfBytes.open(f).use { src -> c.outputStream().buffered().use { PdfCompact.compact(src, it) } }
                 if (did && !c.renameTo(f)) error("can't replace the file")
             } catch (e: Throwable) {
                 if (e is OutOfMemoryError || e is Exception) android.util.Log.w("LumiliPDF", "compact", e) else throw e
@@ -613,9 +614,9 @@ class PdfDoc private constructor(
      */
     private fun fixStamps(f: File, locked: Boolean) {
         try {
-            val bytes = f.readBytes()
-            val plain = plainOf(bytes, locked)
-            val tail = tailFor(bytes, plain, PdfStampFix.fixUpdate(plain, "/Multiply"), locked)
+            val tail = PdfBytes.open(f).use { bytes ->
+                plainOf(bytes, locked).use { plain -> tailFor(bytes, plain, PdfStampFix.fixUpdate(plain, "/Multiply"), locked) }
+            }
             if (tail.isNotEmpty()) java.io.FileOutputStream(f, true).use { it.write(tail) }
         } catch (e: Throwable) {
             if (e is OutOfMemoryError || e is Exception) android.util.Log.w("LumiliPDF", "fix stamps", e) else throw e
@@ -648,9 +649,7 @@ class PdfDoc private constructor(
         try {
             val locked = encrypted && !unlock
             writeTo(tmp, unlock)
-            val bytes = tmp.readBytes()
-            tmp.delete()
-            val plain = plainOf(bytes, locked)
+            PdfBytes.open(tmp).use { bytes -> plainOf(bytes, locked).use { plain ->
             // dark first: the annotations painted in after it keep their colours, as in the viewer
             var tail = ByteArray(0)
             if (dark) {
@@ -658,21 +657,22 @@ class PdfDoc private constructor(
                 tail = PdfDark.darkUpdate(plain, already)
                 // our highlighter on dark paper lightens (as the viewer draws it): a saved one
                 // multiplies, which would darken it away
-                tail += runCatching { PdfStampFix.fixUpdate(plain + tail, "/Screen") }.getOrDefault(ByteArray(0))
+                tail += runCatching { PdfStampFix.fixUpdate(plain.plus(tail), "/Screen") }.getOrDefault(ByteArray(0))
             }
             if (flat) {
-                val before = if (tail.isEmpty()) plain else plain + tail
+                val before = plain.plus(tail)
                 tail += PdfFlatten.flattenUpdate(before)
             }
             java.io.FileOutputStream(out.fileDescriptor).buffered().use { o ->
                 if (locked) {
-                    o.write(bytes)
+                    bytes.writeTo(o)
                     o.write(tailFor(bytes, plain, tail, locked))
                 } else {
-                    o.write(plain)
+                    plain.writeTo(o)
                     o.write(tail)
                 }
             }
+            } }
         } finally {
             tmp.delete()
         }
@@ -858,7 +858,7 @@ class PdfDoc private constructor(
         val f = cacheFile(context, "work")
         try {
             writeTo(plain, unlock = true)
-            f.outputStream().buffered().use { PdfEncryptor.encrypt(plain.readBytes(), newPassword, it) }
+            PdfBytes.open(plain).use { src -> f.outputStream().buffered().use { PdfEncryptor.encrypt(src, newPassword, it) } }
         } catch (e: Throwable) {
             f.delete()
             throw e
@@ -974,10 +974,10 @@ class PdfDoc private constructor(
         val delta = newWork(context, "delta")
         val f = newWork(context)
         try {
-            val now = if (first) made!!.readBytes() else stateBytes(stepAt)
-            val tail = PdfPages.arrangeUpdate(now, src, turn, like)
+            writeState(if (first) listOf(made!!) else stateParts(stepAt), f)
+            val tail = PdfBytes.open(f).use { PdfPages.arrangeUpdate(it, src, turn, like) }
             delta.writeBytes(tail)
-            f.outputStream().use { it.write(now); it.write(tail) }
+            java.io.FileOutputStream(f, true).use { it.write(tail) }
             switchTo(f)
         } catch (e: Throwable) {
             made?.delete()
@@ -1018,7 +1018,7 @@ class PdfDoc private constructor(
                 f,
                 ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE,
             ).use { renderer.write(it, false) }
-            val tail = PdfPages.arrangeUpdate(f.readBytes(), src, turn, like)
+            val tail = PdfBytes.open(f).use { PdfPages.arrangeUpdate(it, src, turn, like) }
             java.io.FileOutputStream(f, true).use { it.write(tail) }
             switchTo(f)
         } catch (e: Throwable) {
@@ -1035,23 +1035,12 @@ class PdfDoc private constructor(
         stepAt = -1
     }
 
-    /** The document as it is at step [k]: the base and the updates up to it. */
-    private fun stateBytes(k: Int): ByteArray {
-        val parts = listOf(historyBase!!) + (1..k).map { steps[it].delta!! }
-        val out = ByteArray(parts.sumOf { it.length() }.toInt())
-        var at = 0
-        for (p in parts) p.inputStream().use { at += it.readNBytesCompat(out, at, p.length().toInt()) }
-        return out
-    }
+    /** The files that make the document as it is at step [k]: the base and the updates up to it. */
+    private fun stateParts(k: Int): List<File> = listOf(historyBase!!) + (1..k).map { steps[it].delta!! }
 
-    private fun java.io.InputStream.readNBytesCompat(b: ByteArray, off: Int, len: Int): Int {
-        var n = 0
-        while (n < len) {
-            val r = read(b, off + n, len - n)
-            if (r < 0) break
-            n += r
-        }
-        return n
+    /** [parts] one after the other into [to]. */
+    private fun writeState(parts: List<File>, to: File) {
+        to.outputStream().buffered().use { out -> for (p in parts) p.inputStream().use { it.copyTo(out, 1 shl 16) } }
     }
 
     /** Runs [block], turning running out of memory or storage into [PagesNoMemory] / [PagesNoSpace]. */
@@ -1204,7 +1193,7 @@ class PdfDoc private constructor(
     private fun takeAround(index: Int): List<InkStroke> {
         // none of ours in the file there, none put there since: nothing to write out for
         if (applied.none { it.page == index } &&
-            runCatching { PdfStampFix.splitPage(plainFileBytes(), index) == null }.getOrDefault(false)
+            runCatching { plainFileBytes().use { PdfStampFix.splitPage(it, index) } == null }.getOrDefault(false)
         ) return emptyList()
         val all = cacheFile(appContext, "work")
         val only = cacheFile(appContext, "read")
@@ -1212,11 +1201,12 @@ class PdfDoc private constructor(
         try {
             ParcelFileDescriptor.open(all, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
                 .use { renderer.write(it, false) }
-            val bytes = all.readBytes()
-            val plain = plainOf(bytes)
+            val bytes = PdfBytes.open(all)
+            val plain = try { plainOf(bytes) } catch (e: Throwable) { bytes.close(); throw e }
+            try {
             val split = PdfStampFix.splitPage(plain, index) ?: return emptyList()
             // only read from: decrypted
-            only.outputStream().use { it.write(plain); it.write(split.ours) }
+            only.outputStream().buffered().use { plain.writeTo(it); it.write(split.ours) }
             val out = ArrayList<InkStroke>()
             var read = 0
             readFrom = plain // the photos as the open document has them (see wholePhoto)
@@ -1245,7 +1235,12 @@ class PdfDoc private constructor(
                 readFrom = null
             }
             if (read != split.count) return emptyList()
-            java.io.FileOutputStream(all, true).use { it.write(tailFor(bytes, plain, split.others)) }
+            val tail = tailFor(bytes, plain, split.others)
+            java.io.FileOutputStream(all, true).use { it.write(tail) }
+            } finally {
+                plain.close()
+                bytes.close()
+            }
             reopen(all)
             kept = true
             android.util.Log.i("LumiliPDF", "take around p$index: ${out.size} marks")
@@ -1277,7 +1272,7 @@ class PdfDoc private constructor(
         if (closed) return@withContext emptyList()
         val v = synchronized(stampsLock) { fileVersion }
         val found = othersFound?.takeIf { it.first == v }?.second
-            ?: runCatching { PdfOthers.list(plainFileBytes()) }.onFailure { android.util.Log.w("LumiliPDF", "other stamps", it) }
+            ?: runCatching { plainFileBytes().use { PdfOthers.list(it) } }.onFailure { android.util.Log.w("LumiliPDF", "other stamps", it) }
                 .getOrNull().also { othersFound = v to it }
             ?: return@withContext emptyList()
         val out = ArrayList<OtherStamp>()
@@ -1321,17 +1316,24 @@ class PdfDoc private constructor(
         try {
             ParcelFileDescriptor.open(all, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
                 .use { renderer.write(it, false) }
-            val bytes = all.readBytes()
-            val plain = plainOf(bytes)
+            val bytes = PdfBytes.open(all)
+            val plain = try { plainOf(bytes) } catch (e: Throwable) { bytes.close(); throw e }
             val out = ArrayList<InkStroke>()
+            val took = try {
             for (o in todo) {
                 val img = runCatching { drawAlone(plain, o) }
                     .onFailure { android.util.Log.w("LumiliPDF", "draw stamp ${o.num} alone", it) }.getOrNull() ?: continue
                 out += InkStroke(o.page, InkTool.Pen, 0, 0f, o.quad.copyOf(), smooth = false, image = img, other = o)
             }
             if (out.isEmpty()) return@withContext emptyList()
-            val took = out.map { it.other!! }
-            java.io.FileOutputStream(all, true).use { it.write(tailFor(bytes, plain, PdfOthers.hide(plain, took.map { it.num }.toIntArray()))) }
+            val t = out.map { it.other!! }
+            val tail = tailFor(bytes, plain, PdfOthers.hide(plain, t.map { it.num }.toIntArray()))
+            java.io.FileOutputStream(all, true).use { it.write(tail) }
+            t
+            } finally {
+                plain.close()
+                bytes.close()
+            }
             reopen(all)
             kept = true
             took.forEach { lifted[it.num] = it; liftedTo.remove(it.num) }
@@ -1347,10 +1349,11 @@ class PdfDoc private constructor(
 
     /** What stamp [o] draws, alone on a clear picture of its box. */
     @SuppressLint("NewApi")
-    private fun drawAlone(bytes: ByteArray, o: OtherStamp): Bitmap? {
+    private fun drawAlone(bytes: PdfBytes, o: OtherStamp): Bitmap? {
         val f = cacheFile(appContext, "alone")
         try {
-            f.outputStream().use { it.write(bytes); it.write(PdfOthers.alone(bytes, o.page, o.num, o.gen)) }
+            val alone = PdfOthers.alone(bytes, o.page, o.num, o.gen)
+            f.outputStream().buffered().use { bytes.writeTo(it); it.write(alone) }
             val fd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
             val r = try {
                 openRenderer(fd, password)
@@ -1431,9 +1434,9 @@ class PdfDoc private constructor(
                 }
             }
         }
-        val bytes = f.readBytes()
-        val plain = plainOf(bytes, locked)
-        val tail = tailFor(bytes, plain, PdfOthers.place(plain, nums, from, to, what, rects), locked)
+        val tail = PdfBytes.open(f).use { bytes ->
+            plainOf(bytes, locked).use { plain -> tailFor(bytes, plain, PdfOthers.place(plain, nums, from, to, what, rects), locked) }
+        }
         if (tail.isNotEmpty()) java.io.FileOutputStream(f, true).use { it.write(tail) }
     }
 
@@ -1613,7 +1616,8 @@ class PdfDoc private constructor(
         if ((0 until 4).all { k -> q[k * 2] in -0.5f..w && q[k * 2 + 1] in -0.5f..h }) return null
         var best: PdfStampFix.Photo? = null
         var bestErr = Float.MAX_VALUE
-        for (ph in PdfStampFix.photos(readFrom ?: plainFileBytes(), index)) {
+        val photos = readFrom?.let { PdfStampFix.photos(it, index) } ?: plainFileBytes().use { PdfStampFix.photos(it, index) }
+        for (ph in photos) {
             val m = ph.m
             val user = floatArrayOf(m[2] + m[4], m[3] + m[5], m[0] + m[2] + m[4], m[1] + m[3] + m[5], m[0] + m[4], m[1] + m[5], m[4], m[5])
             val d = FloatArray(8)
@@ -1632,7 +1636,7 @@ class PdfDoc private constructor(
     }
 
     /** While [takeAround] reads: the open document as written out, which the file may not be yet. */
-    @Volatile private var readFrom: ByteArray? = null
+    @Volatile private var readFrom: PdfBytes? = null
 
     private fun argb(bmp: Bitmap): Bitmap =
         if (bmp.config == Bitmap.Config.ARGB_8888) bmp else bmp.copy(Bitmap.Config.ARGB_8888, false)
@@ -1976,7 +1980,7 @@ class PdfDoc private constructor(
          */
         private fun sweepCache(context: Context) {
             val week = System.currentTimeMillis() - 7L * 24 * 3600 * 1000
-            val kinds = listOf("work-", "delta-", "save-", "copy-", "protect-", "stream-")
+            val kinds = listOf("work-", "delta-", "save-", "copy-", "protect-", "stream-", "plain-")
             context.cacheDir.listFiles()?.forEach { f ->
                 if (f.isFile && f.name.endsWith(".pdf") && kinds.any { f.name.startsWith(it) } && f.lastModified() < week) f.delete()
             }

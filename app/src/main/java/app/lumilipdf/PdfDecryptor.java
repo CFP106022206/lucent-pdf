@@ -54,7 +54,9 @@ public final class PdfDecryptor {
     private static final int NONE = 0, RC4 = 1, AES = 2;
 
     /** Whether [pdf]'s trailer names an /Encrypt dictionary (true also when it cannot be read). */
-    public static boolean isEncrypted(byte[] pdf) {
+    public static boolean isEncrypted(byte[] pdf) { return isEncrypted(PdfBytes.of(pdf)); }
+
+    public static boolean isEncrypted(PdfBytes pdf) {
         try {
             Parser p = new Parser(pdf);
             p.keepStreams = false;
@@ -78,6 +80,10 @@ public final class PdfDecryptor {
      * password nor as the owner's.
      */
     public static boolean decrypt(byte[] pdf, String password, OutputStream out) throws IOException {
+        return decrypt(PdfBytes.of(pdf), password, out);
+    }
+
+    public static boolean decrypt(PdfBytes pdf, String password, OutputStream out) throws IOException {
         Parser p = new Parser(pdf);
         p.parseFile();
         if (p.trailer == null || !p.trailer.map.containsKey("/Root")) throw new IOException("document catalog not found");
@@ -118,6 +124,10 @@ public final class PdfDecryptor {
      * (PdfStampFix, PdfOthers, PdfDark…) goes into the encrypted file, which stays as it was.
      */
     public static byte[] encryptUpdate(byte[] enc, byte[] plain, byte[] tail, String password) throws IOException {
+        return encryptUpdate(PdfBytes.of(enc), PdfBytes.of(plain), tail, password);
+    }
+
+    public static byte[] encryptUpdate(PdfBytes enc, PdfBytes plain, byte[] tail, String password) throws IOException {
         if (tail.length == 0) return tail;
         Parser ep = new Parser(enc);
         ep.keepStreams = false;
@@ -133,8 +143,8 @@ public final class PdfDecryptor {
         Parser tp = new Parser(tail);
         tp.parseFile();
         int next = Math.max(PdfRotate.fileSize(enc), 1);
-        if (!ep.objects.isEmpty()) next = Math.max(next, ep.objects.lastKey() + 1);
-        if (!pp.objects.isEmpty()) next = Math.max(next, pp.objects.lastKey() + 1);
+        next = Math.max(next, ep.maxNum() + 1);
+        next = Math.max(next, pp.maxNum() + 1);
         Map<Integer, Integer> renum = new java.util.HashMap<>();
         for (Indirect o : tp.objects.values()) if (!pp.objects.containsKey(o.num)) renum.put(o.num, next++);
         java.security.SecureRandom rnd = new java.security.SecureRandom();

@@ -47,8 +47,10 @@ public final class PdfStampFix {
     /** "liuli" and version 1, in 0.01 pt units: PdfDoc.MARK_CODE. */
     private static final int[] MARK = {108, 105, 117, 108, 105, 20};
 
+    public static byte[] fixUpdate(byte[] pdf, String blend) throws IOException { return fixUpdate(PdfBytes.of(pdf), blend); }
+
     /** The bytes to append to [pdf] (an incremental update); empty when nothing needs it. */
-    public static byte[] fixUpdate(byte[] pdf, String blend) throws IOException {
+    public static byte[] fixUpdate(PdfBytes pdf, String blend) throws IOException {
         Parser p = new Parser(pdf);
         p.keepStreams = false; // appearance streams are read from [pdf] when needed
         p.parseFile();
@@ -79,6 +81,8 @@ public final class PdfStampFix {
         Split(byte[] ours, byte[] others, int count) { this.ours = ours; this.others = others; this.count = count; }
     }
 
+    public static Split splitPage(byte[] pdf, int index) throws IOException { return splitPage(PdfBytes.of(pdf), index); }
+
     /**
      * Page [index] (from 0) split in two by who made its annotations, for a page the platform
      * must not read (PdfDoc.takeInk: another app's stamp there draws text): the platform reads our
@@ -86,7 +90,7 @@ public final class PdfStampFix {
      * without them. Nothing in any annotation changes, only which ones the page lists. Null when
      * the page has none of ours, or the file cannot be handled so (encrypted).
      */
-    public static Split splitPage(byte[] pdf, int index) throws IOException {
+    public static Split splitPage(PdfBytes pdf, int index) throws IOException {
         Parser p = new Parser(pdf);
         p.keepStreams = false;
         p.parseFile();
@@ -118,7 +122,7 @@ public final class PdfStampFix {
     }
 
     /** The update that makes [page]'s annotations [list] ([raw]: its /Annots as the page has it). */
-    private static byte[] listed(byte[] pdf, Parser p, Indirect page, Obj raw, Arr list) throws IOException {
+    private static byte[] listed(PdfBytes pdf, Parser p, Indirect page, Obj raw, Arr list) throws IOException {
         TreeMap<Integer, Indirect> changed = new TreeMap<>();
         if (raw instanceof Ref && p.objects.get(((Ref) raw).n) != null) {
             Indirect a = new Indirect(((Ref) raw).n, ((Ref) raw).g);
@@ -146,6 +150,8 @@ public final class PdfStampFix {
         Photo(float[] m, int width, int height, int[] argb) { this.m = m; this.width = width; this.height = height; this.argb = argb; }
     }
 
+    public static List<Photo> photos(byte[] pdf, int index) throws IOException { return photos(PdfBytes.of(pdf), index); }
+
     /**
      * The photos in our stamps on page [index] (from 0), read from the file itself. The platform
      * hands a stamp's picture over only as far as the stamp's box shows it (the rest transparent,
@@ -153,7 +159,7 @@ public final class PdfStampFix {
      * lose the rest at the next save. Only pictures the way the platform writes them (8-bit RGB,
      * Flate, with an 8-bit grey Flate soft mask or none); others are left out.
      */
-    public static List<Photo> photos(byte[] pdf, int index) throws IOException {
+    public static List<Photo> photos(PdfBytes pdf, int index) throws IOException {
         List<Photo> out = new ArrayList<>();
         Parser p = new Parser(pdf);
         p.keepStreams = false;
@@ -182,7 +188,7 @@ public final class PdfStampFix {
         return out;
     }
 
-    private static Photo photo(Parser p, byte[] pdf, Dict ad, Indirect fo) throws IOException {
+    private static Photo photo(Parser p, PdfBytes pdf, Dict ad, Indirect fo) throws IOException {
         Dict form = (Dict) fo.value;
         byte[] c = content(p, pdf, fo);
         if (c == null) return null;
@@ -291,7 +297,7 @@ public final class PdfStampFix {
     }
 
     private static void page(
-        Parser p, byte[] pdf, Indirect io, String blend,
+        Parser p, PdfBytes pdf, Indirect io, String blend,
         TreeMap<Integer, Indirect> changed, int[] next, HashSet<Integer> done
     ) throws IOException {
         Dict d = (Dict) io.value;
@@ -357,7 +363,7 @@ public final class PdfStampFix {
     }
 
     /** The appearance form of [ad] when it is one of our stamps (it draws our sign), else null. */
-    static Indirect ours(Parser p, byte[] pdf, Dict ad) {
+    static Indirect ours(Parser p, PdfBytes pdf, Dict ad) {
         Obj st = PdfRotate.resolve(p, ad.map.get("/Subtype"));
         if (!(st instanceof Name) || !((Name) st).raw.equals("/Stamp")) return null;
         Dict ap = PdfRotate.dict(p, ad.map.get("/AP"));
@@ -369,11 +375,11 @@ public final class PdfStampFix {
         return data != null && hasMark(data) ? fo : null;
     }
 
-    static byte[] content(Parser p, byte[] pdf, Indirect io) {
+    static byte[] content(Parser p, PdfBytes pdf, Indirect io) {
         byte[] raw = io.stream;
         if (raw == null) {
             if (io.streamStart < 0 || io.streamEnd > pdf.length) return null;
-            raw = Arrays.copyOfRange(pdf, io.streamStart, io.streamEnd);
+            raw = pdf.slice(io.streamStart, io.streamEnd);
         }
         Dict sd = (Dict) io.value;
         Obj f = PdfRotate.resolve(p, sd.map.get("/Filter"));
@@ -486,7 +492,7 @@ public final class PdfStampFix {
     }
 
     /** Gives the translucent graphics states of our appearance [fo] the blend mode [blend]. */
-    private static void blend(Parser p, byte[] pdf, Indirect fo, String blend, TreeMap<Integer, Indirect> changed, HashSet<Integer> done) {
+    private static void blend(Parser p, PdfBytes pdf, Indirect fo, String blend, TreeMap<Integer, Indirect> changed, HashSet<Integer> done) {
         if (!done.add(fo.num)) return;
         Dict form = (Dict) fo.value;
         Obj resRaw = form.map.get("/Resources");
@@ -528,7 +534,7 @@ public final class PdfStampFix {
                 put(changed, (Ref) resRaw, nr);
             } else {
                 byte[] raw = fo.stream != null ? fo.stream
-                    : fo.streamStart >= 0 && fo.streamEnd <= pdf.length ? Arrays.copyOfRange(pdf, fo.streamStart, fo.streamEnd) : null;
+                    : fo.streamStart >= 0 && fo.streamEnd <= pdf.length ? pdf.slice(fo.streamStart, fo.streamEnd) : null;
                 if (raw == null || changed.containsKey(fo.num)) return;
                 Indirect copy = new Indirect(fo.num, fo.gen);
                 Dict cd = new Dict();
@@ -544,7 +550,7 @@ public final class PdfStampFix {
     }
 
     /** Round corners, and round ends (square for a highlighter), set first thing in our appearance [fo]. */
-    private static void style(Parser p, byte[] pdf, Indirect fo, TreeMap<Integer, Indirect> changed, HashSet<Integer> done) {
+    private static void style(Parser p, PdfBytes pdf, Indirect fo, TreeMap<Integer, Indirect> changed, HashSet<Integer> done) {
         if (!done.add(-2_000_000_000 + fo.num)) return;
         Indirect cur = changed.containsKey(fo.num) ? changed.get(fo.num) : fo;
         byte[] c = content(p, pdf, cur);

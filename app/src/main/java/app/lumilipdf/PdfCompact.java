@@ -27,11 +27,13 @@ import java.util.Map;
 public final class PdfCompact {
     private PdfCompact() {}
 
+    public static boolean compact(byte[] pdf, OutputStream out) throws IOException { return compact(PdfBytes.of(pdf), out); }
+
     /**
      * Writes [pdf] without its unreachable objects to [out] and returns true; returns false (and
      * writes nothing) when there is nothing to leave out.
      */
-    public static boolean compact(byte[] pdf, OutputStream out) throws IOException {
+    public static boolean compact(PdfBytes pdf, OutputStream out) throws IOException {
         Parser p = new Parser(pdf);
         p.keepStreams = false;
         p.parseFile();
@@ -96,7 +98,7 @@ public final class PdfCompact {
                 d.map.put("/Length", new Num(Integer.toString(len)));
                 w.obj(d, null);
                 w.ascii("\nstream\n");
-                out.write(pdf, io.streamStart, len);
+                pdf.writeTo(out, io.streamStart, io.streamEnd);
                 w.pos += len;
                 w.ascii("\nendstream");
             } else {
@@ -150,11 +152,11 @@ public final class PdfCompact {
     }
 
     /** The header's version, e.g. 1.7 (the catalog's /Version, if any, stays in the catalog). */
-    private static String version(byte[] pdf) {
-        if (pdf.length > 8 && pdf[0] == '%' && pdf[1] == 'P' && pdf[2] == 'D' && pdf[3] == 'F' && pdf[4] == '-') {
+    private static String version(PdfBytes pdf) {
+        if (pdf.length > 8 && pdf.at(0) == '%' && pdf.at(1) == 'P' && pdf.at(2) == 'D' && pdf.at(3) == 'F' && pdf.at(4) == '-') {
             StringBuilder v = new StringBuilder();
             for (int k = 5; k < Math.min(pdf.length, 12); k++) {
-                char c = (char) pdf[k];
+                char c = (char) pdf.at(k);
                 if ((c >= '0' && c <= '9') || c == '.') v.append(c); else break;
             }
             if (v.length() >= 3) return v.toString();

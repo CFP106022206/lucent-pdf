@@ -83,15 +83,17 @@ public final class PdfPages {
      * into it.
      */
     public static byte[] arrange(byte[] pdf, int[] src, int[] turn, int[] like) throws IOException {
-        byte[] tail = arrangeUpdate(pdf, src, turn, like);
+        byte[] tail = arrangeUpdate(PdfBytes.of(pdf), src, turn, like);
         byte[] all = new byte[pdf.length + tail.length];
         System.arraycopy(pdf, 0, all, 0, pdf.length);
         System.arraycopy(tail, 0, all, pdf.length, tail.length);
         return all;
     }
 
+    public static byte[] arrangeUpdate(byte[] pdf, int[] src, int[] turn, int[] like) throws IOException { return arrangeUpdate(PdfBytes.of(pdf), src, turn, like); }
+
     /** As [arrange], only the bytes to append to [pdf]. */
-    public static byte[] arrangeUpdate(byte[] pdf, int[] src, int[] turn, int[] like) throws IOException {
+    public static byte[] arrangeUpdate(PdfBytes pdf, int[] src, int[] turn, int[] like) throws IOException {
         if (src.length == 0) throw new IOException("no pages left");
         Parser p = open(pdf);
         Dict catalog = PdfRotate.dict(p, p.trailer.map.get("/Root"));
@@ -480,7 +482,7 @@ public final class PdfPages {
 
     // ---- page tree ----
 
-    private static Parser open(byte[] pdf) throws IOException {
+    private static Parser open(PdfBytes pdf) throws IOException {
         Parser p = new Parser(pdf);
         p.keepStreams = false; // only dictionaries change: no copy of every stream in memory
         p.parseFile();
