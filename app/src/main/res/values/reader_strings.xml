@@ -179,7 +179,7 @@
 
     <!-- password -->
     <string name="protect_title">Encrypt</string>
-    <string name="protect_desc">Opening this file will need the password (AES-256). The file is backed up first: Restore Original brings it back within 7 days.</string>
+    <string name="protect_desc">AES-256 encryption</string>
     <string name="password">Password</string>
     <string name="password_again">Verify</string>
     <string name="password_mismatch">The passwords don’t match.</string>

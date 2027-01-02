@@ -160,7 +160,7 @@
     <string name="no_signatures">还没有签名，点左上角 + 添加</string>
 
     <string name="protect_title">加密</string>
-    <string name="protect_desc">以后打开这个文件需要密码（AES-256）。原文件会先备份，7 天内可以恢复原版。</string>
+    <string name="protect_desc">AES-256 加密</string>
     <string name="password">密码</string>
     <string name="password_again">再次输入</string>
     <string name="password_mismatch">两次输入的密码不一致</string>
