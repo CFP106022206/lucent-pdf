@@ -207,18 +207,6 @@ public final class PdfRotate {
      * such a stamp (a native JNI abort, which nothing can catch), so those pages are never handed
      * to it. Null when the page tree cannot be read.
      */
-    /** [pdf]'s last trailer has an /Encrypt entry (true also when it cannot be read). */
-    public static boolean encrypted(byte[] pdf) {
-        try {
-            Parser p = new Parser(pdf);
-            p.keepStreams = false;
-            p.parseFile();
-            return p.trailer == null || p.trailer.map.containsKey("/Encrypt");
-        } catch (Exception e) {
-            return true;
-        }
-    }
-
     public static int[] stampKinds(byte[] pdf) {
         try {
             Parser p = new Parser(pdf);

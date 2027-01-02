@@ -58,9 +58,8 @@ class PdfDoc private constructor(
     @Volatile var baseSig: String?,
 ) : Closeable {
 
-    @Volatile private var docThread: Thread? = null
     private val executor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "pdf-render").apply { priority = Thread.NORM_PRIORITY + 1; docThread = this }
+        Thread(r, "pdf-render").apply { priority = Thread.NORM_PRIORITY + 1 }
     }
     private val dispatcher = executor.asCoroutineDispatcher()
 
@@ -146,40 +145,18 @@ class PdfDoc private constructor(
     }
 
     /**
-     * [PdfRotate.stampKinds] of the document in [bytes]. An encrypted file's streams cannot be
-     * read from its bytes (only its fonts would tell, and a curve or a grey picture takes the
-     * platform's reader down as well): when it has stamps, they are looked at in a copy without
-     * the encryption, which the engine writes. If that cannot be had, no stamp of it is read.
+     * [PdfRotate.stampKinds] of the document in [bytes]. An encrypted file's stamps are looked
+     * at decrypted ([PdfDecryptor]); if it cannot be decrypted, no stamp of it is read.
      */
     private fun kindsOf(bytes: ByteArray): IntArray? {
         val r = PdfRotate.stampKinds(bytes) ?: return null
         if (!encrypted || r.all { it == 0 }) return r
-        val again = runCatching {
-            val plain = onDocThread { unlockedBytes() }
-            // the engine may keep the encryption (a file with only restrictions): then not known
-            if (PdfRotate.encrypted(plain)) null else PdfRotate.stampKinds(plain)
-        }.onFailure { android.util.Log.w("LumiliPDF", "stamps of an encrypted file", it) }.getOrNull()
+        val again = runCatching { PdfRotate.stampKinds(PdfDecryptor.decrypt(bytes, password)) }
+            .onFailure { android.util.Log.w("LumiliPDF", "stamps of an encrypted file", it) }.getOrNull()
         val out = if (again != null && again.size == r.size) again else IntArray(r.size) { if (r[it] != 0) 2 else 0 }
-        android.util.Log.i("LumiliPDF", "stamps of an encrypted file: ${r.contentToString()} -> ${again?.contentToString()} -> ${out.contentToString()}")
+        android.util.Log.i("LumiliPDF", "stamps of an encrypted file: ${again?.contentToString()} -> ${out.contentToString()}")
         return out
     }
-
-    /** The open document written out without its encryption. On the document's own thread. */
-    private fun unlockedBytes(): ByteArray {
-        if (closed) throw CancellationException("document closed")
-        val f = cacheFile(appContext, "plain")
-        try {
-            ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
-                .use { renderer.write(it, true) }
-            return f.readBytes()
-        } finally {
-            f.delete()
-        }
-    }
-
-    /** Runs [block] on the document's own thread (where the renderer may be used), waiting for it. */
-    private fun <T> onDocThread(block: () -> T): T =
-        if (Thread.currentThread() === docThread) block() else executor.submit(java.util.concurrent.Callable { block() }).get()
 
     /** Page [index]'s annotations may be read through the platform (worked out here if not known yet). */
     private fun annotationsReadable(index: Int): Boolean {
@@ -511,14 +488,15 @@ class PdfDoc private constructor(
         pageText(index).ifBlank { null } ?: ocr[index]?.text?.ifBlank { null }
 
     /**
-     * Writes the whole document to [out] with encryption and permission flags stripped (pdfium
-     * save-as-copy: objects are copied as they are, nothing is re-rendered). Same idea as saving
-     * with PDF_ENCRYPT_NONE in PyMuPDF.
+     * Writes the whole document to [out] with encryption and permission flags stripped: the
+     * engine writes it as it is, [PdfDecryptor] takes the encryption off (objects are copied as
+     * they are, nothing is re-rendered). The engine's own way (write with
+     * removePasswordProtection) keeps the encryption of a file that has only restrictions.
      */
     suspend fun writeUnlocked(context: Context, out: ParcelFileDescriptor) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
-        if (!pagesEdited && !inkWritten) {
-            renderer.write(out, true)
+        if (!encrypted && !pagesEdited && !inkWritten) {
+            renderer.write(out, false)
             return@withContext
         }
         val tmp = cacheFile(context, "copy")
@@ -539,8 +517,12 @@ class PdfDoc private constructor(
      * [f] is simply the engine's copy.
      */
     private fun writeTo(f: File, unlock: Boolean) {
-        ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE).use { renderer.write(it, unlock) }
-        if (encrypted && !unlock) return
+        ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE).use { renderer.write(it, false) }
+        if (encrypted) {
+            if (!unlock) return
+            // the engine would keep the encryption of a file with only restrictions: taken off here
+            f.writeBytes(PdfDecryptor.decrypt(f.readBytes(), password))
+        }
         if (pagesEdited) {
             val c = File(f.path + ".compact")
             try {
@@ -582,8 +564,8 @@ class PdfDoc private constructor(
      */
     suspend fun writeCopy(context: Context, out: ParcelFileDescriptor, unlock: Boolean, dark: Boolean, flat: Boolean = false) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
-        if (!dark && !flat && ((!pagesEdited && !inkWritten) || (encrypted && !unlock))) {
-            renderer.write(out, unlock)
+        if (!dark && !flat && (if (encrypted) !unlock else !pagesEdited && !inkWritten)) {
+            renderer.write(out, false)
             return@withContext
         }
         val tmp = cacheFile(context, "copy")

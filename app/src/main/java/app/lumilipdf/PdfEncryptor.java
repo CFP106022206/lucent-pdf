@@ -22,7 +22,7 @@ import javax.crypto.spec.SecretKeySpec;
  * Adds an open password to an unencrypted PDF: AES-256 (standard security handler, revision 6,
  * ISO 32000-2), the strongest the format defines and what current readers expect.
  *
- * The platform renderer can remove encryption but not add it, so this rewrites the file itself:
+ * The platform renderer cannot add encryption (and [PdfDecryptor] takes it off), so this rewrites the file itself:
  * every object is parsed, its strings and stream data are encrypted, and a new file with a fresh
  * cross-reference table is written. Object streams are unpacked into plain objects on the way.
  * No dependencies beyond the JDK's crypto.
@@ -129,7 +129,7 @@ public final class PdfEncryptor {
         w.flush();
     }
 
-    private static byte[] passwordBytes(String password) {
+    static byte[] passwordBytes(String password) {
         byte[] b = password.getBytes(StandardCharsets.UTF_8);
         return b.length > 127 ? Arrays.copyOf(b, 127) : b;
     }
@@ -580,7 +580,13 @@ public final class PdfEncryptor {
             for (Indirect o : new ArrayList<>(objects.values())) {
                 if (o.stream == null || !(o.value instanceof Dict) || !isType((Dict) o.value, "/ObjStm")) continue;
                 Dict d = (Dict) o.value;
-                byte[] data = inflate(o.stream);
+                // compressed as a rule; a writer may leave it plain
+                Obj f = d.map.get("/Filter");
+                if (f instanceof Arr && ((Arr) f).items.size() == 1) f = ((Arr) f).items.get(0);
+                byte[] data;
+                if (f == null) data = o.stream;
+                else if (f instanceof Name && ((Name) f).raw.equals("/FlateDecode")) data = inflate(o.stream);
+                else throw new IOException("object stream filter");
                 int n = (int) Double.parseDouble(((Num) d.map.get("/N")).raw);
                 int first = (int) Double.parseDouble(((Num) d.map.get("/First")).raw);
                 Parser sub = new Parser(data);
