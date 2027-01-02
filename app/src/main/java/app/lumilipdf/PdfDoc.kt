@@ -1881,7 +1881,25 @@ class PdfDoc private constructor(
         return byPage.keys
     }
 
+    private val holdLock = Any()
+    private var holds = 0
+    private var closeAsked = false
+
+    /**
+     * Keeps the document open until [release]: closed meanwhile (the reader left), it closes
+     * then. For work started from the reader that must finish (a copy being saved, 另存).
+     */
+    fun hold() = synchronized(holdLock) { holds++ }
+
+    fun release() {
+        val now = synchronized(holdLock) { holds--; holds == 0 && closeAsked }
+        if (now) close()
+    }
+
     override fun close() {
+        synchronized(holdLock) {
+            if (holds > 0) { closeAsked = true; return }
+        }
         if (closed) return
         closed = true
         executor.execute {

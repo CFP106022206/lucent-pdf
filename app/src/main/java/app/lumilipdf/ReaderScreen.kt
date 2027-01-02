@@ -538,13 +538,18 @@ private fun Reader(
         if (dest == null) return@rememberLauncherForActivityResult
         Toast.makeText(context, context.getString(R.string.saving), Toast.LENGTH_SHORT).show()
         // finished even when the reader is left meanwhile (a big file takes a while): the
-        // document closes after it
+        // document closes after it ([PdfDoc.hold])
+        doc.hold()
         scope.launch(kotlinx.coroutines.NonCancellable) {
-            val ok = runCatching {
-                val out = withContext(Dispatchers.IO) { context.contentResolver.openFileDescriptor(dest, "wt") }
-                    ?: error("can't write the file")
-                out.use { doc.writeCopy(context, it, unlock = false, dark = copyDark, flat = copyFlat) }
-            }.onFailure { android.util.Log.w("LumiliPDF", "save copy", it) }.isSuccess
+            val ok = try {
+                runCatching {
+                    val out = withContext(Dispatchers.IO) { context.contentResolver.openFileDescriptor(dest, "wt") }
+                        ?: error("can't write the file")
+                    out.use { doc.writeCopy(context, it, unlock = false, dark = copyDark, flat = copyFlat) }
+                }.onFailure { android.util.Log.w("LumiliPDF", "save copy", it) }.isSuccess
+            } finally {
+                doc.release()
+            }
             if (!ok) runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, dest) }
             Toast.makeText(context, context.getString(if (ok) R.string.saved_copy else R.string.save_failed), Toast.LENGTH_SHORT).show()
         }
