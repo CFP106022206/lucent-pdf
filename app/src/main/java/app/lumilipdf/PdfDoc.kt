@@ -127,11 +127,12 @@ class PdfDoc private constructor(
      * places only, so the renderer's own reading is not disturbed.
      */
     private fun fileBytes(): PdfBytes {
-        val d = pfd.dup()
+        // The stream owns the duplicate: closing it closes its channel and the descriptor both.
+        val s = ParcelFileDescriptor.AutoCloseInputStream(pfd.dup())
         return try {
-            PdfBytes.open(java.io.FileInputStream(d.fileDescriptor).channel, d)
+            PdfBytes.open(s.channel, s)
         } catch (e: Throwable) {
-            runCatching { d.close() }
+            runCatching { s.close() }
             throw e
         }
     }
@@ -2263,11 +2264,11 @@ class PdfDoc private constructor(
          * [hasEncryptDict], looking at the head and tail alone, did not see it.
          */
         private fun encryptedByTrailer(pfd: ParcelFileDescriptor): Boolean {
-            val d = pfd.dup()
+            val s = ParcelFileDescriptor.AutoCloseInputStream(pfd.dup())
             val b = try {
-                PdfBytes.open(java.io.FileInputStream(d.fileDescriptor).channel, d)
+                PdfBytes.open(s.channel, s)
             } catch (e: Throwable) {
-                runCatching { d.close() }
+                runCatching { s.close() }
                 return true
             }
             return b.use { PdfDecryptor.isEncrypted(it) }
