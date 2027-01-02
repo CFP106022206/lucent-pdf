@@ -1360,9 +1360,19 @@ class PdfDoc private constructor(
         }
     }
 
-    /** What stamp [o] draws, alone on a clear picture of its box. */
+    /**
+     * Another app's stamp taken up ([liftOthers]) drawn again with its long side [longSide] px:
+     * for one shown bigger than it was taken up with. Null when it is not taken up (any more).
+     */
+    suspend fun sharperOther(o: OtherStamp, longSide: Int): Bitmap? = withContext(dispatcher) {
+        if (closed || o.num !in lifted) return@withContext null
+        runCatching { plainFileBytes().use { drawAlone(it, o, longSide) } }
+            .onFailure { android.util.Log.w("LumiliPDF", "draw stamp ${o.num} again", it) }.getOrNull()
+    }
+
+    /** What stamp [o] draws, alone on a clear picture of its box ([longSide]: its long side, px; else as big as sharp enough to zoom in on a little). */
     @SuppressLint("NewApi")
-    private fun drawAlone(bytes: PdfBytes, o: OtherStamp): Bitmap? {
+    private fun drawAlone(bytes: PdfBytes, o: OtherStamp, longSide: Int = 0): Bitmap? {
         val f = cacheFile(appContext, "alone")
         try {
             val alone = PdfOthers.alone(bytes, o.page, o.num, o.gen)
@@ -1381,7 +1391,8 @@ class PdfDoc private constructor(
                     val h = q[5] - q[1]
                     if (w <= 0f || h <= 0f) return null
                     // sharp enough to zoom in on a little; never a huge picture
-                    val k = (1536f / maxOf(w, h)).coerceAtMost(4f)
+                    var k = if (longSide > 0) longSide / maxOf(w, h) else (1536f / maxOf(w, h)).coerceAtMost(4f)
+                    if (w * h * k * k > 6e6f) k = kotlin.math.sqrt(6e6f / (w * h))
                     val bw = (w * k).roundToInt().coerceAtLeast(1)
                     val bh = (h * k).roundToInt().coerceAtLeast(1)
                     val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)

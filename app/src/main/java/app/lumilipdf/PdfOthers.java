@@ -102,6 +102,16 @@ public final class PdfOthers {
         Arr only = new Arr();
         only.items.add(new Ref(num, gen));
         nd.map.put("/Annots", only);
+        // taken up ([hide]): drawn all the same
+        Indirect st = p.objects.get(num);
+        if (st != null && st.value instanceof Dict && (flags(p, (Dict) st.value) & 2) != 0) {
+            Dict sd = new Dict();
+            sd.map.putAll(((Dict) st.value).map);
+            sd.map.put("/F", new Num(Integer.toString(flags(p, sd) & ~2)));
+            Indirect so = new Indirect(st.num, st.gen);
+            so.value = sd;
+            changed.put(so.num, so);
+        }
         Indirect np = new Indirect(io.num, io.gen);
         np.value = nd;
         changed.put(np.num, np);

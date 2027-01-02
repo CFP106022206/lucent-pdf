@@ -1012,6 +1012,35 @@ private fun Reader(
         }
     }
 
+    // Other apps' stamps taken up are pictures (PdfDoc.liftOthers): shown bigger than they were
+    // drawn (resized, zoomed in), drawn again sharper once the view settles (PdfDoc.sharperOther).
+    LaunchedEffect(ink.active) {
+        if (!ink.active) return@LaunchedEffect
+        snapshotFlow { Triple(state.zoom, ink.strokes.filter { it.other != null }, ink.moving) }
+            .collectLatest { (zoom, list, moving) ->
+                if (moving || list.isEmpty()) return@collectLatest
+                kotlinx.coroutines.delay(350)
+                for (st in list) {
+                    val o = st.other ?: continue
+                    if (st.page !in 0 until state.pageCount) continue
+                    val img = o.sharper ?: st.image ?: continue
+                    val q = st.fullQuad
+                    val a = kotlin.math.hypot(q[2] - q[0], q[3] - q[1])
+                    val b = kotlin.math.hypot(q[6] - q[0], q[7] - q[1])
+                    if (a <= 0f || b <= 0f) continue
+                    val shown = maxOf(a, b) * state.pageW / state.ptsW(st.page) * zoom
+                    val have = maxOf(img.width, img.height)
+                    if (shown <= have * 1.25f) continue
+                    // a little sharper than shown; never a huge picture (long side, pixels)
+                    val ratio = minOf(a, b) / maxOf(a, b)
+                    var want = minOf(shown * 1.2f, 3072f)
+                    if (want * want * ratio > 6e6f) want = kotlin.math.sqrt(6e6f / ratio)
+                    if (want <= have * 1.1f) continue
+                    doc.sharperOther(o, want.roundToInt())?.let { o.sharper = it }
+                }
+            }
+    }
+
     // Other apps' stamps the lasso took: taken up whole (to move, resize or delete as one, see
     // PdfDoc.liftOthers) and selected with the rest. Once taken up they must become marks, or
     // the next save would take them for deleted: never cut off halfway, never during a save.

@@ -37,7 +37,13 @@ enum class InkTool(
  * the file, its box [quad] (corners, page points) when it was taken up. It can only be moved,
  * resized or deleted as a whole: what it draws is never changed (see PdfOthers).
  */
-class OtherStamp(val page: Int, val num: Int, val gen: Int, val quad: FloatArray)
+class OtherStamp(val page: Int, val num: Int, val gen: Int, val quad: FloatArray) {
+    /**
+     * The stamp drawn again sharper, when it is shown bigger than the picture it was taken up with
+     * (resized, zoomed in): drawn in its place ([InkPainter]). Shared by every copy of the mark.
+     */
+    var sharper by mutableStateOf<android.graphics.Bitmap?>(null)
+}
 
 /**
  * One mark on one page, in page coordinates (PDF points, origin top-left). Usually a stroke through
@@ -1505,7 +1511,7 @@ class InkPainter {
 
     /** [s]'s photo placed by its whole-picture corners, only the part [c] of it, at [alpha]. */
     private fun drawPhoto(canvas: Canvas, s: InkStroke, c: FloatArray?, alpha: Int) {
-        val img = s.image ?: return
+        val img = s.other?.sharper ?: s.image ?: return
         val w = img.width.toFloat(); val h = img.height.toFloat()
         val q = s.fullQuad
         photoMatrix.setPolyToPoly(floatArrayOf(0f, 0f, w, 0f, 0f, h), 0, floatArrayOf(q[0], q[1], q[2], q[3], q[6], q[7]), 0, 3)
