@@ -842,6 +842,7 @@ class PdfDoc private constructor(
             fileBytes().use { src -> f.outputStream().buffered().use { src.writeTo(it); it.write(tail) } }
             return
         }
+        android.util.Log.i("LumiliPDF", "written whole by the engine (encrypted $encrypted, shadow lost $shadowLost)")
         ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
             .use { renderer.write(it, false) }
     }
@@ -1106,7 +1107,10 @@ class PdfDoc private constructor(
             val fd = pfd.fileDescriptor
             val size = pfd.statSize
             val total = f.length()
-            if (size < 1024 || size >= total) return -1
+            if (size < 1024 || size >= total) {
+                android.util.Log.i("LumiliPDF", "append back: file $size bytes, copy $total")
+                return -1
+            }
             java.io.RandomAccessFile(f, "r").use { src ->
                 val n = minOf(65536L, size).toInt()
                 fun same(at: Long): Boolean {
@@ -1122,7 +1126,8 @@ class PdfDoc private constructor(
                     src.readFully(b)
                     return a.contentEquals(b)
                 }
-                if (!same(0) || !same(size - n)) return -1
+                if (!same(0)) { android.util.Log.i("LumiliPDF", "append back: start differs ($size / $total)"); return -1 }
+                if (!same(size - n)) { android.util.Log.i("LumiliPDF", "append back: end differs ($size / $total)"); return -1 }
                 val buf = ByteArray(1 shl 16)
                 var at = size
                 src.seek(size)
@@ -1577,7 +1582,10 @@ class PdfDoc private constructor(
             val shd = if (remove.isEmpty()) null else shadowOf(index)
             remove.sortedDescending().forEach {
                 page.removePageAnnotation(it)
-                if (shd != null) { if (it < shd.size) shd.removeAt(it) else shadowLost = true }
+                if (shd != null) {
+                    if (it < shd.size) shd.removeAt(it)
+                    else { android.util.Log.w("LumiliPDF", "shadow lost: p$index took $it, list has ${shd.size}"); shadowLost = true }
+                }
             }
             if (remove.isNotEmpty()) {
                 onlyTaken = asFile || onlyTaken
@@ -2224,7 +2232,10 @@ class PdfDoc private constructor(
                     if (sh == null) return@stampsOnto
                     // the engine numbers them as the file does: else what the open document is
                     // can no longer be told from the file (written whole then)
-                    if (at != sh.size) shadowLost = true
+                    if (at != sh.size) {
+                        android.util.Log.w("LumiliPDF", "shadow lost: p$index stamp at $at, list has ${sh.size}")
+                        shadowLost = true
+                    }
                     sh.add(marks)
                 }
             }
