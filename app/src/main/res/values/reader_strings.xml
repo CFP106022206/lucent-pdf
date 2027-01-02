@@ -74,6 +74,13 @@
     <string name="decrypted">Decrypted</string>
     <string name="decrypt_failed">Couldn\'t decrypt: %1$s</string>
     <string name="save_protected_menu">Encrypt…</string>
+    <!-- 清除编辑历史: the file written once without earlier versions (incremental updates) -->
+    <string name="clean_menu">Clear Edit History</string>
+    <string name="cleaning">Clearing edit history…</string>
+    <string name="cleaned">Edit history cleared: %1$s → %2$s</string>
+    <string name="clean_nothing">There is no edit history to clear</string>
+    <string name="clean_signed">This file is digitally signed: clearing its edit history would break the signature, so nothing was changed</string>
+    <string name="clean_failed">Couldn\'t clear edit history: %1$s</string>
     <string name="open_other_menu">Open Another File…</string>
 
     <!-- title menu -->

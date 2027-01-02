@@ -91,6 +91,12 @@
             android:exported="false"
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.NoDisplay" />
+        <!-- 分享: the file sent without its old versions (a copy in the cache). -->
+        <provider
+            android:name=".ShareProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <provider
             android:name=".UpdateProvider"
             android:authorities="${applicationId}.update"

@@ -33,7 +33,23 @@ public final class PdfCompact {
      * Writes [pdf] without its unreachable objects to [out] and returns true; returns false (and
      * writes nothing) when there is nothing to leave out.
      */
-    public static boolean compact(PdfBytes pdf, OutputStream out) throws IOException {
+    public static boolean compact(PdfBytes pdf, OutputStream out) throws IOException { return compact(pdf, out, false); }
+
+    /** A signed file: rewriting it would break its signatures ([clean] leaves it). */
+    public static final class Signed extends IOException {
+        Signed() { super("digitally signed"); }
+    }
+
+    /**
+     * 清除旧版本: as [compact], and also when every object is still used but the file keeps
+     * earlier versions of them (incremental updates: what markup was before it was changed or
+     * deleted, readable with the right tool), all of it written once, the newest of each. Throws
+     * [Signed] for a file with signatures (kept as it is then: an update after signing is how a
+     * signed file stays valid).
+     */
+    public static boolean clean(PdfBytes pdf, OutputStream out) throws IOException { return compact(pdf, out, true); }
+
+    private static boolean compact(PdfBytes pdf, OutputStream out, boolean older) throws IOException {
         Parser p = new Parser(pdf);
         p.keepStreams = false;
         p.parseFile();
@@ -47,6 +63,7 @@ public final class PdfCompact {
         BitSet live = new BitSet();
         Dict catalog = PdfRotate.dict(p, p.trailer.map.get("/Root"));
         if (catalog == null) throw new IOException("document catalog not found");
+        if (older && signed(p, catalog)) throw new Signed();
         tree(p, catalog.map.get("/Pages"), live, new BitSet(), 0);
         if (live.isEmpty()) throw new IOException("no pages found");
 
@@ -76,7 +93,8 @@ public final class PdfCompact {
         for (Indirect io : p.objects.values()) {
             if (!seen.get(io.num) && !(io.value instanceof Dict && Parser.isType((Dict) io.value, "/ObjStm"))) { drop = true; break; }
         }
-        if (!drop) return false;
+        // earlier versions: more than one cross-reference section
+        if (!drop && !(older && p.trailer.map.containsKey("/Prev"))) return false;
 
         int size = p.objects.isEmpty() ? 1 : p.objects.lastKey() + 1;
         long[] offsets = new long[size];
@@ -132,6 +150,20 @@ public final class PdfCompact {
         w.ascii("\nstartxref\n" + xref + "\n%%EOF\n");
         w.flush();
         return true;
+    }
+
+    /** Whether the form says the file has signatures (/SigFlags bit 1), or it has /Perms (DocMDP). */
+    private static boolean signed(Parser p, Dict catalog) {
+        if (catalog.map.containsKey("/Perms")) return true;
+        Dict form = PdfRotate.dict(p, catalog.map.get("/AcroForm"));
+        if (form == null) return false;
+        Obj f = PdfRotate.resolve(p, form.map.get("/SigFlags"));
+        if (!(f instanceof Num)) return false;
+        try {
+            return (Integer.parseInt(((Num) f).raw.trim()) & 1) != 0;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     /** Every page and page-tree node under [node], into [out]. */

@@ -72,6 +72,7 @@ object WorkCopy {
             .put("uri", uri.toString())
             .put("file", copy.name)
             .put("sig", sig ?: "")
+            .put("path", FileInfo.devicePath(context, uri) ?: "")
             .put("len", copy.length())
             .put("t", System.currentTimeMillis())
         val m = meta(context, uri)
@@ -117,6 +118,31 @@ object WorkCopy {
         val b = backupFile(context, uri)
         val t = b.lastModified()
         return if (b.isFile && b.length() > 0 && t > System.currentTimeMillis() - BACKUP_DAYS * DAY) t else null
+    }
+
+    /**
+     * [uri] opened, nothing waiting for it, but a copy waits for the same file reached through
+     * another link (another app handed it over, or it was opened from 最近打开 before): the same
+     * place on the device, and the file still as the copy started from it (its record's sig; one
+     * changed since is left to be asked about where it was made). That copy, and the backup, wait
+     * for [uri] from now on, as after a rename ([move]). [path]: [uri]'s on the device.
+     */
+    fun adoptTwin(context: Context, uri: Uri, path: String, sig: Lazy<String?>): Boolean = synchronized(this) {
+        if (meta(context, uri).isFile) return false
+        val records = dir(context).listFiles { g -> g.name.endsWith(".json") } ?: return false
+        for (m in records) {
+            val o = runCatching { org.json.JSONObject(m.readText()) }.getOrNull() ?: continue
+            val other = o.optString("uri").takeIf { it.isNotEmpty() }?.let { Uri.parse(it) } ?: continue
+            if (other == uri) continue
+            val p = o.optString("path").ifEmpty { null } ?: FileInfo.devicePath(context, other)
+            if (p != path) continue
+            val want = o.optString("sig")
+            if (want.isEmpty() || sig.value != want) continue
+            move(context, other, uri)
+            android.util.Log.i("LumiliPDF", "the copy waiting under another link is this file's now")
+            return true
+        }
+        false
     }
 
     /** The file was renamed (its address changed): its copy and backup go with it. */

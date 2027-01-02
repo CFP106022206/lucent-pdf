@@ -65,6 +65,13 @@
     <string name="decrypted">已解密</string>
     <string name="decrypt_failed">解密失败：%1$s</string>
     <string name="save_protected_menu">加密…</string>
+    <!-- 清除编辑历史: the file written once without earlier versions (incremental updates) -->
+    <string name="clean_menu">清除编辑历史</string>
+    <string name="cleaning">正在清除编辑历史…</string>
+    <string name="cleaned">已清除编辑历史：%1$s → %2$s</string>
+    <string name="clean_nothing">没有可清除的编辑历史</string>
+    <string name="clean_signed">文件带数字签名，清除编辑历史会让签名失效，所以没有改动</string>
+    <string name="clean_failed">清除失败：%1$s</string>
     <string name="open_other_menu">打开其他文件…</string>
 
     <string name="rename_menu">重命名…</string>

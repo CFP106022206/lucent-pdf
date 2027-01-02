@@ -107,6 +107,18 @@ object FileInfo {
         return null
     }
 
+    /**
+     * Whether [other] is the file [uri] is, reached another way: the same place on the device
+     * ([path], [uri]'s) and the same bytes (the size and the last 64 KB, [signature]; [sig] is
+     * [uri]'s, worked out once by the caller). False when either cannot be told (no path for a
+     * cloud file, [other] no longer readable).
+     */
+    fun sameFile(context: Context, other: Uri, path: String, sig: Lazy<String?>): Boolean {
+        if (devicePath(context, other) != path) return false
+        val s = sig.value ?: return false
+        return signature(context, other) == s
+    }
+
     /** [granted] itself if it is the file at [path], or the file in it if it is a folder holding [path]. */
     private fun twinIn(context: Context, granted: Uri, path: String): Uri? {
         if (DocumentsContract.isTreeUri(granted)) {

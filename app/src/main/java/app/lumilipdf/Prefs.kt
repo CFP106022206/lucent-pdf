@@ -198,6 +198,51 @@ class Prefs(context: Context) {
         if (old != uri) texts(old)?.let { sp.edit().putString("texts:$uri", it).remove("texts:$old").apply() }
     }
 
+    /** [twinsOf]: the same file under other links, found when it was opened (for this run). */
+    private val twinsOf = java.util.concurrent.ConcurrentHashMap<Uri, List<Uri>>()
+
+    /** The same file under other links, as [findTwins] found them: what changes here goes there too. */
+    fun twins(uri: Uri): List<Uri> = twinsOf[uri].orEmpty()
+
+    /**
+     * [uri] opened: the same file under the other links this app keeps something by (最近打开, texts'
+     * words, 深色背景; [same] tells, it needs them still readable), kept for this run ([twins]), and
+     * their texts' words and 深色背景 brought over. Through a link not kept ([kept] false: another
+     * app handed the file over for this once) a twin's replace its own: the twin, in 最近打开, is
+     * where they are current (what changed through this link went there too, it cannot be read to
+     * be found again later); through a kept one only what it lacks.
+     */
+    fun findTwins(uri: Uri, kept: Boolean, same: (Uri) -> Boolean): List<Uri> {
+        val mine = uri.toString()
+        val recent = recents().map { it.uri }
+        val others = (recent.map { it.toString() } + sp.all.keys.mapNotNull { k ->
+            when {
+                k.startsWith("texts:") -> k.removePrefix("texts:")
+                k.startsWith("dark:") -> k.removePrefix("dark:")
+                else -> null
+            }
+        }).distinct().filter { it != mine }.map { Uri.parse(it) }
+        val found = others.filter { runCatching { same(it) }.getOrDefault(false) }
+        twinsOf[uri] = found
+        if (found.isEmpty()) return found
+        // the one in 最近打开 first: changes through other links went there
+        val from = found.sortedByDescending { it in recent }
+        val e = sp.edit()
+        var took = ""
+        if (!kept || texts(uri) == null) from.firstNotNullOfOrNull { texts(it) }?.let { t ->
+            if (t != texts(uri)) { e.putString("texts:$uri", t); took += " texts" }
+        }
+        if (!kept) {
+            val d = dark(from.first())
+            if (d != dark(uri)) { if (d) e.putBoolean(darkKey(uri), true) else e.remove(darkKey(uri)); took += " 深色背景" }
+        } else if (!sp.contains(darkKey(uri)) && from.any { dark(it) }) {
+            e.putBoolean(darkKey(uri), true); took += " 深色背景"
+        }
+        e.apply()
+        android.util.Log.i("LumiliPDF", "the same file under ${found.size} other link(s)" + (if (took.isEmpty()) "" else ", from them:$took"))
+        return found
+    }
+
     /** What this file's inserted texts say (see TextBook): JSON, or null. */
     fun texts(uri: Uri): String? = sp.getString("texts:$uri", null)
 

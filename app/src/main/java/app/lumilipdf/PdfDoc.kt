@@ -939,6 +939,82 @@ class PdfDoc private constructor(
      */
     suspend fun writeCopy(context: Context, out: ParcelFileDescriptor, dark: Boolean, flat: Boolean = false) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
+        // 另存 gives it without old versions ([PdfCompact.clean]: what markup was before it was
+        // changed or deleted would go along); an encrypted one as it is
+        if (encrypted) return@withContext writeCopyAsIs(context, out, dark, flat)
+        val whole = if (asFile && lifted.isEmpty() && !pagesEdited && !dark && !flat) null else cacheFile(context, "whole")
+        val clean = cacheFile(context, "clean")
+        try {
+            if (whole != null) ParcelFileDescriptor.open(whole, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_TRUNCATE)
+                .use { writeCopyAsIs(context, it, dark, flat) }
+            val did = try {
+                (if (whole != null) PdfBytes.open(whole) else fileBytes()).use { src -> clean.outputStream().buffered().use { PdfCompact.clean(src, it) } }
+            } catch (e: Throwable) {
+                if (e is OutOfMemoryError || e is Exception) { android.util.Log.w("LumiliPDF", "clean copy", e); false } else throw e
+            }
+            android.util.Log.i("LumiliPDF", "copy: old versions " + if (did) "left out, ${clean.length()} bytes" else "none")
+            java.io.FileOutputStream(out.fileDescriptor).buffered().use { o ->
+                when {
+                    did -> clean.inputStream().use { it.copyTo(o, 1 shl 16) }
+                    whole != null -> whole.inputStream().use { it.copyTo(o, 1 shl 16) }
+                    else -> fileBytes().use { it.writeTo(o) }
+                }
+            }
+        } finally {
+            whole?.delete()
+            clean.delete()
+        }
+    }
+
+    /**
+     * The document, as it is now, without old versions ([PdfCompact.clean]) into [out]: false, and
+     * nothing written, when there are none. Throws [PdfCompact.Signed]. Not for an encrypted one.
+     */
+    suspend fun writeClean(out: java.io.OutputStream): Boolean = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        if (encrypted) error("encrypted")
+        cleanInto(out)
+    }
+
+    private fun cleanInto(out: java.io.OutputStream): Boolean {
+        if (asFile) return fileBytes().use { PdfCompact.clean(it, out) }
+        val f = cacheFile(appContext, "copy")
+        try {
+            writeTo(f, unlock = false)
+            return PdfBytes.open(f).use { PdfCompact.clean(it, out) }
+        } finally {
+            f.delete()
+        }
+    }
+
+    /**
+     * 清除旧版本: the document without old versions goes into the file, over what is there
+     * ([overwrite]: backed up first). Sizes before and after; null when there was nothing to
+     * leave out. Throws [PdfCompact.Signed]. Not for an encrypted one.
+     */
+    suspend fun cleanFile(context: Context, to: Uri = original): Pair<Long, Long>? = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        if (encrypted) error("encrypted")
+        (context.contentResolver.openFileDescriptor(to, "rw") ?: error("can't write the file")).close()
+        val before = fileBytes().use { it.length.toLong() }
+        val f = cacheFile(context, "work")
+        val did = try {
+            f.outputStream().buffered().use { cleanInto(it) }
+        } catch (e: Throwable) {
+            f.delete()
+            throw e
+        }
+        if (!did) {
+            f.delete()
+            return@withContext null
+        }
+        val after = f.length()
+        overwrite(context, to, f, password)
+        android.util.Log.i("LumiliPDF", "edit history cleared: $before -> $after")
+        before to after
+    }
+
+    private suspend fun writeCopyAsIs(context: Context, out: ParcelFileDescriptor, dark: Boolean, flat: Boolean) = withContext(dispatcher) {
         val locked = encrypted
         // the file the renderer reads is the document: the copy is made from it
         val fromFile = asFile && lifted.isEmpty() && !pagesEdited
@@ -2525,6 +2601,14 @@ class PdfDoc private constructor(
                 finishing[uri]?.join()
                 sweepCache(context)
                 runCatching { WorkCopy.sweep(context) }
+                // a copy waiting for the same file under another link is this one's (once what is
+                // being written back, it may be that one, is done)
+                runCatching {
+                    FileInfo.devicePath(context, uri)?.let { path ->
+                        finishing.values.toList().forEach { it.join() }
+                        WorkCopy.adoptTwin(context, uri, path, lazy { FileInfo.signature(context, uri) })
+                    }
+                }
                 // saved into a copy last time and never written back (the app was closed first): that is the document
                 val waiting = WorkCopy.pending(context, uri, repair = true)
                 val sig = waiting?.sig ?: FileInfo.signature(context, uri)

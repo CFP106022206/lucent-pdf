@@ -184,6 +184,16 @@ fun ReaderScreen(
     LaunchedEffect(uri, password, reloads) {
         load = Load.Loading
         load = try {
+            // the same file opened before through another link: what is kept by link comes along
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val path = FileInfo.devicePath(context, uri) ?: return@runCatching
+                    // (a copy waiting to be written back: PdfDoc.open)
+                    val sig = lazy { FileInfo.signature(context, uri) }
+                    val kept = uri.scheme == "file" || context.contentResolver.persistedUriPermissions.any { it.uri == uri }
+                    prefs.findTwins(uri, kept) { FileInfo.sameFile(context, it, path, sig) }
+                }
+            }
             val doc = PdfDoc.open(context, uri, password)
             if (doc.pageCount == 0) {
                 doc.close()
@@ -399,7 +409,12 @@ private fun Reader(
             restore(prefs.inkTools)
             doc.texts = prefs.texts(uri)
             // kept with the file the marks go into; the document carries them through page edits
-            texts = TextBook(doc.texts) { doc.texts = it; prefs.saveTexts(saveTarget, it) }
+            texts = TextBook(doc.texts) { t ->
+                doc.texts = t
+                prefs.saveTexts(saveTarget, t)
+                // and under the same file's other links (Prefs.findTwins)
+                if (saveTarget == uri) prefs.twins(uri).forEach { prefs.saveTexts(it, t) }
+            }
         }
     }
     // marks reaching past their page: drawn on the next page too, moved over, written into both
@@ -846,7 +861,62 @@ private fun Reader(
      * Shares the file as it is now: unsaved markup and page edits are written first (the file was
      * sent without them); saved elsewhere, because this one could not be written, that file goes.
      */
-    fun share() = commit { shareNow(saveTarget) }
+    fun share() = commit {
+        // without its old versions (what markup was before it was changed or deleted): a copy
+        // that has none; the file itself when it has none, or is encrypted
+        if (doc.encrypted) return@commit shareNow(saveTarget)
+        doc.hold()
+        scope.launch {
+            val clean = try {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val f = ShareProvider.newFile(context, basics.name)
+                        val did = f.outputStream().buffered().use { doc.writeClean(it) }
+                        if (did) ShareProvider.uriFor(context, f) else { f.delete(); null }
+                    }.onFailure { android.util.Log.w("LumiliPDF", "clean for share", it) }.getOrNull()
+                }
+            } finally {
+                doc.release()
+            }
+            shareNow(clean ?: saveTarget)
+        }
+    }
+
+    /** 清除旧版本: the file itself without them (backed up first, 恢复原版 brings it back). */
+    fun cleanNow() = commit {
+        scope.launch {
+            toast(context.getString(R.string.cleaning))
+            val r = try {
+                val to = writeUri ?: run {
+                    val ok = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openFileDescriptor(uri, "rw")?.close() }.isSuccess }
+                    if (ok) null else withContext(Dispatchers.IO) { FileInfo.writableTwin(context, uri) }?.also { writeUri = it }
+                }
+                if (to != null) doc.cleanFile(context, to) else doc.cleanFile(context)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: PdfCompact.Signed) {
+                toast(context.getString(R.string.clean_signed))
+                return@launch
+            } catch (e: SecurityException) {
+                toast(context.getString(R.string.markup_no_permission))
+                return@launch
+            } catch (e: Exception) {
+                android.util.Log.w("LumiliPDF", "clean", e)
+                toast(context.getString(R.string.clean_failed, e.message ?: e.javaClass.simpleName))
+                return@launch
+            }
+            if (r == null) {
+                toast(context.getString(R.string.clean_nothing))
+                return@launch
+            }
+            toast(context.getString(R.string.cleaned,
+                android.text.format.Formatter.formatShortFileSize(context, r.first),
+                android.text.format.Formatter.formatShortFileSize(context, r.second)))
+            // its size changed: the reading place and recognised text go with it
+            followSize()
+            onReload(null)
+        }
+    }
 
     /** Renames the open file (markup is saved first); the reader reopens it under the new name. */
     fun renameDoc(name: String) {
@@ -1390,6 +1460,7 @@ private fun Reader(
     fun toggleDark() {
         dark = !dark
         prefs.setDark(uri, dark)
+        prefs.twins(uri).forEach { prefs.setDark(it, dark) }
     }
 
     LaunchedEffect(search) {
@@ -1760,6 +1831,7 @@ private fun Reader(
                         MenuRow(style, Glyphs.Unlock, stringResource(R.string.decrypt_menu)) { menuOpen = false; markupIn { decryptNow() } }
                     } else {
                         MenuRow(style, Glyphs.Lock, stringResource(R.string.save_protected_menu)) { menuOpen = false; markupIn { protectOpen = true } }
+                        MenuRow(style, Glyphs.Trash, stringResource(R.string.clean_menu)) { menuOpen = false; markupIn { cleanNow() } }
                     }
                     MenuRow(style, Glyphs.Folder, stringResource(R.string.open_other_menu)) {
                         menuOpen = false
