@@ -1818,7 +1818,6 @@ private fun Reader(
                     MenuRow(style, Glyphs.Pages, stringResource(R.string.manage_pages)) { openPages() }
                     MenuDivider(style)
                     MenuRow(style, Glyphs.GoTo, stringResource(R.string.go_to_page_menu)) { menuOpen = false; gotoOpen = true }
-                    MenuRow(style, Glyphs.Search, stringResource(R.string.search)) { menuOpen = false; searchOpen = true }
                     if (ocrJob?.isActive == true) {
                         MenuRow(style, Glyphs.TextScan, stringResource(R.string.stop_recognizing)) { menuOpen = false; ocrJob?.cancel() }
                     } else {
