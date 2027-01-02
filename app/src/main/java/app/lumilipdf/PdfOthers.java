@@ -8,9 +8,13 @@ import app.lumilipdf.PdfEncryptor.Num;
 import app.lumilipdf.PdfEncryptor.Obj;
 import app.lumilipdf.PdfEncryptor.Parser;
 import app.lumilipdf.PdfEncryptor.Ref;
+import app.lumilipdf.PdfEncryptor.Writer;
 
 import java.io.IOException;
+import java.io.OutputStream;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -77,79 +81,213 @@ public final class PdfOthers {
         return out;
     }
 
-    public static byte[] alone(byte[] pdf, int index, int num, int gen) throws IOException { return alone(PdfBytes.of(pdf), index, num, gen); }
+    public static int pageFile(byte[] pdf, int index, int[] nums, boolean unhide, OutputStream out) throws IOException {
+        return pageFile(PdfBytes.of(pdf), index, nums, unhide, out);
+    }
 
     /**
-     * To append to [pdf]: page [index] with nothing on it but the stamp [num] (no page content,
-     * no other annotation), so that what the stamp draws can be drawn alone.
+     * Page [index] (from 0) as a file of its own, of one page, for the engine to draw stamps of
+     * it alone (PdfDoc: 深色背景's stamp layer, a stamp taken up, our stamps read where the
+     * platform must not read the page): no page content, and of its annotations only the stamps
+     * [nums] (null: every stamp), shown even when hidden with [unhide]. Only what they draw with
+     * comes along (appearances, pictures, fonts, byte for byte), so it is small however big [pdf]
+     * is, and nothing else of [pdf] is read. The page keeps its boxes, turn and (for an appearance
+     * without resources of its own) resources, so the stamps come out where and as they are on it.
+     * The objects keep their numbers (the page, its tree and the catalog get new ones past all of
+     * [pdf]'s): what is looked up by number finds the same thing. Returns how many stamps are on
+     * it. Not for an encrypted file: give its plain text.
      */
-    public static byte[] alone(PdfBytes pdf, int index, int num, int gen) throws IOException {
+    public static int pageFile(PdfBytes pdf, int index, int[] nums, boolean unhide, OutputStream out) throws IOException {
         Parser p = open(pdf);
         if (p == null) throw new IOException("not readable");
         List<Indirect> pages = pages(p);
         if (index < 0 || index >= pages.size()) throw new IOException("no such page");
-        Indirect io = pages.get(index);
-        int[] next = {PdfRotate.nextFree(pdf, p)};
-        TreeMap<Integer, Indirect> changed = new TreeMap<>();
-        Indirect empty = new Indirect(next[0]++, 0);
-        empty.value = new Dict();
-        empty.stream = new byte[0];
-        empty.hasStream = true;
-        changed.put(empty.num, empty);
-        Dict nd = new Dict();
-        nd.map.putAll(((Dict) io.value).map);
-        nd.map.put("/Contents", new Ref(empty.num, 0));
-        Arr only = new Arr();
-        only.items.add(new Ref(num, gen));
-        nd.map.put("/Annots", only);
-        // taken up ([hide]): drawn all the same
-        Indirect st = p.objects.get(num);
-        if (st != null && st.value instanceof Dict && (flags(p, (Dict) st.value) & 2) != 0) {
-            Dict sd = new Dict();
-            sd.map.putAll(((Dict) st.value).map);
-            sd.map.put("/F", new Num(Integer.toString(flags(p, sd) & ~2)));
-            Indirect so = new Indirect(st.num, st.gen);
-            so.value = sd;
-            changed.put(so.num, so);
+        Dict pd = (Dict) pages.get(index).value;
+        HashSet<Integer> want = null;
+        if (nums != null) {
+            want = new HashSet<>();
+            for (int n : nums) want.add(n);
         }
-        Indirect np = new Indirect(io.num, io.gen);
-        np.value = nd;
-        changed.put(np.num, np);
-        return PdfRotate.updateOnly(pdf, p, changed);
+        int catNum = p.maxNum() + 1, treeNum = catNum + 1, pageNum = catNum + 2;
+
+        // the stamps, not leading back to the page (and from there to all of the file) or to
+        // other annotations
+        HashMap<Integer, Obj> values = new HashMap<>();
+        Arr annots = new Arr();
+        ArrayDeque<Obj> todo = new ArrayDeque<>();
+        boolean ownResources = true;
+        Obj list = PdfRotate.resolve(p, pd.map.get("/Annots"));
+        if (list instanceof Arr) {
+            for (Obj item : ((Arr) list).items) {
+                Dict ad = PdfRotate.dict(p, item);
+                if (ad == null) continue;
+                Obj st = PdfRotate.resolve(p, ad.map.get("/Subtype"));
+                if (!(st instanceof Name) || !((Name) st).raw.equals("/Stamp")) continue;
+                if (want != null && !(item instanceof Ref && want.contains(((Ref) item).n))) continue;
+                Dict nd = new Dict();
+                for (Map.Entry<String, Obj> e : ad.map.entrySet()) {
+                    String k = e.getKey();
+                    if (k.equals("/P") || k.equals("/Popup") || k.equals("/IRT") || k.equals("/Parent")) continue;
+                    nd.map.put(k, e.getValue());
+                }
+                nd.map.put("/P", new Ref(pageNum, 0));
+                int f = flags(p, nd);
+                if (unhide && (f & 2) != 0) nd.map.put("/F", new Num(Integer.toString(f & ~2)));
+                if (!ownResources(p, nd)) ownResources = false;
+                if (item instanceof Ref) {
+                    values.put(((Ref) item).n, nd);
+                    annots.items.add(item);
+                    todo.add(item);
+                } else {
+                    annots.items.add(nd);
+                    todo.addAll(nd.map.values());
+                }
+            }
+        }
+
+        Dict page = new Dict();
+        page.map.put("/Type", new Name("/Page"));
+        page.map.put("/Parent", new Ref(treeNum, 0));
+        for (String k : new String[] {"/MediaBox", "/CropBox", "/Rotate"}) {
+            Obj v = inherited(p, pd, k);
+            if (v != null) page.map.put(k, v);
+        }
+        for (String k : new String[] {"/UserUnit", "/Group"}) {
+            Obj v = pd.map.get(k);
+            if (v != null) page.map.put(k, v);
+        }
+        if (!page.map.containsKey("/MediaBox")) {
+            Arr box = new Arr();
+            for (String v : new String[] {"0", "0", "612", "792"}) box.items.add(new Num(v));
+            page.map.put("/MediaBox", box);
+        }
+        // an appearance without resources of its own is drawn with the page's
+        Obj res = ownResources ? null : inherited(p, pd, "/Resources");
+        page.map.put("/Resources", res != null ? res : new Dict());
+        page.map.put("/Annots", annots);
+        todo.addAll(page.map.values());
+
+        Dict tree = new Dict();
+        tree.map.put("/Type", new Name("/Pages"));
+        Arr kids = new Arr();
+        kids.items.add(new Ref(pageNum, 0));
+        tree.map.put("/Kids", kids);
+        tree.map.put("/Count", new Num("1"));
+        Dict catalog = new Dict();
+        catalog.map.put("/Type", new Name("/Catalog"));
+        catalog.map.put("/Pages", new Ref(treeNum, 0));
+        // layers switched off in the file stay off
+        Dict oldCatalog = PdfRotate.dict(p, p.trailer.map.get("/Root"));
+        Obj oc = oldCatalog == null ? null : oldCatalog.map.get("/OCProperties");
+        if (oc != null) {
+            catalog.map.put("/OCProperties", oc);
+            todo.add(oc);
+        }
+
+        // what that leads to; a page or page tree met on the way is not (null here)
+        BitSet seen = new BitSet();
+        while (!todo.isEmpty()) {
+            Obj o = todo.poll();
+            if (o instanceof Ref) {
+                int n = ((Ref) o).n;
+                if (n <= 0 || n >= catNum || seen.get(n)) continue;
+                Indirect io = p.objects.get(n);
+                if (io == null || io.value == null) continue;
+                Obj v = values.containsKey(n) ? values.get(n) : io.value;
+                if (v instanceof Dict && (Parser.isType((Dict) v, "/Page") || Parser.isType((Dict) v, "/Pages"))) continue;
+                seen.set(n);
+                todo.add(v);
+            } else if (o instanceof Dict) {
+                todo.addAll(((Dict) o).map.values());
+            } else if (o instanceof Arr) {
+                todo.addAll(((Arr) o).items);
+            }
+        }
+
+        TreeMap<Integer, long[]> at = new TreeMap<>();
+        Writer w = new Writer(out);
+        w.ascii("%PDF-1.7\n");
+        w.raw(new byte[] {'%', (byte) 0xE2, (byte) 0xE3, (byte) 0xCF, (byte) 0xD3, '\n'});
+        for (int n = seen.nextSetBit(0); n >= 0; n = seen.nextSetBit(n + 1)) {
+            Indirect io = p.objects.get(n);
+            Obj v = values.containsKey(n) ? values.get(n) : io.value;
+            at.put(n, new long[] {w.pos, io.gen});
+            w.ascii(n + " " + io.gen + " obj\n");
+            if (io.hasStream && v instanceof Dict) {
+                if (io.streamStart < 0 || io.streamEnd > pdf.length || io.streamEnd < io.streamStart) throw new IOException("stream unreadable");
+                int len = io.streamEnd - io.streamStart;
+                Dict d = new Dict();
+                d.map.putAll(((Dict) v).map);
+                d.map.put("/Length", new Num(Integer.toString(len)));
+                w.obj(d, null);
+                w.ascii("\nstream\n");
+                pdf.writeTo(out, io.streamStart, io.streamEnd);
+                w.pos += len;
+                w.ascii("\nendstream");
+            } else {
+                w.obj(v, null);
+            }
+            w.ascii("\nendobj\n");
+        }
+        Obj[] made = {catalog, tree, page};
+        for (int k = 0; k < 3; k++) {
+            at.put(catNum + k, new long[] {w.pos, 0});
+            w.ascii((catNum + k) + " 0 obj\n");
+            w.obj(made[k], null);
+            w.ascii("\nendobj\n");
+        }
+        // one subsection per run of numbers: the file's own numbers, however sparse, cost nothing
+        long xref = w.pos;
+        StringBuilder sb = new StringBuilder("xref\n0 1\n0000000000 65535 f \n");
+        List<Integer> keys = new ArrayList<>(at.keySet());
+        for (int s = 0; s < keys.size(); ) {
+            int e = s;
+            while (e + 1 < keys.size() && keys.get(e + 1) == keys.get(e) + 1) e++;
+            sb.append(keys.get(s)).append(' ').append(e - s + 1).append('\n');
+            for (int k = s; k <= e; k++) {
+                long[] a = at.get(keys.get(k));
+                sb.append(String.format(java.util.Locale.ROOT, "%010d %05d n \n", a[0], a[1]));
+            }
+            s = e + 1;
+        }
+        w.ascii(sb.toString());
+        Dict t = new Dict();
+        t.map.put("/Size", new Num(Integer.toString(pageNum + 1)));
+        t.map.put("/Root", new Ref(catNum, 0));
+        w.ascii("trailer\n");
+        w.obj(t, null);
+        w.ascii("\nstartxref\n" + xref + "\n%%EOF\n");
+        w.flush();
+        return annots.items.size();
     }
 
-    public static byte[] stampsOnly(byte[] pdf) throws IOException { return stampsOnly(PdfBytes.of(pdf)); }
-
-    /**
-     * To append to [pdf]: every page drawn without its own content, so that only the annotations
-     * show (PdfDoc.stampLayer: other apps' stamps kept out of 深色背景's filter). Every page, not
-     * only those with annotations now: the layer may be asked for a page whose stamps were just
-     * taken off (markup mode), which must then come out clear, not as the whole page unfiltered.
-     */
-    public static byte[] stampsOnly(PdfBytes pdf) throws IOException {
-        Parser p = open(pdf);
-        if (p == null) throw new IOException("not readable");
-        List<Indirect> pages = pages(p);
-        int[] next = {PdfRotate.nextFree(pdf, p)};
-        TreeMap<Integer, Indirect> changed = new TreeMap<>();
-        Indirect empty = null;
-        for (Indirect io : pages) {
-            if (empty == null) {
-                empty = new Indirect(next[0]++, 0);
-                empty.value = new Dict();
-                empty.stream = new byte[0];
-                empty.hasStream = true;
-                changed.put(empty.num, empty);
-            }
-            Dict nd = new Dict();
-            nd.map.putAll(((Dict) io.value).map);
-            nd.map.put("/Contents", new Ref(empty.num, 0));
-            Indirect np = new Indirect(io.num, io.gen);
-            np.value = nd;
-            changed.put(np.num, np);
+    /** [key] of page [d], or of the nearest page tree node above it that has it. */
+    private static Obj inherited(Parser p, Dict d, String key) {
+        HashSet<Integer> seen = new HashSet<>();
+        for (int k = 0; d != null && k < 64; k++) {
+            Obj v = d.map.get(key);
+            if (v != null) return v;
+            Obj parent = d.map.get("/Parent");
+            if (!(parent instanceof Ref) || !seen.add(((Ref) parent).n)) return null;
+            d = PdfRotate.dict(p, parent);
         }
-        if (changed.isEmpty()) return new byte[0];
-        return PdfRotate.updateOnly(pdf, p, changed);
+        return null;
+    }
+
+    /** Every appearance annotation [ad] may show (/AP /N: one, or one per state) has resources of its own. */
+    private static boolean ownResources(Parser p, Dict ad) {
+        Dict ap = PdfRotate.dict(p, ad.map.get("/AP"));
+        if (ap == null) return true;
+        Obj n = ap.map.get("/N");
+        Indirect io = n instanceof Ref ? p.objects.get(((Ref) n).n) : null;
+        if (io != null && io.hasStream) return io.value instanceof Dict && ((Dict) io.value).map.get("/Resources") != null;
+        Dict states = PdfRotate.dict(p, n);
+        if (states == null) return true;
+        for (Obj s : states.map.values()) {
+            Indirect so = s instanceof Ref ? p.objects.get(((Ref) s).n) : null;
+            if (so != null && so.hasStream && so.value instanceof Dict && ((Dict) so.value).map.get("/Resources") == null) return false;
+        }
+        return true;
     }
 
     public static byte[] hide(byte[] pdf, int[] nums) throws IOException { return hide(PdfBytes.of(pdf), nums); }

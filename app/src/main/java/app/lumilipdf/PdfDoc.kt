@@ -414,24 +414,19 @@ class PdfDoc private constructor(
 
     /**
      * Changes whenever the open document's annotations may have (marks put in or taken out, the
-     * renderer reading another file): the stamp layer ([twin]) is written anew only then, not at
-     * every redraw ([editGen] also changes with 深色背景, a page looked at again …). A big file
-     * is written out whole for it.
+     * renderer reading another file): the stamp layers ([layers]) are cut anew only then, not at
+     * every redraw ([editGen] also changes with 深色背景, a page looked at again …). The
+     * document is written out whole for them only while it differs from the file, or is encrypted.
      */
     @Volatile private var stampsGen = 0
 
     /** [stampsGen], for the viewer: a stamp layer it keeps is of the stamps as they are while this stays. */
     val stampsVersion: Int get() = stampsGen
 
-    /** The open document with every page's own content taken out ([PdfOthers.stampsOnly]), for the stamp layer; the [stampsGen] it is of. */
-    private var twin: Triple<Int, ParcelFileDescriptor, PdfRenderer>? = null
-    private var twinFile: File? = null
-    private var twinFailed = -1
-
     /**
      * Page [index]'s stamps are drawn apart now: the engine draws them (the page is not ours
      * alone, see [drawnByUs]) and the stamp layer can be had. Before the page is opened to render:
-     * the layer's document is written from the open one.
+     * the layer is cut from the open document.
      */
     @SuppressLint("NewApi")
     private fun prepareApart(index: Int, now: Boolean): Boolean {
@@ -440,62 +435,101 @@ class PdfDoc private constructor(
         if (params === NO_STAMPS || !stampsKnown) return false
         val t = textStamps ?: return false
         if (index !in t.indices || t[index] == 0) return false
-        return twinRenderer() != null
+        return layerRenderer(index) != null
     }
 
+    /**
+     * Where the stamp layers are cut from ([PdfOthers.pageFile]), with the [stampsGen] it is of:
+     * the file the renderer reads when that is the document and not encrypted (nothing written);
+     * else the document written out (decrypted) once, open until the stamps change.
+     */
+    private var layerSource: Pair<Int, PdfBytes>? = null
+
+    /** Per page: its stamps alone, a file of one page ([PdfOthers.pageFile]), with the [stampsGen] it is of. The last few looked at. */
+    private val layers = object : LinkedHashMap<Int, Triple<Int, ParcelFileDescriptor, PdfRenderer>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Triple<Int, ParcelFileDescriptor, PdfRenderer>>): Boolean {
+            if (size <= 12) return false
+            closeLayer(eldest.value)
+            return true
+        }
+    }
+
+    /** Pages whose layer could not be had, with the [stampsGen] then: not tried again until it changes. */
+    private val layersFailed = HashMap<Int, Int>()
+
+    /**
+     * Page [index]'s stamp layer, drawn from a file of that page alone: a few KB to MB however
+     * big the document (it used to be a copy of all of it, the pages' own content taken out).
+     */
     @SuppressLint("NewApi")
-    private fun twinRenderer(): PdfRenderer? {
+    private fun layerRenderer(index: Int): PdfRenderer? {
         val g = stampsGen
-        twin?.let { if (it.first == g) return it.third }
-        if (twinFailed == g) return null
-        dropTwin()
+        layers[index]?.let {
+            if (it.first == g) return it.third
+            layers.remove(index)
+            closeLayer(it)
+        }
+        if (layersFailed[index] == g) return null
         val f = cacheFile(appContext, "stamps")
         try {
-            writeDocTo(f)
-            // only rendered from: decrypted, the stamps alone
-            val tail = PdfBytes.open(f).use { b -> plainOf(b).use { plain ->
-                val t = PdfOthers.stampsOnly(plain)
-                if (plain !== b) {
-                    val g2 = cacheFile(appContext, "stamps")
-                    g2.outputStream().buffered().use { plain.writeTo(it); it.write(t) }
-                    if (!g2.renameTo(f)) error("can't replace the file")
-                    ByteArray(0)
-                } else t
-            } }
-            if (tail.isNotEmpty()) java.io.FileOutputStream(f, true).use { it.write(tail) }
+            f.outputStream().buffered().use { PdfOthers.pageFile(sourceForLayers(g), index, null, false, it) }
             val fd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
             val r = try {
-                openRenderer(fd, password)
+                openRenderer(fd, null)
             } catch (e: Exception) {
                 runCatching { fd.close() }
                 throw e
             }
-            twin = Triple(g, fd, r)
-            twinFile = f
+            layers[index] = Triple(g, fd, r)
             return r
         } catch (e: Throwable) {
             if (e !is Exception && e !is OutOfMemoryError) throw e
-            f.delete()
-            twinFailed = g
-            android.util.Log.w("LumiliPDF", "stamp layer", e)
+            layersFailed[index] = g
+            android.util.Log.w("LumiliPDF", "stamp layer p$index", e)
             return null
+        } finally {
+            f.delete() // read through the descriptor while open
         }
     }
 
-    private fun dropTwin() {
-        twin?.let { runCatching { it.third.close() }; runCatching { it.second.close() } }
-        twin = null
-        twinFile?.delete()
-        twinFile = null
+    private fun sourceForLayers(g: Int): PdfBytes {
+        layerSource?.let { if (it.first == g) return it.second }
+        layerSource?.second?.let { runCatching { it.close() } }
+        layerSource = null
+        val src = if (asFile && !encrypted) fileBytes() else {
+            val f = cacheFile(appContext, "stamps")
+            try {
+                // (the file itself, decrypted, when that is the document)
+                val b = if (asFile) fileBytes() else { writeDocTo(f); PdfBytes.open(f) }
+                val p = try { plainOf(b) } catch (e: Throwable) { b.close(); throw e }
+                if (p !== b) b.close()
+                p
+            } finally {
+                f.delete() // read while open; gone when closed
+            }
+        }
+        layerSource = g to src
+        return src
+    }
+
+    private fun closeLayer(l: Triple<Int, ParcelFileDescriptor, PdfRenderer>) {
+        runCatching { l.third.close() }
+        runCatching { l.second.close() }
+    }
+
+    private fun dropLayers() {
+        layers.values.forEach { closeLayer(it) }
+        layers.clear()
+        layerSource?.second?.let { runCatching { it.close() } }
+        layerSource = null
     }
 
     /** Page [index]'s stamps alone on a clear bitmap ([matrix]: page points to pixels; null: the page fills it). */
     @SuppressLint("NewApi")
     private fun stampLayer(index: Int, width: Int, height: Int, matrix: Matrix?): Bitmap? {
-        val r = twin?.third ?: return null
-        if (index >= r.pageCount) return null
+        val l = layers[index]?.takeIf { it.first == stampsGen } ?: return null
         return runCatching {
-            r.openPage(index).use { p ->
+            l.third.openPage(0).use { p ->
                 val b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 p.render(b, null, matrix, STAMPS_ONLY)
                 premultiplied(b)
@@ -1264,7 +1298,7 @@ class PdfDoc private constructor(
                 onlyTaken = asFile || onlyTaken
                 asFile = false
                 // none left on the page: no stamp layer is wanted for it any more, so the one there
-                // is still does (a big file is written out whole for a new one, see twinRenderer)
+                // is still does (see layerRenderer)
                 val t = textStamps
                 if (t != null && remove.size == stamps && index in t.indices) t[index] = 0 else stampsGen++
             }
@@ -1297,8 +1331,8 @@ class PdfDoc private constructor(
             val out = ArrayList<InkStroke>()
             try {
             val split = PdfStampFix.splitPage(plain, index) ?: return emptyList()
-            // only read from: decrypted
-            only.outputStream().buffered().use { plain.writeTo(it); it.write(split.ours) }
+            // only read from: decrypted; the page alone, only our stamps on it
+            only.outputStream().buffered().use { PdfOthers.pageFile(plain.plus(split.ours), index, null, false, it) }
             var read = 0
             readFrom = plain // the photos as the open document has them (see wholePhoto)
             try {
@@ -1310,8 +1344,8 @@ class PdfDoc private constructor(
                     throw e
                 }
                 try {
-                    if (r.pageCount != renderer.pageCount) return emptyList()
-                    r.openPage(index).use { page ->
+                    if (r.pageCount != 1) return emptyList()
+                    r.openPage(0).use { page ->
                         for (pair in page.pageAnnotations) {
                             val a = pair.second as? StampAnnotation ?: continue
                             out += stampStrokes(index, page, a) ?: return emptyList()
@@ -1393,7 +1427,7 @@ class PdfDoc private constructor(
 
     /**
      * Takes other apps' stamps up for the markup: each is drawn alone (from a copy of the open
-     * document with nothing else on its page, [PdfOthers.alone]) into a picture the viewer shows,
+     * document's page with nothing else on it, [PdfOthers.pageFile]) into a picture the viewer shows,
      * and hidden in the open document ([PdfOthers.hide]). Marks like photos from then on; what
      * becomes of them is written at the next save or when the markup ends ([settleLifted]).
      */
@@ -1452,17 +1486,17 @@ class PdfDoc private constructor(
     private fun drawAlone(bytes: PdfBytes, o: OtherStamp, longSide: Int = 0): Bitmap? {
         val f = cacheFile(appContext, "alone")
         try {
-            val alone = PdfOthers.alone(bytes, o.page, o.num, o.gen)
-            f.outputStream().buffered().use { bytes.writeTo(it); it.write(alone) }
+            // its page alone, nothing on it but the stamp (shown even though taken up)
+            f.outputStream().buffered().use { PdfOthers.pageFile(bytes, o.page, intArrayOf(o.num), true, it) }
             val fd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
             val r = try {
-                openRenderer(fd, password)
+                openRenderer(fd, null)
             } catch (e: Exception) {
                 runCatching { fd.close() }
                 throw e
             }
             try {
-                return r.openPage(o.page).use { page ->
+                return r.openPage(0).use { page ->
                     val q = o.quad
                     val w = q[2] - q[0]
                     val h = q[5] - q[1]
@@ -2021,7 +2055,7 @@ class PdfDoc private constructor(
         if (closed) return
         closed = true
         executor.execute {
-            dropTwin()
+            dropLayers()
             runCatching { renderer.close() }
             runCatching { pfd.close() }
             workFile?.delete()
