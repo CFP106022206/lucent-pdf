@@ -34,12 +34,13 @@ public final class PdfBytes implements Closeable {
 
     private final PdfBytes base;
     private final byte[] tail;
+    private final boolean ownsBase;
 
     private PdfBytes(byte[] b) {
         length = b.length;
         win = b; winStart = 0; winEnd = b.length;
         channel = null; owner = null; cachedAt = null; cached = null;
-        base = null; tail = null;
+        base = null; tail = null; ownsBase = false;
     }
 
     private PdfBytes(FileChannel ch, Closeable owner, long size) throws IOException {
@@ -49,14 +50,14 @@ public final class PdfBytes implements Closeable {
         cachedAt = new long[BLOCKS];
         java.util.Arrays.fill(cachedAt, -1);
         cached = new byte[BLOCKS][];
-        base = null; tail = null;
+        base = null; tail = null; ownsBase = false;
         win = new byte[0]; winStart = 0; winEnd = 0;
     }
 
-    private PdfBytes(PdfBytes base, byte[] tail) throws IOException {
+    private PdfBytes(PdfBytes base, byte[] tail, boolean ownsBase) throws IOException {
         if ((long) base.length + tail.length > Integer.MAX_VALUE - 8) throw new IOException("file too large");
         length = base.length + tail.length;
-        this.base = base; this.tail = tail;
+        this.base = base; this.tail = tail; this.ownsBase = ownsBase;
         channel = null; owner = null; cachedAt = null; cached = null;
         win = new byte[0]; winStart = 0; winEnd = 0;
     }
@@ -83,7 +84,12 @@ public final class PdfBytes implements Closeable {
     /** These bytes followed by [more] (not copied: this must stay open meanwhile). */
     public PdfBytes plus(byte[] more) throws IOException {
         if (more.length == 0) return this;
-        return new PdfBytes(this, more);
+        return new PdfBytes(this, more, false);
+    }
+
+    /** [base] followed by [more], as one; closing it closes [base]. */
+    public static PdfBytes joined(PdfBytes base, byte[] more) throws IOException {
+        return new PdfBytes(base, more, true);
     }
 
     /** The byte at [i] (0 … 255); [i] within [length]. */
@@ -186,5 +192,6 @@ public final class PdfBytes implements Closeable {
     public void close() throws IOException {
         if (owner != null) owner.close();
         else if (channel != null) channel.close();
+        else if (base != null && ownsBase) base.close();
     }
 }

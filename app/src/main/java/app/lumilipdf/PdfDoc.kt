@@ -301,6 +301,114 @@ class PdfDoc private constructor(
     /** Strokes already added to the open document (so a retried save never adds them twice). */
     private val applied = HashSet<InkStroke>()
 
+    /**
+     * What the open document differs from the file the renderer reads by, so it can be written as
+     * that file with an update appended ([inkUpdate]) instead of all of it by the engine: per page
+     * written on since the renderer read its file, how many annotations the file has there, and
+     * what the page's annotation list is now, in the engine's order: an entry of the file's list
+     * (its index) or a stamp of ours put there (the marks it holds). Only [applyInk] and
+     * [takeInk] change the open document; every other change goes through a file the renderer
+     * then reads ([readingAnew]).
+     */
+    private val shadow = HashMap<Int, Pair<Int, MutableList<Any>>>()
+    /** [shadow] could not be kept (the file not readable so): the document is written whole. */
+    private var shadowLost = false
+
+    /** Page [index]'s list in [shadow], begun as the file has it. Called before the page changes. */
+    private fun shadowOf(index: Int): MutableList<Any>? {
+        if (shadowLost) return null
+        shadow[index]?.let { return it.second }
+        val n = runCatching { fileBytes().use { PdfAppend.annotCount(it, index) } }
+            .onFailure { android.util.Log.w("LumiliPDF", "annotations of p$index", it) }.getOrNull()
+        if (n == null) { shadowLost = true; return null }
+        val l = MutableList<Any>(n) { it }
+        shadow[index] = n to l
+        return l
+    }
+
+    /** The renderer reads a new file, which is the open document as it is. */
+    private fun readingAnew() {
+        shadow.clear()
+        shadowLost = false
+    }
+
+    /**
+     * What appended to the file the renderer reads makes it the open document ([shadow]): our
+     * stamps put in are written by the engine into a blank page like theirs ([madePage]) and
+     * taken from there ([PdfAppend.graft]), the file's own annotations stay as they are. Empty
+     * when nothing differs; null when it cannot be told (the document is written whole then).
+     */
+    private fun inkUpdate(): ByteArray? {
+        if (encrypted || shadowLost) return null
+        val todo = shadow.entries.filter { (_, v) -> v.second.size != v.first || v.second.withIndex().any { (i, e) -> e != i } }
+            .sortedBy { it.key }
+        if (todo.isEmpty()) return ByteArray(0)
+        val made = ArrayList<File>()
+        try {
+            return fileBytes().use { src ->
+                val pages = IntArray(todo.size) { todo[it].key }
+                val orders = ArrayList<IntArray>()
+                val bytes = ArrayList<PdfBytes?>()
+                try {
+                    for ((index, v) in todo) {
+                        val groups = ArrayList<List<InkStroke>>()
+                        orders += v.second.map { e ->
+                            if (e is Int) e else { groups += (e as List<*>).filterIsInstance<InkStroke>(); -groups.size }
+                        }.toIntArray()
+                        bytes += if (groups.isEmpty()) null else madePage(src, index, groups).let { f -> made += f; PdfBytes.open(f) }
+                    }
+                    PdfAppend.graft(src, pages, orders.toTypedArray(), bytes.toTypedArray())
+                        .also { android.util.Log.i("LumiliPDF", "ink update: pages ${pages.joinToString()}, ${it.size} bytes") }
+                } finally {
+                    bytes.forEach { b -> b?.let { runCatching { it.close() } } }
+                }
+            }
+        } finally {
+            made.forEach { it.delete() }
+        }
+    }
+
+    /**
+     * Page [index] of [src] blank (same boxes and turn, see [PdfOthers.pageFile]) with [groups]
+     * put on it as the open document has them ([stampsOnto], one stamp each), written by the
+     * engine and finished ([fixStamps]): a small file, however big [src] is.
+     */
+    @SuppressLint("NewApi")
+    private fun madePage(src: PdfBytes, index: Int, groups: List<List<InkStroke>>): File {
+        val blank = cacheFile(appContext, "blank")
+        val out = cacheFile(appContext, "made")
+        try {
+            blank.outputStream().buffered().use { PdfOthers.pageFile(src, index, IntArray(0), false, it) }
+            val fd = ParcelFileDescriptor.open(blank, ParcelFileDescriptor.MODE_READ_ONLY)
+            val r = try {
+                openRenderer(fd, null)
+            } catch (e: Exception) {
+                runCatching { fd.close() }
+                throw e
+            }
+            try {
+                if (r.pageCount != 1) error("blank page not one page")
+                r.openPage(0).use { page ->
+                    var n = 0
+                    for (g in groups) stampsOnto(page, index, g) { _, _ -> n++ }
+                    if (n != groups.size) error("stamps made: $n of ${groups.size}")
+                }
+                ParcelFileDescriptor.open(out, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
+                    .use { r.write(it, false) }
+            } finally {
+                runCatching { r.close() }
+                runCatching { fd.close() }
+            }
+            fixStamps(out)
+            return out
+        } catch (e: Throwable) {
+            out.delete()
+            throw e
+        } finally {
+            blank.delete()
+        }
+    }
+
     suspend fun <T> withPage(index: Int, block: (PdfRenderer.Page) -> T): T =
         withContext(dispatcher) {
             if (closed) throw CancellationException("document closed")
@@ -539,7 +647,8 @@ class PdfDoc private constructor(
             val f = cacheFile(appContext, "stamps")
             try {
                 // (the file itself, decrypted, when that is the document)
-                val b = if (asFile) fileBytes() else { writeDocTo(f); PdfBytes.open(f) }
+                val tail = if (asFile) null else runCatching { inkUpdate() }.onFailure { android.util.Log.w("LumiliPDF", "ink update", it) }.getOrNull()
+                val b = if (asFile) fileBytes() else if (tail != null) PdfBytes.joined(fileBytes(), tail) else { writeDocTo(f); PdfBytes.open(f) }
                 val p = try { plainOf(b) } catch (e: Throwable) { b.close(); throw e }
                 if (p !== b) b.close()
                 p
@@ -722,6 +831,12 @@ class PdfDoc private constructor(
             fileBytes().use { src -> f.outputStream().buffered().use { src.writeTo(it) } }
             return
         }
+        // the file it is read from and what it differs by: no work for the engine
+        val tail = runCatching { inkUpdate() }.onFailure { android.util.Log.w("LumiliPDF", "ink update", it) }.getOrNull()
+        if (tail != null) {
+            fileBytes().use { src -> f.outputStream().buffered().use { src.writeTo(it); it.write(tail) } }
+            return
+        }
         ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
             .use { renderer.write(it, false) }
     }
@@ -880,6 +995,7 @@ class PdfDoc private constructor(
         runCatching { pfd.close() }
         pfd = nextPfd
         renderer = next
+        readingAnew()
         stampsGen++
         fileUri = Uri.fromFile(f)
         copyFile?.let { if (it != f) it.delete() }
@@ -956,6 +1072,7 @@ class PdfDoc private constructor(
             // the backup is what the file is now: read from it until the reader opens the file again
             pfd = ParcelFileDescriptor.open(backup, ParcelFileDescriptor.MODE_READ_ONLY)
             renderer = openRenderer(pfd, password)
+            readingAnew()
             stampsGen++
             asFile = false
             onlyTaken = false
@@ -1030,6 +1147,7 @@ class PdfDoc private constructor(
             waiting = false
             pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
             renderer = openRenderer(pfd, pw)
+            readingAnew()
             stampsGen++
             asFile = false // (another password, maybe: opened anew by the reader anyway)
             onlyTaken = false
@@ -1261,6 +1379,7 @@ class PdfDoc private constructor(
         runCatching { pfd.close() }
         pfd = nextPfd
         renderer = next
+        readingAnew()
         stampsGen++
         geometryRead = false
         stampsUnknown()
@@ -1331,7 +1450,11 @@ class PdfDoc private constructor(
                 out += stampStrokes(index, page, a) ?: continue
                 remove += pair.first
             }
-            remove.sortedDescending().forEach { page.removePageAnnotation(it) }
+            val sh = if (remove.isEmpty()) null else shadowOf(index)
+            remove.sortedDescending().forEach {
+                page.removePageAnnotation(it)
+                if (sh != null) { if (it < sh.size) sh.removeAt(it) else shadowLost = true }
+            }
             if (remove.isNotEmpty()) {
                 onlyTaken = asFile || onlyTaken
                 asFile = false
@@ -1625,6 +1748,7 @@ class PdfDoc private constructor(
         runCatching { pfd.close() }
         pfd = nextPfd
         renderer = next
+        readingAnew()
         stampsGen++
         if (kept != null) stampsKept(kept) else stampsUnknown()
         if (workFile != f) dropWork()
@@ -1966,101 +2090,122 @@ class PdfDoc private constructor(
         if (byPage.keys.any { t == null || it !in t.indices || t[it] != 0 }) stampsGen++
         for ((index, list) in byPage) {
             renderer.openPage(index).use { page ->
-                val toPdf = Matrix()
-                if (INK_FLIP_Y) {
-                    toPdf.setScale(1f, -1f)
-                    toPdf.postTranslate(0f, page.height.toFloat())
-                }
-                // Path coordinates get rounded to whole units on the way into the page, which turns
-                // curves into staircases: write them 100× larger and scale back with the object matrix.
-                val up = Matrix(toPdf).apply { postScale(PRECISION, PRECISION) }
-                // On a turned page the platform maps the path points with the page's rotation but
-                // rebuilds the object matrix as if the page were upright, which shifts our 1/100
-                // matrix by a constant. Shift the points the other way (display space, points).
-                val (sx, sy) = placement(index, page).writeShift(1f / PRECISION)
-                up.preTranslate(sx, sy)
-                val down = Matrix().apply { setScale(1f / PRECISION, 1f / PRECISION) }
-                val place = placement(index, page)
-                // A stamp's picture is cut off at its rect (its /BBox). Each page's copy of a mark
-                // reaching past it gets a rect ending at the page: other readers draw stamps past
-                // the page edge too (Preview: over the gap and the next page, out of line with the
-                // copy there), and that way every page shows just its own part.
-                fun onPage(r: RectF) = RectF(r).apply { if (!intersect(0f, 0f, page.width.toFloat(), page.height.toFloat())) set(r) }
-                // a signature's strokes go into one stamp (so it reads back as one)
-                val sigObjs = ArrayList<PdfPagePathObject>()
-                val sigBounds = RectF()
-                for (s in list) {
-                    val img = s.image
-                    if (img != null) {
-                        val h = page.height.toFloat()
-                        val c = s.crop
-                        val shown = if (c == null) img else {
-                            val x0 = (c[0] * img.width).roundToInt().coerceIn(0, img.width - 1)
-                            val y0 = (c[1] * img.height).roundToInt().coerceIn(0, img.height - 1)
-                            val x1 = (c[2] * img.width).roundToInt().coerceIn(x0 + 1, img.width)
-                            val y1 = (c[3] * img.height).roundToInt().coerceIn(y0 + 1, img.height)
-                            Bitmap.createBitmap(img, x0, y0, x1 - x0, y1 - y0)
-                        }
-                        val obj = PdfPageImageObject(shown).apply { setMatrix(photoMatrix(s.pts, place, h)) }
-                        keepPhoto(index, s.pts, shown)
-                        val b = RectF(s.bounds).also { toPdf.mapRect(it) }
-                        // a cropped photo is saved as just the part shown: the rest is gone from then on
-                        page.addPageAnnotation(StampAnnotation(onPage(b)).apply { addObject(obj); markOf(s, up, down)?.let { addObject(it) } })
-                        applied += s
-                        continue
-                    }
-                    // The platform writes a closed subpath as a plain line back to its start, so the
-                    // last corner would get two flat ends: run on along the first edge instead.
-                    val pts = s.pts
-                    val closed = s.shape == null && !s.smooth && pts.size >= 8 &&
-                        kotlin.math.hypot(pts[pts.size - 2] - pts[0], pts[pts.size - 1] - pts[1]) < 0.01f
-                    val src = if (closed) {
-                        android.graphics.Path().apply {
-                            moveTo(pts[0], pts[1])
-                            var i = 2
-                            while (i + 1 < pts.size) { lineTo(pts[i], pts[i + 1]); i += 2 }
-                            lineTo(pts[2], pts[3])
-                        }
-                    } else s.path
-                    val path = android.graphics.Path(src).apply { transform(up) }
-                    val obj = PdfPagePathObject(path).apply {
-                        if (s.fill && s.shape == null) {
-                            // a filled shape: filled and outlined (so it reads back as a shape)
-                            setFillColor(s.argb)
-                            setStrokeColor(s.argb)
-                            setStrokeWidth(s.width * PRECISION)
-                            setRenderMode(PdfPagePathObject.RENDER_MODE_FILL_STROKE)
-                        } else if (s.fill) {
-                            setFillColor(s.argb)
-                            setRenderMode(PdfPagePathObject.RENDER_MODE_FILL)
-                        } else {
-                            setStrokeColor(s.argb)
-                            setStrokeWidth(s.width * PRECISION)
-                            setRenderMode(PdfPagePathObject.RENDER_MODE_STROKE)
-                        }
-                        setMatrix(down)
-                    }
-                    val b = RectF(s.bounds).also { toPdf.mapRect(it) }
-                    if (s.sig) {
-                        if (sigObjs.isEmpty()) sigBounds.set(b) else sigBounds.union(b)
-                        sigObjs += obj
-                    } else {
-                        page.addPageAnnotation(StampAnnotation(onPage(b)).apply { addObject(obj); markOf(s, up, down)?.let { addObject(it) } })
-                    }
-                    applied += s
-                }
-                // (a one-stroke signature reads back as an ordinary stroke)
-                if (sigObjs.isNotEmpty()) {
-                    page.addPageAnnotation(
-                        StampAnnotation(onPage(sigBounds)).apply {
-                            sigObjs.forEach { addObject(it) }
-                            markOf(list.first { it.sig }, up, down)?.let { addObject(it) }
-                        },
-                    )
+                // (before anything is put there: the page as the file has it)
+                val sh = shadowOf(index)
+                stampsOnto(page, index, list) { at, marks ->
+                    if (sh == null) return@stampsOnto
+                    // the engine numbers them as the file does: else what the open document is
+                    // can no longer be told from the file (written whole then)
+                    if (at != sh.size) shadowLost = true
+                    sh.add(marks)
                 }
             }
         }
         return byPage.keys
+    }
+
+    /**
+     * [list] (marks on page [index]) as our stamps onto [page]: the open document's, or one like it
+     * that the stamps are written into alone ([madePage]). One stamp each, a signature's strokes in
+     * one (last); [added] after each, with where it went in the page's annotations and the marks it holds.
+     */
+    @SuppressLint("NewApi")
+    private fun stampsOnto(page: PdfRenderer.Page, index: Int, list: List<InkStroke>, added: (Int, List<InkStroke>) -> Unit) {
+        val toPdf = Matrix()
+        if (INK_FLIP_Y) {
+            toPdf.setScale(1f, -1f)
+            toPdf.postTranslate(0f, page.height.toFloat())
+        }
+        // Path coordinates get rounded to whole units on the way into the page, which turns
+        // curves into staircases: write them 100× larger and scale back with the object matrix.
+        val up = Matrix(toPdf).apply { postScale(PRECISION, PRECISION) }
+        // On a turned page the platform maps the path points with the page's rotation but
+        // rebuilds the object matrix as if the page were upright, which shifts our 1/100
+        // matrix by a constant. Shift the points the other way (display space, points).
+        val (sx, sy) = placement(index, page).writeShift(1f / PRECISION)
+        up.preTranslate(sx, sy)
+        val down = Matrix().apply { setScale(1f / PRECISION, 1f / PRECISION) }
+        val place = placement(index, page)
+        // A stamp's picture is cut off at its rect (its /BBox). Each page's copy of a mark
+        // reaching past it gets a rect ending at the page: other readers draw stamps past
+        // the page edge too (Preview: over the gap and the next page, out of line with the
+        // copy there), and that way every page shows just its own part.
+        fun onPage(r: RectF) = RectF(r).apply { if (!intersect(0f, 0f, page.width.toFloat(), page.height.toFloat())) set(r) }
+        // a signature's strokes go into one stamp (so it reads back as one)
+        val sigObjs = ArrayList<PdfPagePathObject>()
+        val sigBounds = RectF()
+        for (s in list) {
+            val img = s.image
+            if (img != null) {
+                val h = page.height.toFloat()
+                val c = s.crop
+                val shown = if (c == null) img else {
+                    val x0 = (c[0] * img.width).roundToInt().coerceIn(0, img.width - 1)
+                    val y0 = (c[1] * img.height).roundToInt().coerceIn(0, img.height - 1)
+                    val x1 = (c[2] * img.width).roundToInt().coerceIn(x0 + 1, img.width)
+                    val y1 = (c[3] * img.height).roundToInt().coerceIn(y0 + 1, img.height)
+                    Bitmap.createBitmap(img, x0, y0, x1 - x0, y1 - y0)
+                }
+                val obj = PdfPageImageObject(shown).apply { setMatrix(photoMatrix(s.pts, place, h)) }
+                keepPhoto(index, s.pts, shown)
+                val b = RectF(s.bounds).also { toPdf.mapRect(it) }
+                // a cropped photo is saved as just the part shown: the rest is gone from then on
+                added(page.addPageAnnotation(StampAnnotation(onPage(b)).apply { addObject(obj); markOf(s, up, down)?.let { addObject(it) } }), listOf(s))
+                applied += s
+                continue
+            }
+            // The platform writes a closed subpath as a plain line back to its start, so the
+            // last corner would get two flat ends: run on along the first edge instead.
+            val pts = s.pts
+            val closed = s.shape == null && !s.smooth && pts.size >= 8 &&
+                kotlin.math.hypot(pts[pts.size - 2] - pts[0], pts[pts.size - 1] - pts[1]) < 0.01f
+            val src = if (closed) {
+                android.graphics.Path().apply {
+                    moveTo(pts[0], pts[1])
+                    var i = 2
+                    while (i + 1 < pts.size) { lineTo(pts[i], pts[i + 1]); i += 2 }
+                    lineTo(pts[2], pts[3])
+                }
+            } else s.path
+            val path = android.graphics.Path(src).apply { transform(up) }
+            val obj = PdfPagePathObject(path).apply {
+                if (s.fill && s.shape == null) {
+                    // a filled shape: filled and outlined (so it reads back as a shape)
+                    setFillColor(s.argb)
+                    setStrokeColor(s.argb)
+                    setStrokeWidth(s.width * PRECISION)
+                    setRenderMode(PdfPagePathObject.RENDER_MODE_FILL_STROKE)
+                } else if (s.fill) {
+                    setFillColor(s.argb)
+                    setRenderMode(PdfPagePathObject.RENDER_MODE_FILL)
+                } else {
+                    setStrokeColor(s.argb)
+                    setStrokeWidth(s.width * PRECISION)
+                    setRenderMode(PdfPagePathObject.RENDER_MODE_STROKE)
+                }
+                setMatrix(down)
+            }
+            val b = RectF(s.bounds).also { toPdf.mapRect(it) }
+            if (s.sig) {
+                if (sigObjs.isEmpty()) sigBounds.set(b) else sigBounds.union(b)
+                sigObjs += obj
+            } else {
+                added(page.addPageAnnotation(StampAnnotation(onPage(b)).apply { addObject(obj); markOf(s, up, down)?.let { addObject(it) } }), listOf(s))
+            }
+            applied += s
+        }
+        // (a one-stroke signature reads back as an ordinary stroke)
+        if (sigObjs.isNotEmpty()) {
+            added(
+                page.addPageAnnotation(
+                    StampAnnotation(onPage(sigBounds)).apply {
+                        sigObjs.forEach { addObject(it) }
+                        markOf(list.first { it.sig }, up, down)?.let { addObject(it) }
+                    },
+                ),
+                list.filter { it.sig },
+            )
+        }
     }
 
     private val holdLock = Any()

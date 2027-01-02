@@ -405,7 +405,7 @@ public final class PdfOthers {
         l.items.removeIf(it -> it instanceof Ref && ((Ref) it).n == num);
     }
 
-    private static Parser open(PdfBytes pdf) throws IOException {
+    static Parser open(PdfBytes pdf) throws IOException {
         Parser p = new Parser(pdf);
         p.keepStreams = false;
         p.parseFile();
@@ -415,7 +415,7 @@ public final class PdfOthers {
         return p;
     }
 
-    private static List<Indirect> pages(Parser p) {
+    static List<Indirect> pages(Parser p) {
         List<Indirect> pages = new ArrayList<>();
         Dict catalog = PdfRotate.dict(p, p.trailer.map.get("/Root"));
         if (catalog != null) PdfStampFix.collect(p, catalog.map.get("/Pages"), pages, new HashSet<>());
