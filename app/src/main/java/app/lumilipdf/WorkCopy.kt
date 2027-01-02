@@ -139,7 +139,6 @@ object WorkCopy {
             val want = o.optString("sig")
             if (want.isEmpty() || sig.value != want) continue
             move(context, other, uri)
-            android.util.Log.i("LumiliPDF", "the copy waiting under another link is this file's now")
             return true
         }
         false

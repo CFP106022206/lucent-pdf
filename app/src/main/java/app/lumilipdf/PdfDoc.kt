@@ -217,7 +217,6 @@ class PdfDoc private constructor(
         val again = runCatching { plainOf(bytes).use { PdfRotate.stampKinds(it) } }
             .onFailure { android.util.Log.w("LumiliPDF", "stamps of an encrypted file", it) }.getOrNull()
         val out = if (again != null && again.size == r.size) again else IntArray(r.size) { if (r[it] != 0) 2 else 0 }
-        android.util.Log.i("LumiliPDF", "stamps of an encrypted file: ${again?.contentToString()} -> ${out.contentToString()}")
         return out
     }
 
@@ -429,7 +428,6 @@ class PdfDoc private constructor(
                         bytes += if (groups.isEmpty()) null else madePage(src, index, groups).let { f -> made += f; PdfBytes.open(f) }
                     }
                     PdfAppend.graft(src, pages, orders.toTypedArray(), bytes.toTypedArray(), frees.toTypedArray())
-                        .also { android.util.Log.i("LumiliPDF", "ink update: pages ${pages.joinToString()}, ${it.size} bytes") }
                 } finally {
                     bytes.forEach { b -> b?.let { runCatching { it.close() } } }
                 }
@@ -908,7 +906,6 @@ class PdfDoc private constructor(
             fileBytes().use { src -> f.outputStream().buffered().use { src.writeTo(it); it.write(tail) } }
             return
         }
-        android.util.Log.i("LumiliPDF", "written whole by the engine (encrypted $encrypted, shadow lost $shadowLost)")
         ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
             .use { renderer.write(it, false) }
     }
@@ -952,7 +949,6 @@ class PdfDoc private constructor(
             } catch (e: Throwable) {
                 if (e is OutOfMemoryError || e is Exception) { android.util.Log.w("LumiliPDF", "clean copy", e); false } else throw e
             }
-            android.util.Log.i("LumiliPDF", "copy: old versions " + if (did) "left out, ${clean.length()} bytes" else "none")
             java.io.FileOutputStream(out.fileDescriptor).buffered().use { o ->
                 when {
                     did -> clean.inputStream().use { it.copyTo(o, 1 shl 16) }
@@ -1010,7 +1006,6 @@ class PdfDoc private constructor(
         }
         val after = f.length()
         overwrite(context, to, f, password)
-        android.util.Log.i("LumiliPDF", "edit history cleared: $before -> $after")
         before to after
     }
 
@@ -1171,7 +1166,6 @@ class PdfDoc private constructor(
             runCatching { java.io.RandomAccessFile(f, "rw").use { it.setLength(was) } }
             throw e
         }
-        android.util.Log.i("LumiliPDF", "saved: ${f.length() - was} bytes onto the copy")
         adopt(nextPfd, next, f)
         return true
     }
@@ -1223,13 +1217,10 @@ class PdfDoc private constructor(
         // the copy has past it (saves only append: a few KB however big the file), else all of it
         val added = runCatching { appendBack(cr, to, f) }
             .onFailure { android.util.Log.w("LumiliPDF", "write back by appending", it) }.getOrDefault(-1L)
-        if (added >= 0) {
-            android.util.Log.i("LumiliPDF", "write back: $added bytes appended")
-        } else {
+        if (added < 0) {
             (cr.openOutputStream(to, "wt") ?: error("can't write the file")).use { out ->
                 f.inputStream().use { it.copyTo(out, 1 shl 16) }
             }
-            android.util.Log.i("LumiliPDF", "write back: whole, ${f.length()} bytes")
         }
         WorkCopy.clearPending(context, original)
         // the renderer goes on reading the copy, the same bytes now (reopening it here would bring
@@ -1250,7 +1241,6 @@ class PdfDoc private constructor(
             val size = pfd.statSize
             val total = f.length()
             if (size < 1024 || size >= total) {
-                android.util.Log.i("LumiliPDF", "append back: file $size bytes, copy $total")
                 return -1
             }
             java.io.RandomAccessFile(f, "r").use { src ->
@@ -1268,8 +1258,8 @@ class PdfDoc private constructor(
                     src.readFully(b)
                     return a.contentEquals(b)
                 }
-                if (!same(0)) { android.util.Log.i("LumiliPDF", "append back: start differs ($size / $total)"); return -1 }
-                if (!same(size - n)) { android.util.Log.i("LumiliPDF", "append back: end differs ($size / $total)"); return -1 }
+                if (!same(0)) return -1
+                if (!same(size - n)) return -1
                 val buf = ByteArray(1 shl 16)
                 var at = size
                 src.seek(size)
@@ -1817,7 +1807,6 @@ class PdfDoc private constructor(
             }
             reopen(all)
             kept = true
-            android.util.Log.i("LumiliPDF", "take around p$index: ${out.size} marks")
             return out
         } catch (e: Throwable) {
             if (e !is Exception && e !is OutOfMemoryError) throw e
@@ -2388,15 +2377,10 @@ class PdfDoc private constructor(
                 val sh = shadowOf(index)
                 // (the engine puts a new one at the end of the page's list; the number it gives
                 // back is no position, see shadow)
-                var kept = 0
-                var all = 0
                 stampsOnto(page, index, list) { _, marks ->
                     val k = sh?.let { keptIn(it, marks, homes) }
-                    all++
-                    if (k != null) kept++
                     sh?.list?.add(k ?: marks)
                 }
-                android.util.Log.i("LumiliPDF", "put onto p$index: $all stamps, $kept as the file has them")
             }
         }
         return byPage.keys

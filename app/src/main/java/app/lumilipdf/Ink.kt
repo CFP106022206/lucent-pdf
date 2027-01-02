@@ -768,7 +768,6 @@ class InkSession {
 
     fun deleteSelection() {
         val sel = selection
-        android.util.Log.i("LumiliPDF", "delete selection: ${sel.size} marks")
         if (sel.isEmpty()) return
         strokes.removeAll(sel)
         clearSelection()
@@ -1214,7 +1213,6 @@ class InkSession {
         } else if (tool == InkTool.Lasso) {
             val poly = live.copyOf(liveN)
             pick(select(livePage, poly))
-            android.util.Log.i("LumiliPDF", "lasso p$livePage: ${selection.size} of ${strokes.count { it.page == livePage }} marks")
             // other apps' stamps it takes are looked for next (see [adopt])
             lastLasso = livePage to poly
             lassoSeq++

@@ -4,6 +4,56 @@
 
 What changed in each version. To download, see the [README](README.md#download).
 
+## 0.5.0
+
+2027-01-03
+
+### New
+
+- **Restore Original** (title menu): how the file looked before Lumili PDF first changed it is kept for 7 days, and you can go back to it.
+- **Decrypt / Encrypt** (… menu): they change the file itself instead of saving a copy. The original is backed up first.
+  - Encrypted files are read-only. Entering markup or page management shows “Encrypted files are read-only” at the bottom, with a “Decrypt” button beside it.
+  - Encrypted files show a lock on their home-screen thumbnail.
+- **Clear Edit History** (… menu): markup is saved by appending, so what you changed or deleted stays in the file, and the file slowly grows. This rewrites the file from what it holds now: it looks the same, but it's smaller.
+  - Digitally signed files are left unchanged, since their signature would break.
+  - Files you share or save elsewhere never carry the edit history.
+- **Flatten Markup** (a switch when you Save PDF, off by default): markup is drawn into the pages themselves, so every reader and printer shows it. Markup in that copy can no longer be edited.
+- **Markup added by other apps**: the lasso picks it up, to move, scale or delete as a whole. Its look, author and notes stay untouched.
+- **File changed elsewhere**: before saving, you're asked whether to “Overwrite” or “Save As”.
+- **Files you can only read**: you're asked to choose the file again to get permission to change it, or to save a copy.
+- A failed save shows “Not Saved · Tap to Retry”.
+
+### Improved
+
+- **Faster saving**: ✓ and leaving a file only append what's new; markup you didn't touch is kept as it is. Even files of several hundred MB save quickly.
+- **Large files**: only the parts needed are read, and Save PDF, Encrypt and Decrypt no longer fill up memory.
+- **In other readers**: highlighter sits behind the text everywhere; each mark is saved on its own, so some readers no longer show only the last one; printing shows them too.
+- **Dark background**:
+  - Markup and photos added by other apps keep their own colours instead of being inverted with the page.
+  - Switching quickly between dark and light no longer flashes inverted colours.
+- **Lasso scaling**: the aspect ratio is locked by default, and a mark you unlock stays unlocked. Shapes are locked by default too.
+- **Reading position and settings**: after saving, or when the same file is opened from different places (a file manager, Recents, …), it remembers where you were. The dark background and inserted text carry over too.
+- **Animation**: going back home, the page fades into its thumbnail, which then shrinks.
+- **Markup mode**: the done button at the top right is now a ✓ in the theme colour.
+- **Text selection menu**: it only appears above the selection.
+- **Settings**:
+  - “Follow System Dark Mode” is now “Liquid Glass Colours Follow System”.
+  - “Compact Page Gaps” and “Only Draw with Stylus” are now one group. Compact Page Gaps puts pages right next to each other, with a thin line between them.
+- **Menus**:
+  - “Export PDF” is now “Save PDF”.
+  - Search is gone from the … menu; it's still in the bottom toolbar and the text selection menu.
+- **File info**: the location shows the real folder (Internal storage/Download/…).
+- **Recents**: up to 30 files; records of files not opened for 90 days are cleared.
+
+### Fixed
+
+- A photo across two pages lost its part on the other page after one save, or came back with a missing corner.
+- Some pages with markup from other apps made the app crash as soon as they opened.
+- Save PDF failing.
+- The current page turning light when entering markup on a dark background.
+- After turning markup off and on again, the lasso and eraser couldn't reach the marks.
+- A decrypted file still being treated as encrypted after reopening.
+
 ## 0.4.0
 
 2027-01-01

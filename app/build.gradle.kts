@@ -30,7 +30,7 @@ android {
         versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull() ?: 1
         // built on this computer (tools outside the repo set LOCAL_BUILD): "0.4.0-l3", the update
         // check reads only what is before the '-'
-        versionName = "0.4.0" + (providers.environmentVariable("LOCAL_BUILD").orNull?.let { "-l$it" } ?: "")
+        versionName = "0.5.0" + (providers.environmentVariable("LOCAL_BUILD").orNull?.let { "-l$it" } ?: "")
     }
 
     signingConfigs {

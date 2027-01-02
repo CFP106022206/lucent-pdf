@@ -228,18 +228,16 @@ class Prefs(context: Context) {
         // the one in 最近打开 first: changes through other links went there
         val from = found.sortedByDescending { it in recent }
         val e = sp.edit()
-        var took = ""
         if (!kept || texts(uri) == null) from.firstNotNullOfOrNull { texts(it) }?.let { t ->
-            if (t != texts(uri)) { e.putString("texts:$uri", t); took += " texts" }
+            if (t != texts(uri)) { e.putString("texts:$uri", t) }
         }
         if (!kept) {
             val d = dark(from.first())
-            if (d != dark(uri)) { if (d) e.putBoolean(darkKey(uri), true) else e.remove(darkKey(uri)); took += " 深色背景" }
+            if (d != dark(uri)) { if (d) e.putBoolean(darkKey(uri), true) else e.remove(darkKey(uri)) }
         } else if (!sp.contains(darkKey(uri)) && from.any { dark(it) }) {
-            e.putBoolean(darkKey(uri), true); took += " 深色背景"
+            e.putBoolean(darkKey(uri), true)
         }
         e.apply()
-        android.util.Log.i("LumiliPDF", "the same file under ${found.size} other link(s)" + (if (took.isEmpty()) "" else ", from them:$took"))
         return found
     }
 

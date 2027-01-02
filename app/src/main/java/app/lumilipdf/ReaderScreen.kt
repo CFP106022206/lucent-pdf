@@ -730,7 +730,6 @@ private fun Reader(
         // the file's own size (what the system says may still be the one before)
         val now = withContext(Dispatchers.IO) { FileInfo.realSize(context, uri).takeIf { it > 0 } ?: FileInfo.basics(context, uri).size }
         val was = fileSize
-        android.util.Log.i("LumiliPDF", "size after writing: $was -> $now (the system says ${withContext(Dispatchers.IO) { FileInfo.basics(context, uri).size }})")
         if (now < 0 || was < 0 || now == was) return
         if (state.isReady) prefs.savePosition(basics.name, was, state.anchor(), uri)
         prefs.movePosition(basics.name, basics.name, was, now)
@@ -1225,7 +1224,6 @@ private fun Reader(
 
     /** Ends markup mode (what is drawn is saved first), then [after]. */
     fun exitInk(after: () -> Unit = {}) {
-        android.util.Log.i("LumiliPDF", "markup ends: changed ${ink.dirty}, ${ink.pending().size} marks to save, ${ink.selection.size} selected")
         colorOpen = false
         widthOpen = false
         selColorOpen = false
@@ -1497,7 +1495,7 @@ private fun Reader(
             infoOpen -> infoOpen = false
             gotoOpen -> gotoOpen = false
             searchOpen -> { searchOpen = false; search.clear() }
-            ink.active -> { android.util.Log.i("LumiliPDF", "back: ends markup"); exitInk() }
+            ink.active -> exitInk()
         }
     }
     // Back out of the reader: unsaved markup is written first.
