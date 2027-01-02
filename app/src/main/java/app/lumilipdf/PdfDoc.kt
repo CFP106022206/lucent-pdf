@@ -91,9 +91,44 @@ class PdfDoc private constructor(
     private var geometry: FloatArray? = null
     private var geometryRead = false
 
-    /** The file the renderer reads, as bytes (it owns its descriptor: read again by name). */
-    private fun fileBytes(): ByteArray = workFile?.readBytes()
-        ?: appContext.contentResolver.openInputStream(fileUri)!!.use { it.readBytes() }
+    /**
+     * The file the renderer reads, as bytes (it owns its descriptor: read again by name). One
+     * array for every reader while the file stays as it is, kept softly (let go before memory
+     * runs out), read by one thread at a time: a big file is in memory once, not once per reader.
+     */
+    private fun fileBytes(): ByteArray {
+        synchronized(bytesLock) {
+            val w = workFile
+            val key = listOf(w?.path ?: fileUri.toString(), w?.length() ?: -1L, w?.lastModified() ?: -1L, fileVersion)
+            bytesCache?.takeIf { it.first == key }?.second?.get()?.let { return it }
+            bytesCache = null // the old one may go before the new one is read
+            val b = w?.readBytes() ?: readWhole(fileUri)
+            bytesCache = key to java.lang.ref.SoftReference(b)
+            return b
+        }
+    }
+    private val bytesLock = Any()
+    @Volatile private var bytesCache: Pair<List<Any>, java.lang.ref.SoftReference<ByteArray>>? = null
+
+    /** [uri] whole, into an array of its size (a plain readBytes() holds it twice at the end). */
+    private fun readWhole(uri: Uri): ByteArray {
+        val cr = appContext.contentResolver
+        val n = runCatching { cr.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull() ?: -1L
+        return cr.openInputStream(uri)!!.use { input ->
+            if (n !in 1L..(Int.MAX_VALUE - 8).toLong()) return@use input.readBytes()
+            val b = ByteArray(n.toInt())
+            var at = 0
+            while (at < b.size) {
+                val r = input.read(b, at, b.size - at)
+                if (r < 0) break
+                at += r
+            }
+            when {
+                at < b.size -> b.copyOf(at)
+                else -> input.readBytes().let { more -> if (more.isEmpty()) b else b + more }
+            }
+        }
+    }
 
     // ---- stamps that draw text: never read through the platform ----
 
@@ -129,8 +164,8 @@ class PdfDoc private constructor(
         val at = fileUri
         Thread({
             val r = runCatching {
-                kindsOf(src?.readBytes() ?: appContext.contentResolver.openInputStream(at)!!.use { it.readBytes() })
-            }.getOrNull()
+                if (src != workFile || at != fileUri) null else kindsOf(fileBytes())
+            }.onFailure { android.util.Log.w("LumiliPDF", "stamp kinds", it) }.getOrNull()
             val redraw = synchronized(stampsLock) {
                 if (v != fileVersion || closed) return@Thread
                 textStamps = r
@@ -181,7 +216,8 @@ class PdfDoc private constructor(
     /** Page [index]'s annotations may be read through the platform (worked out here if not known yet). */
     private fun annotationsReadable(index: Int): Boolean {
         if (!stampsKnown) {
-            val r = runCatching { kindsOf(fileBytes()) }.getOrNull()
+            val r = runCatching { kindsOf(fileBytes()) }
+                .onFailure { android.util.Log.w("LumiliPDF", "stamp kinds", it) }.getOrNull()
             synchronized(stampsLock) {
                 fileVersion++ // a check still running is for nothing now
                 textStamps = r
@@ -189,15 +225,19 @@ class PdfDoc private constructor(
                 stampsChecking = false
             }
         }
-        val t = textStamps ?: return true // unknown (the file could not be read that way): as before
+        // unknown (the file could not be read that way, or not in the memory there is): none is
+        // read, a page with another app's text stamp would take the app down
+        val t = textStamps ?: return false
         return index !in t.indices || t[index] != 2
     }
 
     private fun geometryOf(index: Int): FloatArray {
         if (!geometryRead) {
-            geometryRead = true
-            geometry = runCatching { PdfRotate.pageGeometry(plainFileBytes()) }
-                .onFailure { android.util.Log.w("LumiliPDF", "page geometry", it) }.getOrNull()
+            val r = runCatching { PdfRotate.pageGeometry(plainFileBytes()) }
+                .onFailure { android.util.Log.w("LumiliPDF", "page geometry", it) }
+            geometry = r.getOrNull()
+            // out of memory just then (another big read at the same time): tried again next time
+            geometryRead = r.exceptionOrNull() !is OutOfMemoryError
         }
         val g = geometry
         return if (g != null && index * 3 + 2 < g.size) floatArrayOf(g[index * 3], g[index * 3 + 1], g[index * 3 + 2])
@@ -383,7 +423,8 @@ class PdfDoc private constructor(
             twin = Triple(g, fd, r)
             twinFile = f
             return r
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (e !is Exception && e !is OutOfMemoryError) throw e
             f.delete()
             twinFailed = g
             android.util.Log.w("LumiliPDF", "stamp layer", e)
@@ -1098,7 +1139,8 @@ class PdfDoc private constructor(
             writeTo(f, unlock = false)
             reopen(f)
             lifted.clear()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (e !is Exception && e !is OutOfMemoryError) throw e
             f.delete()
             android.util.Log.w("LumiliPDF", "finish stamps put back", e)
         }
@@ -1185,7 +1227,8 @@ class PdfDoc private constructor(
             kept = true
             android.util.Log.i("LumiliPDF", "take around p$index: ${out.size} marks")
             return out
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (e !is Exception && e !is OutOfMemoryError) throw e
             android.util.Log.w("LumiliPDF", "take around p$index", e)
             return emptyList()
         } finally {
@@ -1270,7 +1313,8 @@ class PdfDoc private constructor(
             kept = true
             took.forEach { lifted[it.num] = it; liftedTo.remove(it.num) }
             out
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (e !is Exception && e !is OutOfMemoryError) throw e
             android.util.Log.w("LumiliPDF", "lift other stamps", e)
             emptyList()
         } finally {
