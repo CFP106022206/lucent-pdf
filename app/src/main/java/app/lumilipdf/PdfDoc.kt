@@ -420,6 +420,9 @@ class PdfDoc private constructor(
      */
     @Volatile private var stampsGen = 0
 
+    /** [stampsGen], for the viewer: a stamp layer it keeps is of the stamps as they are while this stays. */
+    val stampsVersion: Int get() = stampsGen
+
     /** The open document with every page's own content taken out ([PdfOthers.stampsOnly]), for the stamp layer; the [stampsGen] it is of. */
     private var twin: Triple<Int, ParcelFileDescriptor, PdfRenderer>? = null
     private var twinFile: File? = null

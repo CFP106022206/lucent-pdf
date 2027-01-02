@@ -160,6 +160,14 @@ fun PdfViewer(
     val cache = remember(doc) { mutableStateMapOf<Int, ImageBitmap>() }
     /** Stamps kept out of 深色背景's filter, per cached page (see PdfDoc.darkLayers). */
     val stampLayers = remember(doc) { mutableStateMapOf<Int, ImageBitmap>() }
+    /**
+     * Pages whose cached render leaves their stamps out (they are on [stampLayers]): drawn with
+     * it in either mode. A render with them in (浅色) keeps the layer of the last dark one, of
+     * the same stamps ([layerOf]: PdfDoc.stampsVersion), drawn only in 深色背景: turned on, it
+     * covers the stamps the filter turns until the page is drawn anew (a photo, inverted).
+     */
+    val apartPages = remember(doc) { mutableStateMapOf<Int, Boolean>() }
+    val layerOf = remember(doc) { HashMap<Int, Int>() }
     var tiles by remember(doc) { mutableStateOf<List<DetailTile>>(emptyList()) }
     var tilesGen by remember(doc) { mutableStateOf(0) }
     val fling = remember { FlingController(scope) }
@@ -213,12 +221,19 @@ fun PdfViewer(
                     val (bmp, over) = withContext(NonCancellable) { doc.renderLayered(i, w, h) }
                     // Old bitmap stays up until the new one is ready: no flash after a save.
                     cache[i] = bmp.asImageBitmap()
-                    if (over != null) stampLayers[i] = over.asImageBitmap() else stampLayers.remove(i)
+                    if (over != null) {
+                        stampLayers[i] = over.asImageBitmap()
+                        layerOf[i] = doc.stampsVersion
+                        apartPages[i] = true
+                    } else {
+                        apartPages.remove(i)
+                        if (doc.darkLayers || layerOf[i] != doc.stampsVersion) { stampLayers.remove(i); layerOf.remove(i) }
+                    }
                     cacheGen[i] = gen
                     // (a page not shown shows nothing to wait for)
                     ink?.pruneSaved { p -> if (cache[p] == null) Int.MAX_VALUE else cacheGen[p] ?: 0 }
                     evict(cache, range)
-                    stampLayers.keys.filter { it !in cache }.forEach { stampLayers.remove(it) }
+                    stampLayers.keys.filter { it !in cache }.forEach { stampLayers.remove(it); layerOf.remove(it); apartPages.remove(it) }
                     currentCoroutineContext().ensureActive()
                 }
             }
@@ -351,7 +366,7 @@ fun PdfViewer(
                             filterQuality = FilterQuality.Low,
                             colorFilter = filterFor(i),
                         )
-                        stampLayers[i]?.let { drawImage(it, dstOffset = dstOff, dstSize = dstSize, filterQuality = FilterQuality.Low) }
+                        if (dark || apartPages[i] == true) stampLayers[i]?.let { drawImage(it, dstOffset = dstOff, dstSize = dstSize, filterQuality = FilterQuality.Low) }
                     } else {
                         drawRect(blankPage, Offset(left, top), Size(w, h))
                     }
