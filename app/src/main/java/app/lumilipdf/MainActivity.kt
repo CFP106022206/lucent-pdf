@@ -25,6 +25,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import androidx.compose.animation.core.Animatable
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.enableEdgeToEdge
@@ -143,6 +144,8 @@ class MainActivity : ComponentActivity() {
             val cover = remember { Animatable(0f) }
             var tile by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
             var coverPic by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+            /** The file whose pages on the screen are drawn (ReaderScreen's onPainted). */
+            var painted by remember { mutableStateOf<Uri?>(null) }
             val scope = rememberCoroutineScope()
             var closing by remember { mutableStateOf(false) }
             fun openDoc(u: Uri) {
@@ -152,10 +155,22 @@ class MainActivity : ComponentActivity() {
                     if (tile != null) Tiles.hidden = u.toString()
                     fly.snapTo(1f)
                     cover.snapTo(if (coverPic != null) 1f else 0f)
+                    painted = null
                     current = u
-                    // the live page takes over from the picture on the way (it needs a moment to paint)
-                    launch { delay(170); cover.animateTo(0f, tween(220)) }
+                    // the live page takes over from the picture as the page grows, as soon as it
+                    // is drawn: it opens where it was left, which the picture (the first page) is
+                    // not, so the two cross rather than one replacing the other at once
+                    val fade = launch {
+                        kotlinx.coroutines.withTimeoutOrNull(700) {
+                            androidx.compose.runtime.snapshotFlow { painted }.first { it == u }
+                        }
+                        if (closing) return@launch // (the way back has the picture now)
+                        cover.animateTo(0f, tween(340, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+                    }
                     fly.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 360f))
+                    fade.join()
+                    // (closed again meanwhile: the way back has these now)
+                    if (closing || current != u) return@launch
                     tile = null
                     coverPic = null
                     Tiles.hidden = null
@@ -273,10 +288,11 @@ class MainActivity : ComponentActivity() {
                                 onOpenOther = open,
                                 // the renamed file opens again at once (no animation)
                                 onRenamed = { current = it },
+                                onPainted = { painted = uri },
                             )
                         }
                         val pic = coverPic
-                        if (pic != null && tile != null) {
+                        if (pic != null) {
                             // fills the band of the page that becomes the tile
                             Box(
                                 Modifier

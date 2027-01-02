@@ -134,6 +134,8 @@ fun PdfViewer(
     sampler: ContentSampler? = null,
     ink: InkSession? = null,
     onInkNavigate: () -> Unit = {},
+    /** Once, when the pages first on the screen are all drawn. */
+    onPainted: () -> Unit = {},
 ) {
     val inkOn = ink?.active == true
     val view = androidx.compose.ui.platform.LocalView.current
@@ -155,6 +157,9 @@ fun PdfViewer(
     }
     // Render generation of each cached page bitmap (see PdfDoc.editGen).
     val cacheGen = remember(doc) { HashMap<Int, Int>() }
+    /** The marks' generation of each cached page bitmap (PdfDoc.marksGen): our markup drawn on it while PdfDoc.drawnByUs is of it. */
+    val cacheMarks = remember(doc) { HashMap<Int, Int>() }
+    val painted = remember(doc) { booleanArrayOf(false) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val cache = remember(doc) { mutableStateMapOf<Int, ImageBitmap>() }
@@ -188,7 +193,8 @@ fun PdfViewer(
     LaunchedEffect(doc, dark) {
         val was = doc.darkLayers
         doc.darkLayers = dark
-        if (was != dark && cache.isNotEmpty()) doc.editGen += 1
+        // (the marks stay: ours go on being drawn over the pages shown until they are drawn anew)
+        if (was != dark && cache.isNotEmpty()) doc.redrawLook()
     }
 
     // Base renders: one screen-width bitmap per page, visible pages first, then 2 either side.
@@ -203,10 +209,10 @@ fun PdfViewer(
                 // Drop renders whose aspect no longer matches (real page size arrived, rotation).
                 cache.keys.toList().forEach { i ->
                     // pages taken out in 管理页面: their renders go
-                    if (i >= state.pageCount) { cache.remove(i); cacheGen.remove(i); return@forEach }
+                    if (i >= state.pageCount) { cache.remove(i); cacheGen.remove(i); cacheMarks.remove(i); return@forEach }
                     val b = cache[i] ?: return@forEach
                     val h = (state.heights[i] * w / state.pageW).roundToInt()
-                    if (b.width != w || abs(b.height - h) > 2) { cache.remove(i); cacheGen.remove(i) }
+                    if (b.width != w || abs(b.height - h) > 2) { cache.remove(i); cacheGen.remove(i); cacheMarks.remove(i) }
                 }
                 val order = buildList {
                     addAll(range)
@@ -219,8 +225,9 @@ fun PdfViewer(
                     if (i >= state.pageCount) continue // the page count changed meanwhile
                     if (cache[i] != null && (cacheGen[i] ?: 0) >= gen) continue
                     val h = (state.heights[i] * w / state.pageW).roundToInt().coerceIn(1, 8000)
-                    val (bmp, over, apart, forDark) = withContext(NonCancellable) { doc.renderLayered(i, w, h) }
+                    val (bmp, over, apart, forDark, marks) = withContext(NonCancellable) { doc.renderLayered(i, w, h) }
                     // Old bitmap stays up until the new one is ready: no flash after a save.
+                    cacheMarks[i] = marks
                     cache[i] = bmp.asImageBitmap()
                     if (over != null) {
                         stampLayers[i] = over.asImageBitmap()
@@ -233,6 +240,7 @@ fun PdfViewer(
                         if (forDark || layerOf[i] != doc.stampsVersion) { stampLayers.remove(i); layerOf.remove(i) }
                     }
                     cacheGen[i] = gen
+                    if (!painted[0] && range.all { it >= state.pageCount || cache[it] != null }) { painted[0] = true; onPainted() }
                     // (a page not shown shows nothing to wait for)
                     ink?.pruneSaved { p -> if (cache[p] == null) Int.MAX_VALUE else cacheGen[p] ?: 0 }
                     evict(cache, range)
@@ -401,7 +409,7 @@ fun PdfViewer(
                     }
                     // our saved markup the page was rendered without: drawn here, unfiltered, so the
                     // highlighter blends under the text and ink keeps its colour (see PdfDoc.drawnByUs)
-                    doc.drawnByUs[i]?.takeIf { it.second.isNotEmpty() && it.first == (cacheGen[i] ?: -1) }?.let { (_, list) ->
+                    doc.drawnByUs[i]?.takeIf { it.second.isNotEmpty() && it.first == (cacheMarks[i] ?: -1) }?.let { (_, list) ->
                         val nc = drawContext.canvas.nativeCanvas
                         nc.save()
                         nc.clipRect(left, top, left + w, top + h)

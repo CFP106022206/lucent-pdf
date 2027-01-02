@@ -165,7 +165,15 @@ private sealed interface Load {
 }
 
 @Composable
-fun ReaderScreen(uri: Uri, prefs: Prefs, onBack: () -> Unit, onOpenOther: () -> Unit, onRenamed: (Uri) -> Unit = {}) {
+fun ReaderScreen(
+    uri: Uri,
+    prefs: Prefs,
+    onBack: () -> Unit,
+    onOpenOther: () -> Unit,
+    onRenamed: (Uri) -> Unit = {},
+    /** The pages on the screen are drawn (once): the home screen's picture of the file may go. */
+    onPainted: () -> Unit = {},
+) {
     val context = LocalContext.current
     var password by remember(uri) { mutableStateOf<String?>(null) }
     var load by remember(uri) { mutableStateOf<Load>(Load.Loading) }
@@ -201,7 +209,7 @@ fun ReaderScreen(uri: Uri, prefs: Prefs, onBack: () -> Unit, onOpenOther: () -> 
                 prefs.opened(uri, basics.name, basics.size)
             }
             key(l.doc) {
-                Reader(l.doc, l.w0, l.h0, uri, basics, prefs, onBack, onOpenOther, onRenamed) { pw -> if (pw != null) password = pw; reloads++ }
+                Reader(l.doc, l.w0, l.h0, uri, basics, prefs, onBack, onOpenOther, onRenamed, onPainted) { pw -> if (pw != null) password = pw; reloads++ }
             }
         }
         is Load.NeedPassword -> PasswordScreen(basics.name, l.wrong, onBack) { password = it }
@@ -275,6 +283,7 @@ private fun Reader(
     onBack: () -> Unit,
     onOpenOther: () -> Unit,
     onRenamed: (Uri) -> Unit,
+    onPainted: () -> Unit,
     /** Open the file anew ([String]: with this password from now on; null: as before). */
     onReload: (String?) -> Unit,
 ) {
@@ -1267,6 +1276,8 @@ private fun Reader(
     var barInk by remember { mutableStateOf(ink.active) }
     var barPhase by remember { mutableIntStateOf(0) }
     val normalRects = remember { mutableStateListOf(Rect.Zero, Rect.Zero) } // title, ⋯
+    /** The bottom toolbar (标注 first), where [LockedPills] come out. */
+    var bottomBar by remember { mutableStateOf(Rect.Zero) }
     val inkRects = remember { mutableStateListOf(Rect.Zero, Rect.Zero) } // [undo redo], ✓ (the ⋯ becomes it)
     var barFrom by remember { mutableStateOf(listOf(Rect.Zero, Rect.Zero)) }
     var barOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -1424,6 +1435,7 @@ private fun Reader(
             doc = doc,
             state = state,
             dark = dark,
+            onPainted = onPainted,
             matches = { search.matches },
             currentMatch = { search.current },
             onTap = {
@@ -1609,15 +1621,6 @@ private fun Reader(
             onSaveAs = { saveAs.launch(baseName + context.getString(R.string.markup_file_suffix) + ".pdf") },
         )
 
-        // ---- an encrypted file: read only (and 解密 beside it) ----
-        LockedPills(
-            backdrop, style, lockedShown,
-            anchor = { normalRects[0] },
-            topFallback = topInset + with(density) { (8.dp + BarHeight).toPx() },
-            onDismiss = { lockedShown = false },
-            onDecrypt = { lockedShown = false; decryptNow() },
-        )
-
         // ---- bottom toolbars ----
         AnimatedVisibility(
             visible = chrome && !searchOpen && !ink.active,
@@ -1634,13 +1637,22 @@ private fun Reader(
             ) {
                 // all on the right, markup first (file info is in the title's menu, dark mode in the … menu)
                 Spacer(Modifier.weight(1f))
-                GlassToolbar(backdrop, style) {
+                GlassToolbar(backdrop, style, Modifier.onGloballyPositioned { bottomBar = it.boundsInRoot() }) {
                     ToolbarItem(style, Glyphs.Markup, ::enterInk)
                     ToolbarItem(style, Glyphs.Share, ::share)
                     ToolbarItem(style, Glyphs.Search, { searchOpen = true; chrome = true })
                 }
             }
         }
+
+        // ---- an encrypted file: read only, over the bottom toolbar (解密 over 标注) ----
+        LockedPills(
+            // (with the toolbar: gone with it when a tap on the page puts it away)
+            backdrop, style, lockedShown && chrome && !searchOpen && !ink.active,
+            toolbar = { bottomBar },
+            onDismiss = { lockedShown = false },
+            onDecrypt = { lockedShown = false; decryptNow() },
+        )
 
         // ---- markup palette ----
         AnimatedVisibility(
@@ -2301,31 +2313,34 @@ private fun SaveFailedPills(
 }
 
 /**
- * 加密文件只能阅读, popping out under the top left glass as [SaveFailedPills] does, and 解密 beside
- * it; tapping the first puts them away (so does the reader after a few seconds).
+ * 加密文件只能阅读 and 解密 beside it, popping out over the bottom toolbar ([toolbar]): 解密 just
+ * over 标注, where the finger is, the words to its left. Tapping the words puts them away (so does
+ * the reader after a few seconds).
  */
 @Composable
 private fun LockedPills(
     backdrop: LayerBackdrop,
     style: GlassStyle,
     shown: Boolean,
-    anchor: () -> Rect,
-    topFallback: Float,
+    toolbar: () -> Rect,
     onDismiss: () -> Unit,
     onDecrypt: () -> Unit,
 ) {
     val density = LocalDensity.current
     var mainSize by remember { mutableStateOf(IntSize.Zero) }
+    var decryptSize by remember { mutableStateOf(IntSize.Zero) }
     val enter = androidx.compose.animation.expandHorizontally(spring(dampingRatio = 1f, stiffness = 700f), expandFrom = Alignment.CenterHorizontally, clip = false) +
         androidx.compose.animation.scaleIn(spring(dampingRatio = 1f, stiffness = 900f), initialScale = 0.8f) + fadeIn(tween(120))
     val exit = androidx.compose.animation.shrinkHorizontally(tween(260, delayMillis = 60), shrinkTowards = Alignment.CenterHorizontally, clip = false) +
         androidx.compose.animation.scaleOut(tween(220), targetScale = 0.15f) + fadeOut(tween(200, delayMillis = 40))
-    fun place(w: Int): IntOffset = with(density) {
-        val a = anchor()
-        val m = 12.dp.toPx()
-        val cx = if (a.width > 0f) a.center.x else m + w / 2f
-        val top = (if (a.height > 0f) a.bottom else topFallback) + 8.dp.toPx()
-        IntOffset((cx - w / 2f).coerceAtLeast(m).roundToInt(), top.roundToInt())
+    /** 解密's top left (root px): its middle over 标注's (the toolbar's first item), not past the toolbar's right end. */
+    fun placeDecrypt(): IntOffset = with(density) {
+        val a = toolbar()
+        val w = decryptSize.width.toFloat()
+        val h = 44.dp.toPx()
+        val markup = a.left + (6 + 26).dp.toPx() // the toolbar's padding, half an item
+        val x = (markup - w / 2f).coerceAtMost(a.right - w)
+        IntOffset(x.roundToInt(), (a.top - 10.dp.toPx() - h).roundToInt())
     }
     @Composable
     fun Pill(text: String, accent: Boolean, onClick: () -> Unit) {
@@ -2335,14 +2350,23 @@ private fun LockedPills(
             }
         }
     }
-    Box(Modifier.offset { place(mainSize.width) }.onSizeChanged { mainSize = it }) {
-        AnimatedVisibility(visible = shown, enter = enter, exit = exit) {
-            Pill(stringResource(R.string.encrypted_read_only), accent = false, onClick = onDismiss)
-        }
-    }
-    Box(Modifier.offset { place(mainSize.width).let { IntOffset(it.x + mainSize.width + 8.dp.roundToPx(), it.y) } }) {
+    // (only once the toolbar has been laid out: it is on the screen when they are asked for)
+    if (toolbar().width <= 0f) return
+    Box(Modifier.offset { placeDecrypt() }.onSizeChanged { decryptSize = it }) {
         AnimatedVisibility(visible = shown, enter = enter, exit = exit) {
             Pill(stringResource(R.string.decrypt_menu), accent = true, onClick = onDecrypt)
+        }
+    }
+    Box(
+        Modifier
+            .offset {
+                val d = placeDecrypt()
+                IntOffset((d.x - 8.dp.roundToPx() - mainSize.width).coerceAtLeast(12.dp.roundToPx()), d.y)
+            }
+            .onSizeChanged { mainSize = it },
+    ) {
+        AnimatedVisibility(visible = shown, enter = enter, exit = exit) {
+            Pill(stringResource(R.string.encrypted_read_only), accent = false, onClick = onDismiss)
         }
     }
 }

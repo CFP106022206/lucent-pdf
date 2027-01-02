@@ -632,13 +632,14 @@ class InkSession {
 
     /**
      * A new selection: photos and signatures scale with their proportions unless unlocked; anything
-     * else freely.
+     * else freely. [shaped]: a shape just made (the finger rested on what it drew, or from ＋), as
+     * a photo (once on the page it is lines like any other, told apart no more).
      */
-    private fun pick(list: List<InkStroke>) {
+    private fun pick(list: List<InkStroke>, shaped: Boolean = false) {
         selection = list
         frame = null
         // text too (its outlines read back from the file are a ready-made shape as well)
-        lockAspect = list.any { it.image != null || it.sig || it.shape != null }
+        lockAspect = shaped || list.any { it.image != null || it.sig || it.shape != null }
     }
 
     /** The selection has something with a colour (not only photos). */
@@ -662,7 +663,7 @@ class InkSession {
         strokes.addAll(list)
         push(InkChange(emptyList(), list))
         tool = InkTool.Lasso
-        pick(list)
+        pick(list, shaped = true)
     }
 
     /** The selection is one rounded rectangle: its corner radius can be changed. */
@@ -1210,7 +1211,7 @@ class InkSession {
             strokes += s
             push(InkChange(emptyList(), listOf(s)))
             // a closed shape the finger rested on comes out selected, ready to move or resize
-            if (snappedShape) pick(listOf(s))
+            if (snappedShape) pick(listOf(s), shaped = true)
         }
         cancel()
     }

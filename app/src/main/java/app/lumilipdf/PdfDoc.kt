@@ -73,6 +73,23 @@ class PdfDoc private constructor(
     /** Bumped whenever the document content changes (annotations written): pages must re-render. */
     var editGen by mutableIntStateOf(0)
 
+    /** Times [editGen] went up for the look alone ([redrawLook]). */
+    private var lookBumps = 0
+
+    /**
+     * [editGen] less its bumps for the look alone: the marks on the pages are as they were while
+     * this stays ([drawnByUs] is of it). 深色背景 draws the pages anew, the marks the same.
+     */
+    val marksGen: Int get() = synchronized(this) { editGen - lookBumps }
+
+    /** The pages drawn anew for how they look (深色背景), their marks unchanged ([marksGen] stays). */
+    fun redrawLook() {
+        synchronized(this) {
+            lookBumps++
+            editGen += 1
+        }
+    }
+
     /** The pages were edited since the last save: the open copy differs from the file (see [arrange]). */
     var pagesDirty by mutableStateOf(false)
 
@@ -404,19 +421,21 @@ class PdfDoc private constructor(
         return withPage(index) { page ->
             val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             bmp.eraseColor(Color.WHITE)
-            val params0 = paramsFor(index, page)
+            val marks = marksGen
+            val params0 = paramsFor(index, page, gen = marks)
             val split = apart && params0 !== NO_STAMPS
             page.render(bmp, null, matrix, if (split && dark) NO_STAMPS else params0)
             if (matrix == null) darkPages[index] = mostlyDark(bmp)
-            Layered(bmp, if (split) stampLayer(index, width, height, matrix) else null, split && dark, dark)
+            Layered(bmp, if (split) stampLayer(index, width, height, matrix) else null, split && dark, dark, marks)
         }
     }
 
     /**
      * [renderLayered]'s page; its stamps on a layer of their own (or null); whether the page leaves
-     * them out; whether it was drawn for 深色背景 (which may have been switched since).
+     * them out; whether it was drawn for 深色背景 (which may have been switched since); the
+     * [marksGen] it was drawn at (our markup the viewer draws on it: [drawnByUs] while of that).
      */
-    data class Layered(val page: Bitmap, val stamps: Bitmap?, val apart: Boolean, val dark: Boolean)
+    data class Layered(val page: Bitmap, val stamps: Bitmap?, val apart: Boolean, val dark: Boolean, val marks: Int)
 
     /** A page's stamp layer can be had without writing the document out ([sourceForLayers]). */
     private fun layersCheap() = layerSource?.first == stampsGen || (asFile && !encrypted)
@@ -566,9 +585,10 @@ class PdfDoc private constructor(
         }
 
     /**
-     * Our own markup that the viewer draws itself on a page, with the render generation it goes
-     * with ([editGen] when the page was looked at). A highlighter has to blend under the text
-     * (multiply), which the renderer cannot do with our stamps: it paints them over the text; and
+     * Our own markup that the viewer draws itself on a page, with the generation it goes with
+     * ([marksGen] when the page was looked at: not [editGen], which 深色背景 bumps too, the marks
+     * the same; the viewer would leave them off the page it shows until the page is drawn anew).
+     * A highlighter has to blend under the text (multiply), which the renderer cannot do with our stamps: it paints them over the text; and
      * in dark mode the page is shown through an inverting filter, which ink must not go through
      * (it keeps the colour it was given). So a page with our markup is rendered without stamps, and
      * the markup is drawn by the viewer, as in markup mode. Not when the page also has stamps from
@@ -577,8 +597,7 @@ class PdfDoc private constructor(
     val drawnByUs = java.util.concurrent.ConcurrentHashMap<Int, Pair<Int, List<InkStroke>>>()
 
     @SuppressLint("NewApi")
-    private fun paramsFor(index: Int, page: PdfRenderer.Page, now: Boolean = false): RenderParams {
-        val gen = editGen
+    private fun paramsFor(index: Int, page: PdfRenderer.Page, now: Boolean = false, gen: Int = marksGen): RenderParams {
         val known = drawnByUs[index]
         val list = if (known != null && known.first == gen) known.second else {
             if (!stampsKnown && !now) {
