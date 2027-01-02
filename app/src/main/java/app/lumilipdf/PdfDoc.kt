@@ -142,6 +142,20 @@ class PdfDoc private constructor(
         stampsChecking = false
     }
 
+    /**
+     * The renderer reads another file now that differs from the one before only by our own
+     * stamps on [pages] (put in, finished by [PdfStampFix]): the kinds stay as they were, ours
+     * readable there (1). Not looked at again: that takes a while for a big file, and meanwhile
+     * the engine would draw our markup through 深色背景's filter ([paramsFor], kinds unknown).
+     */
+    private fun stampsKept(pages: Collection<Int>) = synchronized(stampsLock) {
+        val t = textStamps
+        if (!stampsKnown || t == null) return@synchronized stampsUnknown()
+        fileVersion++ // a check still running is of the file before
+        stampsChecking = false
+        textStamps = t.copyOf().also { n -> for (i in pages) if (i in n.indices && n[i] == 0) n[i] = 1 }
+    }
+
     /** Looks at the file's stamps in the background (a big file takes a while: pages show meanwhile). */
     private fun checkStampsLater() {
         val v = synchronized(stampsLock) {
@@ -799,7 +813,8 @@ class PdfDoc private constructor(
         asFile = true
         onlyTaken = false
         geometryRead = false
-        stampsUnknown()
+        // other apps' stamps settled (moved to another page, say): looked at again
+        if (lifted.isEmpty()) stampsKept(applied.map { it.page }) else stampsUnknown()
         applied.clear()
         lifted.clear()
         dropWork()
@@ -1212,7 +1227,7 @@ class PdfDoc private constructor(
         val f = cacheFile(appContext, "work")
         try {
             writeTo(f, unlock = false)
-            reopen(f)
+            reopen(f, kept = if (lifted.isEmpty()) applied.map { it.page } else null)
             asFile = true
             lifted.clear()
         } catch (e: Throwable) {
@@ -1526,8 +1541,9 @@ class PdfDoc private constructor(
     /**
      * The renderer reads [f] from now on: the open document as it is, only its stamps listed
      * differently ([takeAround]), so the pages, their pictures and what is pending stay.
+     * [kept]: it differs only by our stamps on these pages ([stampsKept]); null: the kinds are looked at again.
      */
-    private fun reopen(f: File) {
+    private fun reopen(f: File, kept: Collection<Int>? = null) {
         val nextPfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
         val next = try {
             openRenderer(nextPfd, password)
@@ -1540,7 +1556,7 @@ class PdfDoc private constructor(
         pfd = nextPfd
         renderer = next
         stampsGen++
-        stampsUnknown()
+        if (kept != null) stampsKept(kept) else stampsUnknown()
         if (workFile != f) dropWork()
         workFile = f
         drawnByUs.clear()
@@ -2057,18 +2073,26 @@ class PdfDoc private constructor(
                 val waiting = WorkCopy.pending(context, uri)
                 val sig = waiting?.sig ?: FileInfo.signature(context, uri)
                 val pfd = if (waiting != null) ParcelFileDescriptor.open(waiting.file, ParcelFileDescriptor.MODE_READ_ONLY) else seekablePfd(context, uri)
-                // before the renderer takes the descriptor over
-                val hasEncrypt = hasEncryptDict(pfd)
+                // the file says so itself: a password at hand (the file was encrypted when it was
+                // last opened, 解密 since) makes no file encrypted, all of it would be taken for
+                // encrypted text (decrypted for every save, our stamp fixes failing)
+                val encrypted = try {
+                    hasEncryptDict(pfd) || (password != null && encryptedByTrailer(pfd))
+                } catch (e: Throwable) {
+                    runCatching { pfd.close() }
+                    throw e
+                }
+                val pw = if (encrypted) password else null
                 val renderer = try {
-                    openRenderer(pfd, password)
+                    openRenderer(pfd, pw)
                 } catch (e: Exception) {
                     runCatching { pfd.close() }
                     throw e
                 }
                 PdfDoc(
-                    pfd, renderer, password, context.applicationContext,
+                    pfd, renderer, pw, context.applicationContext,
                     if (waiting != null) Uri.fromFile(waiting.file) else uri,
-                    password != null || hasEncrypt,
+                    encrypted,
                     uri, waiting?.file, sig,
                 )
             }
@@ -2163,6 +2187,22 @@ class PdfDoc private constructor(
             chunk(0, minOf(size, head.toLong()).toInt()).contains("/Encrypt") ||
                 (size > head && chunk(maxOf(size - tail, 0), minOf(size, tail.toLong()).toInt()).contains("/Encrypt"))
         }.getOrDefault(false)
+
+        /**
+         * The trailer, found through the cross-references ([PdfDecryptor.isEncrypted]: only those
+         * and the trailer are read), names /Encrypt; true when it cannot be read. For when
+         * [hasEncryptDict], looking at the head and tail alone, did not see it.
+         */
+        private fun encryptedByTrailer(pfd: ParcelFileDescriptor): Boolean {
+            val d = pfd.dup()
+            val b = try {
+                PdfBytes.open(java.io.FileInputStream(d.fileDescriptor).channel, d)
+            } catch (e: Throwable) {
+                runCatching { d.close() }
+                return true
+            }
+            return b.use { PdfDecryptor.isEncrypted(it) }
+        }
 
         private fun isSeekable(pfd: ParcelFileDescriptor): Boolean = try {
             Os.lseek(pfd.fileDescriptor, 0, OsConstants.SEEK_SET)
