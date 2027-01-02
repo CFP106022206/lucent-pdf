@@ -1182,13 +1182,18 @@ class PdfDoc private constructor(
         renderer.openPage(index).use { page ->
             val out = ArrayList<InkStroke>()
             val remove = ArrayList<Int>()
+            var stamps = 0
             for (pair in page.pageAnnotations) {
                 val a = pair.second as? StampAnnotation ?: continue
+                stamps++
                 out += stampStrokes(index, page, a) ?: continue
                 remove += pair.first
             }
             if (remove.isNotEmpty()) stampsGen++
             remove.sortedDescending().forEach { page.removePageAnnotation(it) }
+            // none left on the page: no stamp layer wanted for it (which would mean writing the
+            // whole document out again for the layer, see twinRenderer)
+            if (remove.isNotEmpty() && remove.size == stamps) textStamps?.let { if (index in it.indices) it[index] = 0 }
             out
         }
     }
@@ -1921,6 +1926,9 @@ class PdfDoc private constructor(
      */
     fun hold() = synchronized(holdLock) { holds++ }
 
+    /** Held now ([hold]): a copy being saved, say. */
+    val held get() = synchronized(holdLock) { holds > 0 }
+
     fun release() {
         val now = synchronized(holdLock) { holds--; holds == 0 && closeAsked }
         if (now) close()
@@ -1967,8 +1975,21 @@ class PdfDoc private constructor(
             )
             .build()
 
+        /** Work on a file still going on after its reader was left ([finishLater]), by the file's URI. */
+        private val finishing = java.util.concurrent.ConcurrentHashMap<Uri, kotlinx.coroutines.Job>()
+
+        /**
+         * [job] writes into [uri] (its copy, then the file) after the reader has left it: the file
+         * opened again meanwhile is opened once that is done ([open] waits), not halfway.
+         */
+        fun finishLater(uri: Uri, job: kotlinx.coroutines.Job) {
+            finishing[uri] = job
+            job.invokeOnCompletion { finishing.remove(uri, job) }
+        }
+
         suspend fun open(context: Context, uri: Uri, password: String?): PdfDoc =
             withContext(Dispatchers.IO) {
+                finishing[uri]?.join()
                 sweepCache(context)
                 runCatching { WorkCopy.sweep(context) }
                 // saved into a copy last time and never written back (the app was closed first): that is the document

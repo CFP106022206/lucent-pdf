@@ -1135,7 +1135,22 @@ private fun Reader(
         commit(back = false) { ink.active = false; after() }
     }
 
-    fun leave() = commit(after = onBack)
+    fun leave() {
+        if (!doc.held) return commit(after = onBack)
+        // a copy is being saved (另存): what is left to save waits behind it on the document's
+        // thread, the home screen does not. Saved without asking anything; what cannot be written
+        // back now stays in the app's copy for the next time the file is opened (WorkCopy).
+        doc.hold()
+        val job = scope.launch(kotlinx.coroutines.NonCancellable) {
+            try {
+                if (saveInk(interactive = false)) writeBack(interactive = false)
+            } finally {
+                doc.release()
+            }
+        }
+        PdfDoc.finishLater(uri, job)
+        onBack()
+    }
 
     /**
      * [then], for a copy of the document (另存副本, 加密副本, 解锁副本): markup mode ends first, what

@@ -121,9 +121,10 @@ public final class PdfOthers {
     public static byte[] stampsOnly(byte[] pdf) throws IOException { return stampsOnly(PdfBytes.of(pdf)); }
 
     /**
-     * To append to [pdf]: every page with annotations drawn without its own content, so that
-     * only the annotations show (PdfDoc.stampLayer: other apps' stamps kept out of 深色背景's
-     * filter). Empty when no page has any.
+     * To append to [pdf]: every page drawn without its own content, so that only the annotations
+     * show (PdfDoc.stampLayer: other apps' stamps kept out of 深色背景's filter). Every page, not
+     * only those with annotations now: the layer may be asked for a page whose stamps were just
+     * taken off (markup mode), which must then come out clear, not as the whole page unfiltered.
      */
     public static byte[] stampsOnly(PdfBytes pdf) throws IOException {
         Parser p = open(pdf);
@@ -133,8 +134,6 @@ public final class PdfOthers {
         TreeMap<Integer, Indirect> changed = new TreeMap<>();
         Indirect empty = null;
         for (Indirect io : pages) {
-            Obj a = PdfRotate.resolve(p, ((Dict) io.value).map.get("/Annots"));
-            if (!(a instanceof Arr) || ((Arr) a).items.isEmpty()) continue;
             if (empty == null) {
                 empty = new Indirect(next[0]++, 0);
                 empty.value = new Dict();
