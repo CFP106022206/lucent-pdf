@@ -199,6 +199,8 @@ fun ReaderScreen(
         }
     }
 
+    // nothing to draw but a screen of its own: the home screen's picture may go at once
+    LaunchedEffect(load) { if (load is Load.NeedPassword || load is Load.Failed) onPainted() }
     when (val l = load) {
         is Load.Ready -> {
             DisposableEffect(l.doc) { onDispose { l.doc.close() } }
@@ -2313,9 +2315,9 @@ private fun SaveFailedPills(
 }
 
 /**
- * 加密文件只能阅读 and 解密 beside it, popping out over the bottom toolbar ([toolbar]): 解密 just
- * over 标注, where the finger is, the words to its left. Tapping the words puts them away (so does
- * the reader after a few seconds).
+ * 加密文件只能阅读 over the bottom toolbar ([toolbar]), in the middle of the screen, and 解密 sliding
+ * out from under it to its right. Tapping the words puts them away (so does the reader after a
+ * few seconds).
  */
 @Composable
 private fun LockedPills(
@@ -2327,21 +2329,20 @@ private fun LockedPills(
     onDecrypt: () -> Unit,
 ) {
     val density = LocalDensity.current
-    var mainSize by remember { mutableStateOf(IntSize.Zero) }
-    var decryptSize by remember { mutableStateOf(IntSize.Zero) }
+    /** The words' pill at its full width (not as it grows). */
+    var mainW by remember { mutableIntStateOf(0) }
+    var rowW by remember { mutableIntStateOf(0) }
+    val gap = with(density) { 8.dp.roundToPx() }
     val enter = androidx.compose.animation.expandHorizontally(spring(dampingRatio = 1f, stiffness = 700f), expandFrom = Alignment.CenterHorizontally, clip = false) +
         androidx.compose.animation.scaleIn(spring(dampingRatio = 1f, stiffness = 900f), initialScale = 0.8f) + fadeIn(tween(120))
     val exit = androidx.compose.animation.shrinkHorizontally(tween(260, delayMillis = 60), shrinkTowards = Alignment.CenterHorizontally, clip = false) +
         androidx.compose.animation.scaleOut(tween(220), targetScale = 0.15f) + fadeOut(tween(200, delayMillis = 40))
-    /** 解密's top left (root px): its middle over 标注's (the toolbar's first item), not past the toolbar's right end. */
-    fun placeDecrypt(): IntOffset = with(density) {
-        val a = toolbar()
-        val w = decryptSize.width.toFloat()
-        val h = 44.dp.toPx()
-        val markup = a.left + (6 + 26).dp.toPx() // the toolbar's padding, half an item
-        val x = (markup - w / 2f).coerceAtMost(a.right - w)
-        IntOffset(x.roundToInt(), (a.top - 10.dp.toPx() - h).roundToInt())
-    }
+    // from under the words (they are drawn over it), once they are out
+    val slideIn = androidx.compose.animation.slideInHorizontally(tween(340, delayMillis = 90, easing = FastOutSlowInEasing)) { -(it + gap) } +
+        fadeIn(tween(180, delayMillis = 90))
+    val slideOut = androidx.compose.animation.slideOutHorizontally(tween(200)) { -(it + gap) } + fadeOut(tween(160))
+    /** Their top (root px): just over the toolbar. */
+    fun top(): Int = with(density) { (toolbar().top - 10.dp.toPx() - 44.dp.toPx()).roundToInt() }
     @Composable
     fun Pill(text: String, accent: Boolean, onClick: () -> Unit) {
         GlassBox(backdrop, style, Modifier.height(44.dp), onClick = onClick) {
@@ -2352,21 +2353,18 @@ private fun LockedPills(
     }
     // (only once the toolbar has been laid out: it is on the screen when they are asked for)
     if (toolbar().width <= 0f) return
-    Box(Modifier.offset { placeDecrypt() }.onSizeChanged { decryptSize = it }) {
-        AnimatedVisibility(visible = shown, enter = enter, exit = exit) {
-            Pill(stringResource(R.string.decrypt_menu), accent = true, onClick = onDecrypt)
+    Box(Modifier.fillMaxWidth().onSizeChanged { rowW = it.width }.offset { IntOffset(0, top()) }) {
+        Box(Modifier.offset { IntOffset((rowW + mainW) / 2 + gap, 0) }) {
+            AnimatedVisibility(visible = shown, enter = slideIn, exit = slideOut) {
+                Pill(stringResource(R.string.decrypt_menu), accent = true, onClick = onDecrypt)
+            }
         }
     }
-    Box(
-        Modifier
-            .offset {
-                val d = placeDecrypt()
-                IntOffset((d.x - 8.dp.roundToPx() - mainSize.width).coerceAtLeast(12.dp.roundToPx()), d.y)
-            }
-            .onSizeChanged { mainSize = it },
-    ) {
+    Box(Modifier.fillMaxWidth().offset { IntOffset(0, top()) }, contentAlignment = Alignment.TopCenter) {
         AnimatedVisibility(visible = shown, enter = enter, exit = exit) {
-            Pill(stringResource(R.string.encrypted_read_only), accent = false, onClick = onDismiss)
+            Box(Modifier.onSizeChanged { mainW = it.width }) {
+                Pill(stringResource(R.string.encrypted_read_only), accent = false, onClick = onDismiss)
+            }
         }
     }
 }

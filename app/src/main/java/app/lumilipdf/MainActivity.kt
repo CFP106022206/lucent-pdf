@@ -24,7 +24,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.asImageBitmap
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import androidx.compose.animation.core.Animatable
 import androidx.activity.compose.PredictiveBackHandler
@@ -157,18 +156,19 @@ class MainActivity : ComponentActivity() {
                     cover.snapTo(if (coverPic != null) 1f else 0f)
                     painted = null
                     current = u
-                    // the live page takes over from the picture as the page grows, as soon as it
-                    // is drawn: it opens where it was left, which the picture (the first page) is
-                    // not, so the two cross rather than one replacing the other at once
-                    val fade = launch {
-                        kotlinx.coroutines.withTimeoutOrNull(700) {
+                    // the picture (the first page) stands in only until the page is drawn: then the
+                    // page itself, cut to at once (tile-sized, or moving fast: the change does not
+                    // show; a fade would be the two at once for a while), is what grows
+                    val swap = launch {
+                        kotlinx.coroutines.withTimeoutOrNull(900) {
                             androidx.compose.runtime.snapshotFlow { painted }.first { it == u }
                         }
-                        if (closing) return@launch // (the way back has the picture now)
-                        cover.animateTo(0f, tween(340, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+                        if (!closing) cover.snapTo(0f) // (the way back has the picture now)
                     }
+                    // a moment for it to be drawn before it moves, on the tile still
+                    kotlinx.coroutines.withTimeoutOrNull(120) { swap.join() }
                     fly.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 360f))
-                    fade.join()
+                    swap.join()
                     // (closed again meanwhile: the way back has these now)
                     if (closing || current != u) return@launch
                     tile = null
@@ -202,8 +202,10 @@ class MainActivity : ComponentActivity() {
                             if (!closing || current != u) return@launch
                             coverPic = b.asImageBitmap()
                         }
-                        delay(120)
-                        cover.animateTo(1f, tween(200))
+                        // cut to at once as the page sets off (moving fast: the change does not
+                        // show), so it is one picture that shrinks into the tile
+                        androidx.compose.runtime.snapshotFlow { fly.value }.first { it >= 0.04f }
+                        cover.snapTo(1f)
                     }
                     fly.animateTo(1f, spring(dampingRatio = 1f, stiffness = 300f))
                     current = null

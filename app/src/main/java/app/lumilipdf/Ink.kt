@@ -392,7 +392,7 @@ class InkSession {
     var pixelEraser by mutableStateOf(false)
     /** Colour panel page: 0 swatches, 1 spectrum, 2 sliders. */
     var colorMode by mutableIntStateOf(0)
-    /** Scaling a selection from a corner keeps its proportions. */
+    /** Scaling a selection from a corner keeps its proportions (each new selection starts so, see [pick]). */
     var lockAspect by mutableStateOf(false)
 
     /** Tool settings as one line, for keeping them between sessions (reads state: snapshot-tracked). */
@@ -631,15 +631,13 @@ class InkSession {
     }
 
     /**
-     * A new selection: photos and signatures scale with their proportions unless unlocked; anything
-     * else freely. [shaped]: a shape just made (the finger rested on what it drew, or from ＋), as
-     * a photo (once on the page it is lines like any other, told apart no more).
+     * A new selection: whatever it is (a photo, a shape, lines taken with the lasso), it scales
+     * with its proportions unless unlocked.
      */
-    private fun pick(list: List<InkStroke>, shaped: Boolean = false) {
+    private fun pick(list: List<InkStroke>) {
         selection = list
         frame = null
-        // text too (its outlines read back from the file are a ready-made shape as well)
-        lockAspect = shaped || list.any { it.image != null || it.sig || it.shape != null }
+        lockAspect = true
     }
 
     /** The selection has something with a colour (not only photos). */
@@ -663,7 +661,7 @@ class InkSession {
         strokes.addAll(list)
         push(InkChange(emptyList(), list))
         tool = InkTool.Lasso
-        pick(list, shaped = true)
+        pick(list)
     }
 
     /** The selection is one rounded rectangle: its corner radius can be changed. */
@@ -1211,7 +1209,7 @@ class InkSession {
             strokes += s
             push(InkChange(emptyList(), listOf(s)))
             // a closed shape the finger rested on comes out selected, ready to move or resize
-            if (snappedShape) pick(listOf(s), shaped = true)
+            if (snappedShape) pick(listOf(s))
         }
         cancel()
     }
