@@ -39,7 +39,7 @@ class PasswordRequiredException : Exception()
  * single dedicated thread; each call opens and closes its page, so renders and searches interleave.
  */
 class PdfDoc private constructor(
-    private var pfd: ParcelFileDescriptor,
+    @Volatile private var pfd: ParcelFileDescriptor,
     private var renderer: PdfRenderer,
     private val password: String?,
     private val appContext: Context,
@@ -85,6 +85,16 @@ class PdfDoc private constructor(
     @Volatile private var waiting = copyFile != null
 
     /**
+     * The file the renderer reads ([fileBytes]) is the document as it is in memory, all of it:
+     * a copy is then that file, not the document written out anew (a big file takes seconds; the
+     * copy stays the same to the byte), see [writeCopy]. Set only where the renderer goes on with
+     * a file the whole document was written into; anything put in or taken out clears it.
+     */
+    private var asFile = true
+    /** Not [asFile] only for marks taken off ([takeInk]): put back unchanged, it is again. */
+    private var onlyTaken = false
+
+    /**
      * Per page {rotate, x0, y0} (see [PdfRotate.pageGeometry]) of the file the renderer reads; read
      * the first time markup is written or taken out, again after the file changes.
      */
@@ -93,19 +103,19 @@ class PdfDoc private constructor(
 
     /**
      * The file the renderer reads, for the Java readers ([PdfBytes]: read as it is looked at, a
-     * few blocks in memory, however big the file). Each caller its own, closed when done; the
-     * renderer owns its descriptor, so the file is opened again by name.
+     * few blocks in memory, however big the file). Each caller its own, closed when done. Read
+     * through a duplicate of the renderer's own descriptor, not opened again by name: the very
+     * file the renderer reads, even when another app has put a new one in its place meanwhile
+     * (or it came as a stream, into a copy without a name, see seekablePfd). Read at given
+     * places only, so the renderer's own reading is not disturbed.
      */
     private fun fileBytes(): PdfBytes {
-        workFile?.let { return PdfBytes.open(it) }
-        val cr = appContext.contentResolver
-        val pfd = cr.openFileDescriptor(fileUri, "r") ?: error("can't open the file")
+        val d = pfd.dup()
         return try {
-            PdfBytes.open(java.io.FileInputStream(pfd.fileDescriptor).channel, pfd)
-        } catch (e: Exception) {
-            // not a file that can be read at any place (a pipe): whole, into memory
-            runCatching { pfd.close() }
-            PdfBytes.of(cr.openInputStream(fileUri)!!.use { it.readBytes() })
+            PdfBytes.open(java.io.FileInputStream(d.fileDescriptor).channel, d)
+        } catch (e: Throwable) {
+            runCatching { d.close() }
+            throw e
         }
     }
 
@@ -424,8 +434,7 @@ class PdfDoc private constructor(
         dropTwin()
         val f = cacheFile(appContext, "stamps")
         try {
-            ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
-                .use { renderer.write(it, false) }
+            writeDocTo(f)
             // only rendered from: decrypted, the stamps alone
             val tail = PdfBytes.open(f).use { b -> plainOf(b).use { plain ->
                 val t = PdfOthers.stampsOnly(plain)
@@ -583,7 +592,7 @@ class PdfDoc private constructor(
      * [f] is simply the engine's copy.
      */
     private fun writeTo(f: File, unlock: Boolean) {
-        ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE).use { renderer.write(it, false) }
+        writeDocTo(f)
         // still encrypted (as the file is): what is done to it below is encrypted the same way
         val locked = encrypted && !unlock
         // the engine would keep the encryption of a file with only restrictions: taken off here
@@ -610,6 +619,20 @@ class PdfDoc private constructor(
         }
         if (inkWritten) fixStamps(f, locked)
         if (lifted.isNotEmpty()) settleLifted(f, locked)
+    }
+
+    /**
+     * The document as it is in memory into [f], as it is (still encrypted, if it is): the file it
+     * is read from, copied, when that is all of it ([asFile]); else written out by the engine,
+     * which holds every object of the file in memory for it and takes seconds for a big one.
+     */
+    private fun writeDocTo(f: File) {
+        if (asFile) {
+            fileBytes().use { src -> f.outputStream().buffered().use { src.writeTo(it) } }
+            return
+        }
+        ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
+            .use { renderer.write(it, false) }
     }
 
     /** Our markup was put into the document this time: what is written gets [fixStamps]. */
@@ -640,8 +663,19 @@ class PdfDoc private constructor(
      */
     suspend fun writeCopy(context: Context, out: ParcelFileDescriptor, unlock: Boolean, dark: Boolean, flat: Boolean = false) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
+        val locked = encrypted && !unlock
+        // the file the renderer reads is the document: the copy is made from it
+        val fromFile = asFile && lifted.isEmpty() && !pagesEdited && !(encrypted && unlock)
+        if (fromFile && !dark && !flat) {
+            java.io.FileOutputStream(out.fileDescriptor).buffered().use { o -> fileBytes().use { it.writeTo(o) } }
+            return@withContext
+        }
         if (!dark && !flat && !pagesEdited && !inkWritten && !(encrypted && unlock)) {
             renderer.write(out, false)
+            return@withContext
+        }
+        if (fromFile) {
+            fileBytes().use { bytes -> plainOf(bytes, locked).use { plain -> writeChanged(out, bytes, plain, locked, dark, flat) } }
             return@withContext
         }
         val tmp = cacheFile(context, "copy")
@@ -655,34 +689,36 @@ class PdfDoc private constructor(
             return@withContext
         }
         try {
-            val locked = encrypted && !unlock
             writeTo(tmp, unlock)
-            PdfBytes.open(tmp).use { bytes -> plainOf(bytes, locked).use { plain ->
-            // dark first: the annotations painted in after it keep their colours, as in the viewer
-            var tail = ByteArray(0)
-            if (dark) {
-                val already = BooleanArray(pageCount) { isDarkPageNow(it) }
-                tail = PdfDark.darkUpdate(plain, already)
-                // our highlighter on dark paper lightens (as the viewer draws it): a saved one
-                // multiplies, which would darken it away
-                tail += runCatching { PdfStampFix.fixUpdate(plain.plus(tail), "/Screen") }.getOrDefault(ByteArray(0))
-            }
-            if (flat) {
-                val before = plain.plus(tail)
-                tail += PdfFlatten.flattenUpdate(before)
-            }
-            java.io.FileOutputStream(out.fileDescriptor).buffered().use { o ->
-                if (locked) {
-                    bytes.writeTo(o)
-                    o.write(tailFor(bytes, plain, tail, locked))
-                } else {
-                    plain.writeTo(o)
-                    o.write(tail)
-                }
-            }
-            } }
+            PdfBytes.open(tmp).use { bytes -> plainOf(bytes, locked).use { plain -> writeChanged(out, bytes, plain, locked, dark, flat) } }
         } finally {
             tmp.delete()
+        }
+    }
+
+    /** [writeCopy] of the document in [bytes] ([plain]: [plainOf] it) with [dark] and / or [flat] put in. */
+    private fun writeChanged(out: ParcelFileDescriptor, bytes: PdfBytes, plain: PdfBytes, locked: Boolean, dark: Boolean, flat: Boolean) {
+        // dark first: the annotations painted in after it keep their colours, as in the viewer
+        var tail = ByteArray(0)
+        if (dark) {
+            val already = BooleanArray(pageCount) { isDarkPageNow(it) }
+            tail = PdfDark.darkUpdate(plain, already)
+            // our highlighter on dark paper lightens (as the viewer draws it): a saved one
+            // multiplies, which would darken it away
+            tail += runCatching { PdfStampFix.fixUpdate(plain.plus(tail), "/Screen") }.getOrDefault(ByteArray(0))
+        }
+        if (flat) {
+            val before = plain.plus(tail)
+            tail += PdfFlatten.flattenUpdate(before)
+        }
+        java.io.FileOutputStream(out.fileDescriptor).buffered().use { o ->
+            if (locked) {
+                bytes.writeTo(o)
+                o.write(tailFor(bytes, plain, tail, locked))
+            } else {
+                plain.writeTo(o)
+                o.write(tail)
+            }
         }
     }
 
@@ -718,6 +754,7 @@ class PdfDoc private constructor(
                 try {
                     writeTo(f, unlock = false)
                     reopen(f)
+                    asFile = true
                     lifted.clear()
                 } catch (e: Exception) {
                     f.delete()
@@ -759,6 +796,8 @@ class PdfDoc private constructor(
         copyFile?.let { if (it != f) it.delete() }
         copyFile = f
         waiting = true
+        asFile = true
+        onlyTaken = false
         geometryRead = false
         stampsUnknown()
         applied.clear()
@@ -828,6 +867,8 @@ class PdfDoc private constructor(
             pfd = ParcelFileDescriptor.open(backup, ParcelFileDescriptor.MODE_READ_ONLY)
             renderer = openRenderer(pfd, password)
             stampsGen++
+            asFile = false
+            onlyTaken = false
             fileUri = Uri.fromFile(backup)
             dropWork()
             geometryRead = false
@@ -900,6 +941,8 @@ class PdfDoc private constructor(
             pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
             renderer = openRenderer(pfd, pw)
             stampsGen++
+            asFile = false // (another password, maybe: opened anew by the reader anyway)
+            onlyTaken = false
             fileUri = Uri.fromFile(f)
             if (workFile != f) dropWork()
             workFile = f
@@ -1137,6 +1180,8 @@ class PdfDoc private constructor(
         photoBook.clear() // pages moved: other numbers
         lifted.clear()
         darkPages.clear()
+        asFile = false
+        onlyTaken = false
         val n = next.pageCount
         withContext(Dispatchers.Main) {
             pageCount = n
@@ -1144,11 +1189,17 @@ class PdfDoc private constructor(
         }
     }
 
-    /** Puts strokes taken out by [takeInk] back into the open document, without writing the file. */
-    suspend fun putBackInk(strokes: List<InkStroke>) = withContext(dispatcher) {
+    /**
+     * Puts strokes taken out by [takeInk] back into the open document, without writing the file.
+     * [unchanged]: they are what was taken out, as it was (the markup ended with nothing changed).
+     */
+    suspend fun putBackInk(strokes: List<InkStroke>, unchanged: Boolean = false) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
+        val same = unchanged && onlyTaken && lifted.isEmpty()
         placeLifted(strokes)
         val pages = applyInk(strokes.filter { it !in applied })
+        // as the file has it again
+        if (same) { asFile = true; onlyTaken = false }
         // Where the engine draws our stamps itself (another app's stamp on the page too), it draws
         // them as put back, without what PdfStampFix gives them at a save (line ends, a highlighter
         // under the text): the renderer reads them finished from a copy; the file is not touched.
@@ -1162,6 +1213,7 @@ class PdfDoc private constructor(
         try {
             writeTo(f, unlock = false)
             reopen(f)
+            asFile = true
             lifted.clear()
         } catch (e: Throwable) {
             if (e !is Exception && e !is OutOfMemoryError) throw e
@@ -1189,11 +1241,15 @@ class PdfDoc private constructor(
                 out += stampStrokes(index, page, a) ?: continue
                 remove += pair.first
             }
-            if (remove.isNotEmpty()) stampsGen++
             remove.sortedDescending().forEach { page.removePageAnnotation(it) }
-            // none left on the page: no stamp layer wanted for it (which would mean writing the
-            // whole document out again for the layer, see twinRenderer)
-            if (remove.isNotEmpty() && remove.size == stamps) textStamps?.let { if (index in it.indices) it[index] = 0 }
+            if (remove.isNotEmpty()) {
+                onlyTaken = asFile || onlyTaken
+                asFile = false
+                // none left on the page: no stamp layer is wanted for it any more, so the one there
+                // is still does (a big file is written out whole for a new one, see twinRenderer)
+                val t = textStamps
+                if (t != null && remove.size == stamps && index in t.indices) t[index] = 0 else stampsGen++
+            }
             out
         }
     }
@@ -1217,8 +1273,7 @@ class PdfDoc private constructor(
         val only = cacheFile(appContext, "read")
         var kept = false
         try {
-            ParcelFileDescriptor.open(all, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
-                .use { renderer.write(it, false) }
+            writeDocTo(all)
             val bytes = PdfBytes.open(all)
             val plain = try { plainOf(bytes) } catch (e: Throwable) { bytes.close(); throw e }
             val out = ArrayList<InkStroke>()
@@ -1332,8 +1387,7 @@ class PdfDoc private constructor(
         val all = cacheFile(appContext, "work")
         var kept = false
         try {
-            ParcelFileDescriptor.open(all, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
-                .use { renderer.write(it, false) }
+            writeDocTo(all)
             val bytes = PdfBytes.open(all)
             val plain = try { plainOf(bytes) } catch (e: Throwable) { bytes.close(); throw e }
             val out = ArrayList<InkStroke>()
@@ -1490,6 +1544,9 @@ class PdfDoc private constructor(
         if (workFile != f) dropWork()
         workFile = f
         drawnByUs.clear()
+        // (the callers that wrote the whole document into [f] say so: [asFile])
+        asFile = false
+        onlyTaken = false
     }
 
     /**
@@ -1816,7 +1873,11 @@ class PdfDoc private constructor(
         val own = strokes0.filter { it.other == null }
         val strokes = if (g == null) own else own.flatMap { listOf(it) + runCatching { g(it) }.getOrDefault(emptyList()) }
         val byPage = strokes.groupBy { it.page }
-        if (byPage.isNotEmpty()) stampsGen++
+        if (byPage.isNotEmpty()) { asFile = false; onlyTaken = false }
+        // the stamp layer is of pages other apps' stamps are on too; pages with ours alone never
+        // get one (the viewer draws ours, see drawnByUs)
+        val t = textStamps
+        if (byPage.keys.any { t == null || it !in t.indices || t[it] != 0 }) stampsGen++
         for ((index, list) in byPage) {
             renderer.openPage(index).use { page ->
                 val toPdf = Matrix()

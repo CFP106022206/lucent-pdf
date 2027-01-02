@@ -714,7 +714,7 @@ private fun Reader(
         if (!toOther && list.isEmpty() && !ink.dirty && !doc.pagesDirty) return true
         if (!toOther && !ink.dirty && !doc.pagesDirty) {
             // Only loaded for editing, nothing changed: put it back in memory, leave the file alone.
-            doc.putBackInk(list)
+            doc.putBackInk(list, unchanged = true)
             val g = doc.editGen + 1
             ink.markSaved(list, g)
             doc.editGen = g
@@ -1305,7 +1305,7 @@ private fun Reader(
         inkLock.withLock {
             val list = ink.pending()
             val changed = ink.dirty
-            doc.putBackInk(list)
+            doc.putBackInk(list, unchanged = !changed)
             val g = doc.editGen + 1
             ink.markSaved(list, g)
             // drawn by us until the page shows them: the pages are about to move
