@@ -24,14 +24,25 @@ public final class PdfAppend {
 
     private PdfAppend() {}
 
-    /** How many entries page [index]'s /Annots has (the engine's annotation numbers count them all). */
-    public static int annotCount(PdfBytes pdf, int index) throws IOException {
+    /**
+     * Per entry of page [index]'s /Annots, in order: its /Subtype ("/Stamp"), null when it has
+     * none. As many as the entries: the engine's list of the page is this one.
+     */
+    public static String[] annotTypes(PdfBytes pdf, int index) throws IOException {
         Parser p = PdfOthers.open(pdf);
         if (p == null) throw new IOException("not readable");
         List<Indirect> pages = PdfOthers.pages(p);
         if (index < 0 || index >= pages.size()) throw new IOException("no such page");
         Obj a = PdfRotate.resolve(p, ((Dict) pages.get(index).value).map.get("/Annots"));
-        return a instanceof Arr ? ((Arr) a).items.size() : 0;
+        if (!(a instanceof Arr)) return new String[0];
+        List<Obj> items = ((Arr) a).items;
+        String[] out = new String[items.size()];
+        for (int i = 0; i < out.length; i++) {
+            Dict ad = PdfRotate.dict(p, items.get(i));
+            Obj st = ad == null ? null : PdfRotate.resolve(p, ad.map.get("/Subtype"));
+            out[i] = st instanceof PdfEncryptor.Name ? ((PdfEncryptor.Name) st).raw : null;
+        }
+        return out;
     }
 
     /** Our key: a stamp of ours scaled without keeping its proportions (InkStroke.free). */

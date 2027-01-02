@@ -307,26 +307,56 @@ class PdfDoc private constructor(
     /**
      * What the open document differs from the file the renderer reads by, so it can be written as
      * that file with an update appended ([inkUpdate]) instead of all of it by the engine: per page
-     * written on since the renderer read its file, how many annotations the file has there, and
-     * what the page's annotation list is now, in the engine's order: an entry of the file's list
-     * (its index) or a stamp of ours put there (the marks it holds). Only [applyInk] and
-     * [takeInk] change the open document; every other change goes through a file the renderer
-     * then reads ([readingAnew]).
+     * written on since the renderer read its file, the kinds of the annotations the file has there
+     * ([Shadow.types]), and what the page's annotation list is now, in the engine's order: an
+     * entry of the file's list (its index) or a stamp of ours put there (the marks it holds). Only
+     * [applyInk] and [takeInk] change the open document; every other change goes through a file
+     * the renderer then reads ([readingAnew]).
+     *
+     * The platform's numbers for annotations are no positions (PdfPageComponentsIdManager): it
+     * numbers them as it first lists them, only kinds it reads, never again after one is taken
+     * away, and a new one gets a number of its own. So they are not used for where one is: the
+     * platform lists a page's annotations in its order, which [listedAt] matches to the list here,
+     * and a new one always goes at the end.
      */
-    private val shadow = HashMap<Int, Pair<Int, MutableList<Any>>>()
+    private val shadow = HashMap<Int, Shadow>()
+
+    /** A page in [shadow]: the file's annotations there by kind (/Subtype), and the list now. */
+    private class Shadow(val types: Array<String?>, val list: MutableList<Any>) {
+        /** The kind of entry [i] of [list]: ours are stamps. */
+        fun typeAt(i: Int): String? = when (val e = list[i]) { is Int -> types[e]; else -> "/Stamp" }
+    }
+
+    /**
+     * Where in [sh] each of [listed] is (the platform's annotations of the page, as it lists them:
+     * in the page's order, kinds it does not read left out), or null when they cannot be matched
+     * so: of each kind listed, the page must have as many as are listed.
+     */
+    @SuppressLint("NewApi")
+    private fun listedAt(sh: Shadow, listed: List<android.graphics.pdf.component.PdfAnnotation>): IntArray? {
+        fun kind(a: Any) = "/" + a.javaClass.simpleName.removeSuffix("Annotation")
+        val kinds = listed.map { kind(it) }
+        for (k in kinds.toSet()) if ((0 until sh.list.size).count { sh.typeAt(it) == k } != kinds.count { it == k }) return null
+        val out = IntArray(kinds.size)
+        var at = 0
+        for ((j, k) in kinds.withIndex()) {
+            while (at < sh.list.size && sh.typeAt(at) != k) at++
+            if (at == sh.list.size) return null
+            out[j] = at++
+        }
+        return out
+    }
     /** [shadow] could not be kept (the file not readable so): the document is written whole. */
     private var shadowLost = false
 
     /** Page [index]'s list in [shadow], begun as the file has it. Called before the page changes. */
-    private fun shadowOf(index: Int): MutableList<Any>? {
+    private fun shadowOf(index: Int): Shadow? {
         if (shadowLost) return null
-        shadow[index]?.let { return it.second }
-        val n = runCatching { fileBytes().use { PdfAppend.annotCount(it, index) } }
+        shadow[index]?.let { return it }
+        val t = runCatching { fileBytes().use { PdfAppend.annotTypes(it, index) } }
             .onFailure { android.util.Log.w("LumiliPDF", "annotations of p$index", it) }.getOrNull()
-        if (n == null) { shadowLost = true; return null }
-        val l = MutableList<Any>(n) { it }
-        shadow[index] = n to l
-        return l
+        if (t == null) { shadowLost = true; return null }
+        return Shadow(t, MutableList<Any>(t.size) { it }).also { shadow[index] = it }
     }
 
     /** The renderer reads a new file, which is the open document as it is. */
@@ -343,9 +373,19 @@ class PdfDoc private constructor(
      */
     private fun inkUpdate(): ByteArray? {
         if (encrypted || shadowLost) return null
-        val todo = shadow.entries.filter { (_, v) -> v.second.size != v.first || v.second.withIndex().any { (i, e) -> e != i } }
+        val todo = shadow.entries.filter { (_, v) -> v.list.size != v.types.size || v.list.withIndex().any { (i, e) -> e != i } }
             .sortedBy { it.key }
         if (todo.isEmpty()) return ByteArray(0)
+        // the list here against the engine's, where the platform may read the page
+        for ((index, v) in todo) {
+            if (!annotationsReadable(index)) continue
+            val listed = renderer.openPage(index).use { page -> page.pageAnnotations.map { it.second } }
+            if (listedAt(v, listed) == null) {
+                android.util.Log.w("LumiliPDF", "shadow lost: p$index lists ${listed.size}, the list ${v.list.size}")
+                shadowLost = true
+                return null
+            }
+        }
         val made = ArrayList<File>()
         try {
             return fileBytes().use { src ->
@@ -356,7 +396,7 @@ class PdfDoc private constructor(
                 try {
                     for ((index, v) in todo) {
                         val groups = ArrayList<List<InkStroke>>()
-                        orders += v.second.map { e ->
+                        orders += v.list.map { e ->
                             if (e is Int) e else { groups += (e as List<*>).filterIsInstance<InkStroke>(); -groups.size }
                         }.toIntArray()
                         frees += BooleanArray(groups.size) { j -> groups[j].isNotEmpty() && groups[j].all { it.free } }
@@ -1557,43 +1597,52 @@ class PdfDoc private constructor(
         if (!annotationsReadable(index)) return@withContext takeAround(index)
         renderer.openPage(index).use { page ->
             val out = ArrayList<InkStroke>()
-            val remove = ArrayList<Int>()
+            val listed = page.pageAnnotations
+            // ours: where in the list the platform gave, its number for it, the marks
+            val taken = ArrayList<Triple<Int, Int, List<InkStroke>>>()
             var stamps = 0
-            // which were unlocked (InkStroke.free): put there since the file was read, as they
-            // were; the file's own, as it marks them
-            val sh = if (shadowLost) null else shadow[index]?.second
-            val fileFree by lazy {
-                runCatching { fileBytes().use { PdfAppend.freeFlags(it, index) } }
-                    .onFailure { android.util.Log.w("LumiliPDF", "free flags p$index", it) }.getOrNull()
-            }
-            fun freeAt(i: Int): Boolean = if (shadowLost) false else when (val e = if (sh != null) sh.getOrNull(i) else i) {
-                is Int -> fileFree?.getOrNull(e) ?: false
-                is List<*> -> e.isNotEmpty() && e.all { (it as? InkStroke)?.free == true }
-                else -> false
-            }
-            for (pair in page.pageAnnotations) {
+            for ((j, pair) in listed.withIndex()) {
                 val a = pair.second as? StampAnnotation ?: continue
                 stamps++
                 val got = stampStrokes(index, page, a) ?: continue
-                if (freeAt(pair.first)) got.forEach { it.free = true }
-                out += got
-                remove += pair.first
+                taken += Triple(j, pair.first, got)
             }
-            val shd = if (remove.isEmpty()) null else shadowOf(index)
-            remove.sortedDescending().forEach {
-                page.removePageAnnotation(it)
-                if (shd != null) {
-                    if (it < shd.size) shd.removeAt(it)
-                    else { android.util.Log.w("LumiliPDF", "shadow lost: p$index took $it, list has ${shd.size}"); shadowLost = true }
+            if (taken.isNotEmpty()) {
+                // (the page as it is, before any is taken off)
+                val sh = shadowOf(index)
+                val at = sh?.let { listedAt(it, listed.map { p -> p.second }) }
+                if (sh != null && at == null) {
+                    android.util.Log.w("LumiliPDF", "shadow lost: p$index lists ${listed.size}, the file has ${sh.types.size}, the list ${sh.list.size}")
+                    shadowLost = true
+                }
+                // which were unlocked (InkStroke.free): put there since the file was read, as they
+                // were; the file's own, as it marks them
+                val fileFree by lazy {
+                    runCatching { fileBytes().use { PdfAppend.freeFlags(it, index) } }
+                        .onFailure { android.util.Log.w("LumiliPDF", "free flags p$index", it) }.getOrNull()
+                }
+                for ((j, _, got) in taken) {
+                    val free = when (val e = if (at != null && sh != null) sh.list[at[j]] else null) {
+                        is Int -> fileFree?.getOrNull(e) ?: false
+                        is List<*> -> e.isNotEmpty() && e.all { (it as? InkStroke)?.free == true }
+                        else -> false
+                    }
+                    if (free) got.forEach { it.free = true }
+                    out += got
+                }
+                // from the last: those before stay where they are
+                for ((j, id, _) in taken.asReversed()) {
+                    page.removePageAnnotation(id)
+                    if (at != null && sh != null && !shadowLost) sh.list.removeAt(at[j])
                 }
             }
-            if (remove.isNotEmpty()) {
+            if (taken.isNotEmpty()) {
                 onlyTaken = asFile || onlyTaken
                 asFile = false
                 // none left on the page: no stamp layer is wanted for it any more, so the one there
                 // is still does (see layerRenderer)
                 val t = textStamps
-                if (t != null && remove.size == stamps && index in t.indices) t[index] = 0 else stampsGen++
+                if (t != null && taken.size == stamps && index in t.indices) t[index] = 0 else stampsGen++
             }
             out
         }
@@ -1641,10 +1690,11 @@ class PdfDoc private constructor(
                     if (r.pageCount != 1) return emptyList()
                     val free = runCatching { PdfBytes.open(only).use { PdfAppend.freeFlags(it, 0) } }.getOrNull()
                     r.openPage(0).use { page ->
-                        for (pair in page.pageAnnotations) {
+                        // (only our stamps there, each listed: in the page's order, as the flags are)
+                        for ((j, pair) in page.pageAnnotations.withIndex()) {
                             val a = pair.second as? StampAnnotation ?: continue
                             val got = stampStrokes(index, page, a) ?: return emptyList()
-                            if (free?.getOrNull(pair.first) == true) got.forEach { it.free = true }
+                            if (free?.getOrNull(j) == true) got.forEach { it.free = true }
                             out += got
                             read++
                         }
@@ -2228,16 +2278,9 @@ class PdfDoc private constructor(
             renderer.openPage(index).use { page ->
                 // (before anything is put there: the page as the file has it)
                 val sh = shadowOf(index)
-                stampsOnto(page, index, list) { at, marks ->
-                    if (sh == null) return@stampsOnto
-                    // the engine numbers them as the file does: else what the open document is
-                    // can no longer be told from the file (written whole then)
-                    if (at != sh.size) {
-                        android.util.Log.w("LumiliPDF", "shadow lost: p$index stamp at $at, list has ${sh.size}")
-                        shadowLost = true
-                    }
-                    sh.add(marks)
-                }
+                // (the engine puts a new one at the end of the page's list; the number it gives
+                // back is no position, see shadow)
+                stampsOnto(page, index, list) { _, marks -> sh?.list?.add(marks) }
             }
         }
         return byPage.keys
