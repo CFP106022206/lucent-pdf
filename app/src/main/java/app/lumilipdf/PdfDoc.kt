@@ -298,6 +298,9 @@ class PdfDoc private constructor(
     /** Working copy in the cache that the renderer reads after a page edit (until the next save). */
     private var workFile: File? = null
 
+    /** The file of ours the renderer reads (null: the file itself, as it was opened). */
+    private var reading: File? = copyFile
+
     /** Strokes already added to the open document (so a retried save never adds them twice). */
     private val applied = HashSet<InkStroke>()
 
@@ -970,34 +973,74 @@ class PdfDoc private constructor(
             withContext(Dispatchers.Main) { pagesDirty = false }
             return@withContext
         }
-        // a new copy each time: the one the record points at is complete until the record moves on
+        // the renderer reads the copy already: what is new goes on its end, nothing is copied
+        val cur = copyFile
+        if (cur != null && reading == cur && !pagesEdited && !encrypted && appendTo(context, cur)) return@withContext
+        // else a new copy: the one the record points at is complete until the record moves on
         val f = WorkCopy.newCopy(context, original)
         val (nextPfd, next) = try {
             writeTo(f, unlock = false)
-            val np = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
-            val nr = try {
-                openRenderer(np, password)
-            } catch (e: Exception) {
-                runCatching { np.close() }
-                throw e
-            }
-            try {
-                WorkCopy.setPending(context, original, f, baseSig)
-            } catch (e: Exception) {
-                runCatching { nr.close() }
-                runCatching { np.close() }
-                throw e
-            }
-            np to nr
+            openCopy(context, f)
         } catch (e: Throwable) {
             f.delete()
             throw e
         }
+        adopt(nextPfd, next, f)
+    }
+
+    /** A renderer for [f], the copy from now on (the record says so once it reads). */
+    private fun openCopy(context: Context, f: File): Pair<ParcelFileDescriptor, PdfRenderer> {
+        val np = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+        val nr = try {
+            openRenderer(np, password)
+        } catch (e: Exception) {
+            runCatching { np.close() }
+            throw e
+        }
+        try {
+            WorkCopy.setPending(context, original, f, baseSig)
+        } catch (e: Exception) {
+            runCatching { nr.close() }
+            runCatching { np.close() }
+            throw e
+        }
+        return np to nr
+    }
+
+    /**
+     * [saveInk] into the copy the renderer reads: the open document's update ([inkUpdate]) and the
+     * stamp fixes appended to it. The record ([WorkCopy.setPending]) gives its length only once
+     * all of it is there: an end half-written (the app killed) is cut off when the copy is next
+     * opened, one that failed at once. False, with nothing written, when what the document differs
+     * by cannot be told (a new copy is written whole then).
+     */
+    private suspend fun appendTo(context: Context, f: File): Boolean {
+        val tail = if (asFile) ByteArray(0) else runCatching { inkUpdate() }
+            .onFailure { android.util.Log.w("LumiliPDF", "ink update", it) }.getOrNull() ?: return false
+        val was = f.length()
+        val (nextPfd, next) = try {
+            java.io.FileOutputStream(f, true).use { it.write(tail); it.fd.sync() }
+            if (inkWritten) fixStamps(f)
+            if (lifted.isNotEmpty()) settleLifted(f)
+            java.io.RandomAccessFile(f, "rw").use { it.fd.sync() }
+            openCopy(context, f)
+        } catch (e: Throwable) {
+            runCatching { java.io.RandomAccessFile(f, "rw").use { it.setLength(was) } }
+            throw e
+        }
+        android.util.Log.i("LumiliPDF", "saved: ${f.length() - was} bytes onto the copy")
+        adopt(nextPfd, next, f)
+        return true
+    }
+
+    /** The renderer reads [f], the copy just saved, from now on: it is the open document. */
+    private suspend fun adopt(nextPfd: ParcelFileDescriptor, next: PdfRenderer, f: File) {
         runCatching { renderer.close() }
         runCatching { pfd.close() }
         pfd = nextPfd
         renderer = next
         readingAnew()
+        reading = f
         stampsGen++
         fileUri = Uri.fromFile(f)
         copyFile?.let { if (it != f) it.delete() }
@@ -1033,15 +1076,77 @@ class PdfDoc private constructor(
         (cr.openFileDescriptor(to, "rw") ?: error("can't write the file")).close()
         runCatching { WorkCopy.backupIfNone(context, original) }
             .onFailure { android.util.Log.w("LumiliPDF", "backup", it) }
-        // the renderer reads the copy, never the file being written
-        (cr.openOutputStream(to, "wt") ?: error("can't write the file")).use { out ->
-            f.inputStream().use { it.copyTo(out, 1 shl 16) }
+        // the renderer reads the copy, never the file being written. The file as it is, then what
+        // the copy has past it (saves only append: a few KB however big the file), else all of it
+        val added = runCatching { appendBack(cr, to, f) }
+            .onFailure { android.util.Log.w("LumiliPDF", "write back by appending", it) }.getOrDefault(-1L)
+        if (added >= 0) {
+            android.util.Log.i("LumiliPDF", "write back: $added bytes appended")
+        } else {
+            (cr.openOutputStream(to, "wt") ?: error("can't write the file")).use { out ->
+                f.inputStream().use { it.copyTo(out, 1 shl 16) }
+            }
+            android.util.Log.i("LumiliPDF", "write back: whole, ${f.length()} bytes")
         }
         WorkCopy.clearPending(context, original)
         // the renderer goes on reading the copy, the same bytes now (reopening it here would bring
         // back marks markup mode took out of it); the copy goes when the document closes
         waiting = false
         withContext(Dispatchers.Main) { pendingBack = false }
+    }
+
+    /**
+     * [f] into [to] by writing only what it has past [to]'s end, when [to] is the start of [f]
+     * (its first and last 64 KB the same as there: the file the copy grew from by appending, not
+     * changed since). Returns how much was written, or −1 with nothing changed: not so, or [to]
+     * cannot be written at a place (a stream). Writing that breaks off is cut off again.
+     */
+    private fun appendBack(cr: android.content.ContentResolver, to: Uri, f: File): Long {
+        (cr.openFileDescriptor(to, "rw") ?: return -1).use { pfd ->
+            val fd = pfd.fileDescriptor
+            val size = pfd.statSize
+            val total = f.length()
+            if (size < 1024 || size >= total) return -1
+            java.io.RandomAccessFile(f, "r").use { src ->
+                val n = minOf(65536L, size).toInt()
+                fun same(at: Long): Boolean {
+                    val a = ByteArray(n)
+                    val b = ByteArray(n)
+                    var k = 0
+                    while (k < n) {
+                        val r = android.system.Os.pread(fd, a, k, n - k, at + k)
+                        if (r <= 0) return false
+                        k += r
+                    }
+                    src.seek(at)
+                    src.readFully(b)
+                    return a.contentEquals(b)
+                }
+                if (!same(0) || !same(size - n)) return -1
+                val buf = ByteArray(1 shl 16)
+                var at = size
+                src.seek(size)
+                try {
+                    while (at < total) {
+                        val r = src.read(buf, 0, minOf(buf.size.toLong(), total - at).toInt())
+                        if (r <= 0) error("copy shorter than it was")
+                        var k = 0
+                        while (k < r) {
+                            val w = android.system.Os.pwrite(fd, buf, k, r - k, at + k)
+                            if (w <= 0) error("nothing written")
+                            k += w
+                        }
+                        at += r
+                    }
+                    runCatching { android.system.Os.fsync(fd) }
+                    if (pfd.statSize != total) error("file is ${pfd.statSize} bytes, not $total")
+                } catch (e: Throwable) {
+                    runCatching { android.system.Os.ftruncate(fd, size) }
+                    throw e
+                }
+                return total - size
+            }
+        }
     }
 
     /** The copy is not to be written back (saved elsewhere, or 恢复原版): it goes when the document closes. */
@@ -1075,6 +1180,7 @@ class PdfDoc private constructor(
             pfd = ParcelFileDescriptor.open(backup, ParcelFileDescriptor.MODE_READ_ONLY)
             renderer = openRenderer(pfd, password)
             readingAnew()
+            reading = backup
             stampsGen++
             asFile = false
             onlyTaken = false
@@ -1150,6 +1256,7 @@ class PdfDoc private constructor(
             pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
             renderer = openRenderer(pfd, pw)
             readingAnew()
+            reading = f
             stampsGen++
             asFile = false // (another password, maybe: opened anew by the reader anyway)
             onlyTaken = false
@@ -1382,6 +1489,7 @@ class PdfDoc private constructor(
         pfd = nextPfd
         renderer = next
         readingAnew()
+        reading = f
         stampsGen++
         geometryRead = false
         stampsUnknown()
@@ -1768,6 +1876,7 @@ class PdfDoc private constructor(
         pfd = nextPfd
         renderer = next
         readingAnew()
+        reading = f
         stampsGen++
         if (kept != null) stampsKept(kept) else stampsUnknown()
         if (workFile != f) dropWork()
@@ -2304,7 +2413,7 @@ class PdfDoc private constructor(
                 sweepCache(context)
                 runCatching { WorkCopy.sweep(context) }
                 // saved into a copy last time and never written back (the app was closed first): that is the document
-                val waiting = WorkCopy.pending(context, uri)
+                val waiting = WorkCopy.pending(context, uri, repair = true)
                 val sig = waiting?.sig ?: FileInfo.signature(context, uri)
                 val pfd = if (waiting != null) ParcelFileDescriptor.open(waiting.file, ParcelFileDescriptor.MODE_READ_ONLY) else seekablePfd(context, uri)
                 // the file says so itself: a password at hand (the file was encrypted when it was

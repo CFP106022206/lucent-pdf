@@ -8,13 +8,15 @@ import java.io.File
  * The app's own copies of the files it edits, in filesDir/work (not the cache: they must outlive
  * a cleared cache and the process).
  *
- * Saving while a file is open (markup done, the app left for home) writes a whole new copy here
- * and never the file itself; the file gets the copy once, when it is left (see PdfDoc.writeBack).
- * A file half-written then (no room, a cloud folder that went away) still has the copy to be
- * written again from, and the copy is never half-written: each save is a new file, and the record
- * saying which one is the copy is switched only once it is complete.
+ * Saving while a file is open (markup done, the app left for home) writes into a copy here and
+ * never the file itself; the file gets the copy once, when it is left (see PdfDoc.writeBack: only
+ * what the copy has past the file's end, when the copy grew from it by appending). A file
+ * half-written then (no room, a cloud folder that went away) still has the copy to be written
+ * again from, and the copy is never half-written: a save appends to the copy (PdfDoc.appendTo) or
+ * writes a new one, and the record saying which file is the copy, and how long, moves on only
+ * once it is complete (an end past that length is cut off when the file is next opened).
  *
- * Per file (by its address): `<key>.json` {uri, file, sig, t} while a copy waits to be written
+ * Per file (by its address): `<key>.json` {uri, file, sig, len, t} while a copy waits to be written
  * back (sig: the file as the copy started from it, to tell a change made elsewhere), the copies
  * `<key>-*.pdf`, and `<key>.orig.pdf`: the file as it was before the app first wrote over it,
  * kept [BACKUP_DAYS] days for 恢复原版.
@@ -42,8 +44,12 @@ object WorkCopy {
 
     fun backupFile(context: Context, uri: Uri) = File(dir(context), key(uri) + ".orig.pdf")
 
-    /** The copy waiting for [uri], if there is one (and it is still there). */
-    fun pending(context: Context, uri: Uri): Pending? = synchronized(this) {
+    /**
+     * The copy waiting for [uri], if there is one (and it is still there). With [repair] (the file
+     * is being opened, nothing writes the copy): cut back to the length the record gives, when
+     * more was appended to it after that (a save the app was killed in; see PdfDoc.appendTo).
+     */
+    fun pending(context: Context, uri: Uri, repair: Boolean = false): Pending? = synchronized(this) {
         runCatching {
             val m = meta(context, uri)
             if (!m.isFile) return null
@@ -51,6 +57,11 @@ object WorkCopy {
             if (o.optString("uri") != uri.toString()) return null
             val f = File(dir(context), o.getString("file"))
             if (!f.isFile || f.length() == 0L) return null
+            val len = o.optLong("len", -1L)
+            if (repair && len > 0 && f.length() > len) {
+                java.io.RandomAccessFile(f, "rw").use { it.setLength(len) }
+                android.util.Log.w("LumiliPDF", "copy cut back to $len bytes")
+            }
             Pending(uri, f, o.optString("sig").ifEmpty { null }, o.optLong("t"))
         }.getOrNull()
     }
@@ -61,6 +72,7 @@ object WorkCopy {
             .put("uri", uri.toString())
             .put("file", copy.name)
             .put("sig", sig ?: "")
+            .put("len", copy.length())
             .put("t", System.currentTimeMillis())
         val m = meta(context, uri)
         val tmp = File(m.path + ".new")
