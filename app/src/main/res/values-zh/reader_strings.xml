@@ -204,6 +204,7 @@
     <string name="read_only_body">文件从其他应用打开，该应用只有读取权限。点击按钮重新选择该文件，以获得存取权限。</string>
     <string name="choose_file">选择文件</string>
     <string name="access_not_same">选的不是同一个文件，标注尚未保存</string>
+    <string name="encrypted_read_only">加密文件只能阅读</string>
     <string name="save_failed_retry">未保存 · 点击重试</string>
     <string name="save_as_short">另存</string>
     <string name="restore_original">恢复原版</string>

@@ -297,6 +297,18 @@ private fun Reader(
     var changedOpen by remember { mutableStateOf(false) }
     /** Saves in a row that failed (0: the last one worked): 未保存 · 点击重试 shows, and 另存 after two retries. */
     var saveFails by remember { mutableIntStateOf(0) }
+    /**
+     * An encrypted file only reads: 标注 and 管理页面 say so instead ([LockedPills], with 解密
+     * beside it). Nothing of such a file changes in here, so the open document is always the file.
+     */
+    var lockedAsked by remember { mutableIntStateOf(0) }
+    var lockedShown by remember { mutableStateOf(false) }
+    LaunchedEffect(lockedAsked) {
+        if (lockedAsked == 0) return@LaunchedEffect
+        lockedShown = true
+        kotlinx.coroutines.delay(4000)
+        lockedShown = false
+    }
     /** Counts the failures, for the pill's red flash. */
     var saveFlash by remember { mutableIntStateOf(0) }
     /** 覆盖 was chosen: the next save writes over the changes made elsewhere. */
@@ -1121,6 +1133,7 @@ private fun Reader(
     }
 
     fun enterInk() {
+        if (doc.encrypted) { lockedAsked++; return }
         ink.active = true
         chrome = true
         paletteCollapsed = false
@@ -1317,6 +1330,7 @@ private fun Reader(
 
     fun openPages() {
         menuOpen = false
+        if (doc.encrypted) { lockedAsked++; return }
         scope.launch {
             if (ink.active) {
                 colorOpen = false; widthOpen = false; selColorOpen = false; plusOpen = false
@@ -1593,6 +1607,15 @@ private fun Reader(
             topFallback = topInset + with(density) { (8.dp + BarHeight).toPx() },
             onRetry = { retry() },
             onSaveAs = { saveAs.launch(baseName + context.getString(R.string.markup_file_suffix) + ".pdf") },
+        )
+
+        // ---- an encrypted file: read only (and 解密 beside it) ----
+        LockedPills(
+            backdrop, style, lockedShown,
+            anchor = { normalRects[0] },
+            topFallback = topInset + with(density) { (8.dp + BarHeight).toPx() },
+            onDismiss = { lockedShown = false },
+            onDecrypt = { lockedShown = false; decryptNow() },
         )
 
         // ---- bottom toolbars ----
@@ -2273,6 +2296,53 @@ private fun SaveFailedPills(
     Box(Modifier.offset { place(mainSize.width).let { IntOffset(it.x + mainSize.width + 8.dp.roundToPx(), it.y) } }) {
         AnimatedVisibility(visible = fails >= 3, enter = enter, exit = exit) {
             Pill(stringResource(R.string.save_as_short), tinted = false, onClick = onSaveAs)
+        }
+    }
+}
+
+/**
+ * 加密文件只能阅读, popping out under the top left glass as [SaveFailedPills] does, and 解密 beside
+ * it; tapping the first puts them away (so does the reader after a few seconds).
+ */
+@Composable
+private fun LockedPills(
+    backdrop: LayerBackdrop,
+    style: GlassStyle,
+    shown: Boolean,
+    anchor: () -> Rect,
+    topFallback: Float,
+    onDismiss: () -> Unit,
+    onDecrypt: () -> Unit,
+) {
+    val density = LocalDensity.current
+    var mainSize by remember { mutableStateOf(IntSize.Zero) }
+    val enter = androidx.compose.animation.expandHorizontally(spring(dampingRatio = 1f, stiffness = 700f), expandFrom = Alignment.CenterHorizontally, clip = false) +
+        androidx.compose.animation.scaleIn(spring(dampingRatio = 1f, stiffness = 900f), initialScale = 0.8f) + fadeIn(tween(120))
+    val exit = androidx.compose.animation.shrinkHorizontally(tween(260, delayMillis = 60), shrinkTowards = Alignment.CenterHorizontally, clip = false) +
+        androidx.compose.animation.scaleOut(tween(220), targetScale = 0.15f) + fadeOut(tween(200, delayMillis = 40))
+    fun place(w: Int): IntOffset = with(density) {
+        val a = anchor()
+        val m = 12.dp.toPx()
+        val cx = if (a.width > 0f) a.center.x else m + w / 2f
+        val top = (if (a.height > 0f) a.bottom else topFallback) + 8.dp.toPx()
+        IntOffset((cx - w / 2f).coerceAtLeast(m).roundToInt(), top.roundToInt())
+    }
+    @Composable
+    fun Pill(text: String, accent: Boolean, onClick: () -> Unit) {
+        GlassBox(backdrop, style, Modifier.height(44.dp), onClick = onClick) {
+            Box(Modifier.fillMaxHeight().padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
+                Txt(text, if (accent) accentColor(style.dark) else style.content, size = 15.sp, weight = if (accent) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+            }
+        }
+    }
+    Box(Modifier.offset { place(mainSize.width) }.onSizeChanged { mainSize = it }) {
+        AnimatedVisibility(visible = shown, enter = enter, exit = exit) {
+            Pill(stringResource(R.string.encrypted_read_only), accent = false, onClick = onDismiss)
+        }
+    }
+    Box(Modifier.offset { place(mainSize.width).let { IntOffset(it.x + mainSize.width + 8.dp.roundToPx(), it.y) } }) {
+        AnimatedVisibility(visible = shown, enter = enter, exit = exit) {
+            Pill(stringResource(R.string.decrypt_menu), accent = true, onClick = onDecrypt)
         }
     }
 }

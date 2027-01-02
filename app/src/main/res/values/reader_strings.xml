@@ -224,6 +224,7 @@
     <string name="read_only_body">This file was opened from another app, which only allows reading it. Tap the button to choose the file again and get access.</string>
     <string name="choose_file">Choose File</string>
     <string name="access_not_same">That’s a different file. Markup not saved.</string>
+    <string name="encrypted_read_only">Encrypted files are read-only</string>
     <string name="save_failed_retry">Not Saved · Tap to Retry</string>
     <string name="save_as_short">Save As</string>
     <string name="restore_original">Restore Original</string>

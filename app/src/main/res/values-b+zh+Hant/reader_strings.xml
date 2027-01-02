@@ -204,6 +204,7 @@
     <string name="read_only_body">檔案從其他應用程式開啟，該應用程式只有讀取權限。點擊按鈕重新選擇該檔案，以取得存取權限。</string>
     <string name="choose_file">選擇檔案</string>
     <string name="access_not_same">選的不是同一個檔案，標示尚未儲存</string>
+    <string name="encrypted_read_only">加密檔案只能閱讀</string>
     <string name="save_failed_retry">未儲存 · 點一下重試</string>
     <string name="save_as_short">另存</string>
     <string name="restore_original">恢復原版</string>

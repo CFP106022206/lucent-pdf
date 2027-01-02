@@ -126,13 +126,13 @@ What's new in each version: [Changelog](CHANGELOG.md)
 
 - **Manage Pages**: from the … menu, all pages as thumbnails. Tap one to go there; hold and drag to reorder; hold still for a menu: duplicate, rotate left or right, delete, and “Select” to handle several pages at once; + at the bottom right adds a blank page at the end. Mistakes can be undone and redone. Markup, photos, bookmarks and links inside the document stay with their pages
 - **Export PDF**: save a copy of the PDF. With the dark background on, you can keep it dark, so others see it dark too, and the text can still be searched and copied
-  - **Flatten Markup** (off by default): the markup is painted into the pages, so any reader and any printer shows it; in the copy it can no longer be edited or moved. Also offered when saving without restrictions or with a password
+  - **Flatten Markup** (off by default): the markup is painted into the pages, so any reader and any printer shows it; in the copy it can no longer be edited or moved.
 - **Export as Image**: this page or all pages as JPEG, saved to the “Lumili PDF” album
 - **File Info** (tap the title at the top, in its menu): name, size, pages, page size, modified, PDF version, title, author, producer, created, encryption, location. Hold a value to copy it
 - **Rename**: in the title's menu (where the file's location allows it)
-- **Password-protected PDFs**: enter the password when opening
-- **Save Without Restrictions**: save a copy without the password and the permission limits (no copying, no printing and so on)
-- **Save with Password**: save a copy encrypted with AES-256
+- **Password-protected PDFs**: enter the password when opening. Encrypted files are read-only: markup and Manage Pages ask you to decrypt first
+- **Decrypt**: takes the password and the permission limits (no copying, no printing and so on) off the file itself. The file as it was is kept first, and Restore Original brings it back within 7 days
+- **Encrypt**: the file itself then needs a password to open (AES-256), the file as it was kept first the same way
 - Share, open another file. PDFs can also be opened straight from a file manager or a chat app with “Open with” or “Share”
 
 ### Home
