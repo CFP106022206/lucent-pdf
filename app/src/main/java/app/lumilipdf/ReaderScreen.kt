@@ -2315,8 +2315,9 @@ private fun SaveFailedPills(
 }
 
 /**
- * 加密文件只能阅读 over the bottom toolbar ([toolbar]), in the middle of the screen, and 解密 sliding
- * out from under it to its right. Tapping the words puts them away (so does the reader after a
+ * 加密文件只能阅读 over the bottom toolbar ([toolbar]), in the middle of the screen, and 解密 beside
+ * it on the right: both pop out the same way, 解密 nudged a little further right as the words
+ * widen (it keeps to their edge). Tapping the words puts them away (so does the reader after a
  * few seconds).
  */
 @Composable
@@ -2329,7 +2330,7 @@ private fun LockedPills(
     onDecrypt: () -> Unit,
 ) {
     val density = LocalDensity.current
-    /** The words' pill at its full width (not as it grows). */
+    /** The words' pill as wide as it is now (it grows as it comes out: 解密 keeps to its edge). */
     var mainW by remember { mutableIntStateOf(0) }
     var rowW by remember { mutableIntStateOf(0) }
     val gap = with(density) { 8.dp.roundToPx() }
@@ -2337,10 +2338,6 @@ private fun LockedPills(
         androidx.compose.animation.scaleIn(spring(dampingRatio = 1f, stiffness = 900f), initialScale = 0.8f) + fadeIn(tween(120))
     val exit = androidx.compose.animation.shrinkHorizontally(tween(260, delayMillis = 60), shrinkTowards = Alignment.CenterHorizontally, clip = false) +
         androidx.compose.animation.scaleOut(tween(220), targetScale = 0.15f) + fadeOut(tween(200, delayMillis = 40))
-    // from under the words (they are drawn over it), once they are out
-    val slideIn = androidx.compose.animation.slideInHorizontally(tween(340, delayMillis = 90, easing = FastOutSlowInEasing)) { -(it + gap) } +
-        fadeIn(tween(180, delayMillis = 90))
-    val slideOut = androidx.compose.animation.slideOutHorizontally(tween(200)) { -(it + gap) } + fadeOut(tween(160))
     /** Their top (root px): just over the toolbar. */
     fun top(): Int = with(density) { (toolbar().top - 10.dp.toPx() - 44.dp.toPx()).roundToInt() }
     @Composable
@@ -2355,16 +2352,14 @@ private fun LockedPills(
     if (toolbar().width <= 0f) return
     Box(Modifier.fillMaxWidth().onSizeChanged { rowW = it.width }.offset { IntOffset(0, top()) }) {
         Box(Modifier.offset { IntOffset((rowW + mainW) / 2 + gap, 0) }) {
-            AnimatedVisibility(visible = shown, enter = slideIn, exit = slideOut) {
+            AnimatedVisibility(visible = shown, enter = enter, exit = exit) {
                 Pill(stringResource(R.string.decrypt_menu), accent = true, onClick = onDecrypt)
             }
         }
     }
     Box(Modifier.fillMaxWidth().offset { IntOffset(0, top()) }, contentAlignment = Alignment.TopCenter) {
-        AnimatedVisibility(visible = shown, enter = enter, exit = exit) {
-            Box(Modifier.onSizeChanged { mainW = it.width }) {
-                Pill(stringResource(R.string.encrypted_read_only), accent = false, onClick = onDismiss)
-            }
+        AnimatedVisibility(visible = shown, enter = enter, exit = exit, modifier = Modifier.onSizeChanged { mainW = it.width }) {
+            Pill(stringResource(R.string.encrypted_read_only), accent = false, onClick = onDismiss)
         }
     }
 }
