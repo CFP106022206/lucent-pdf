@@ -72,9 +72,17 @@ class InkStroke(
     val text: InkText? = null,
     /** Another app's stamp, moved or deleted whole ([image] is how it looks; see [OtherStamp]). */
     val other: OtherStamp? = null,
+    free: Boolean = false,
 ) {
     /** Set once the stroke has been written into the document (render generation that includes it). */
     var savedGen = 0
+
+    /**
+     * Scaled from a corner without keeping its proportions: unlocked once (InkSession.toggleLockAspect),
+     * it stays so, whatever it becomes and however often it is picked again, until locked again.
+     * Saved with it (PdfAppend: /LumiliFree).
+     */
+    var free = free
 
     val path: Path = shape ?: if (image != null) polyPath(pts + floatArrayOf(pts[0], pts[1]))
         else if (smooth) smoothPath(pts) else polyPath(pts)
@@ -99,7 +107,7 @@ class InkStroke(
         )
 
     private fun copy(pts: FloatArray, width: Float, shape: Path?, round: FloatArray? = null, text: InkText? = this.text) =
-        InkStroke(page, tool, color, width, pts, smooth, shape, fill, round, image, sig, crop, text, other)
+        InkStroke(page, tool, color, width, pts, smooth, shape, fill, round, image, sig, crop, text, other, free)
 
     /** A photo's corners before cropping (top left, top right, bottom right, bottom left). */
     val fullQuad: FloatArray
@@ -118,7 +126,7 @@ class InkStroke(
         if (all && cur == null) return this
         if (!all && cur != null && (0 until 4).all { kotlin.math.abs(cur[it] - c!![it]) < 1e-4f }) return this
         val q = if (all) fullQuad else cropQuad(fullQuad, c!!)
-        return InkStroke(page, tool, color, width, q, smooth, shape, fill, round, image, sig, if (all) null else c!!.copyOf())
+        return InkStroke(page, tool, color, width, q, smooth, shape, fill, round, image, sig, if (all) null else c!!.copyOf(), free = free)
     }
 
     fun moved(dx: Float, dy: Float) = copy(
@@ -130,15 +138,15 @@ class InkStroke(
     )
 
     /** Same mark in another colour. */
-    fun withColor(c: Int) = if (image != null) this else InkStroke(page, tool, c, width, pts, smooth, shape, fill, round, null, sig, text = text)
+    fun withColor(c: Int) = if (image != null) this else InkStroke(page, tool, c, width, pts, smooth, shape, fill, round, null, sig, text = text, free = free)
 
     /** Same mark, as part of a signature. */
-    fun signed() = InkStroke(page, tool, color, width, pts, smooth, shape, fill, round, image, true, crop, text)
+    fun signed() = InkStroke(page, tool, color, width, pts, smooth, shape, fill, round, image, true, crop, text, free = free)
 
     /** The same mark on page [p], [m] taking it there (from this page's points to [p]'s). */
     fun onPage(p: Int, m: android.graphics.Matrix, sig: Boolean = this.sig): InkStroke {
         val t = transformed(m)
-        return InkStroke(p, t.tool, t.color, t.width, t.pts, t.smooth, t.shape, t.fill, t.round, t.image, sig, t.crop, t.text, t.other)
+        return InkStroke(p, t.tool, t.color, t.width, t.pts, t.smooth, t.shape, t.fill, t.round, t.image, sig, t.crop, t.text, t.other, t.free)
     }
 
     /** Same line, [w] wide. */
@@ -146,7 +154,7 @@ class InkStroke(
 
     /** Same text written anew ([t] placed where this one is), or with [t] attached (read back from the file). */
     fun withText(t: InkText, rebuild: Boolean = true) =
-        InkStroke(page, tool, color, width, pts, smooth, if (rebuild) t.outlines() else shape, fill, round, image, sig, crop, t)
+        InkStroke(page, tool, color, width, pts, smooth, if (rebuild) t.outlines() else shape, fill, round, image, sig, crop, t, free = free)
 
     /**
      * An outline that comes back to where it began (a drawn or inserted shape): it can be filled.
@@ -161,14 +169,14 @@ class InkStroke(
         }
 
     /** Same shape filled with its colour, or back to an outline. */
-    fun withFill(f: Boolean) = InkStroke(page, tool, color, width, pts, smooth, shape, f, round, null, sig)
+    fun withFill(f: Boolean) = InkStroke(page, tool, color, width, pts, smooth, shape, f, round, null, sig, free = free)
 
     /** Same rounded rectangle with another corner radius. */
     fun withRadius(r: Float): InkStroke {
         val q = round ?: return this
         val rr = r.coerceIn(0f, minOf(q[2] - q[0], q[3] - q[1]) / 2)
         return InkStroke(page, tool, color, width, roundRectPts(q[0], q[1], q[2], q[3], rr), false, null, fill,
-            floatArrayOf(q[0], q[1], q[2], q[3], rr), sig = sig)
+            floatArrayOf(q[0], q[1], q[2], q[3], rr), sig = sig, free = free)
     }
 
     /**
@@ -192,7 +200,7 @@ class InkStroke(
             val rect = RectF(q[0], q[1], q[2], q[3]).also { m.mapRect(it) }
             // a scaled rounded rectangle is rebuilt, so its corners stay round
             return InkStroke(page, tool, color, width * k, roundRectPts(rect.left, rect.top, rect.right, rect.bottom, q[4]), false, null, fill,
-                floatArrayOf(rect.left, rect.top, rect.right, rect.bottom, q[4].coerceAtMost(minOf(rect.width(), rect.height()) / 2)), sig = sig)
+                floatArrayOf(rect.left, rect.top, rect.right, rect.bottom, q[4].coerceAtMost(minOf(rect.width(), rect.height()) / 2)), sig = sig, free = free)
         }
         return copy(out, width * k, shape?.let { Path(it).apply { transform(m) } }, r2, text?.placed(m))
     }
@@ -232,7 +240,7 @@ class InkStroke(
         val out = ArrayList<InkStroke>()
         val run = FloatList()
         fun flush() {
-            if (run.size >= 4) out += InkStroke(page, tool, color, width, run.toArray(), smooth, sig = sig)
+            if (run.size >= 4) out += InkStroke(page, tool, color, width, run.toArray(), smooth, sig = sig, free = free)
             run.clear()
         }
         fun visit(px: Float, py: Float) {
@@ -632,12 +640,19 @@ class InkSession {
 
     /**
      * A new selection: whatever it is (a photo, a shape, lines taken with the lasso), it scales
-     * with its proportions unless unlocked.
+     * with its proportions, unless all of it was unlocked before ([InkStroke.free]).
      */
     private fun pick(list: List<InkStroke>) {
         selection = list
         frame = null
-        lockAspect = true
+        lockAspect = list.isEmpty() || !list.all { it.free }
+    }
+
+    /** The lock on the selection's proportions switched: it stays with what is selected. */
+    fun toggleLockAspect() {
+        lockAspect = !lockAspect
+        val f = !lockAspect
+        for (s in selection) if (s.free != f) { s.free = f; dirty = true }
     }
 
     /** The selection has something with a colour (not only photos). */

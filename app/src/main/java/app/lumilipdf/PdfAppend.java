@@ -34,13 +34,35 @@ public final class PdfAppend {
         return a instanceof Arr ? ((Arr) a).items.size() : 0;
     }
 
+    /** Our key: a stamp of ours scaled without keeping its proportions (InkStroke.free). */
+    static final String FREE = "/LumiliFree";
+
+    /** Per entry of page [index]'s /Annots: whether it has [FREE] (true). */
+    public static boolean[] freeFlags(PdfBytes pdf, int index) throws IOException {
+        Parser p = PdfOthers.open(pdf);
+        if (p == null) throw new IOException("not readable");
+        List<Indirect> pages = PdfOthers.pages(p);
+        if (index < 0 || index >= pages.size()) throw new IOException("no such page");
+        Obj a = PdfRotate.resolve(p, ((Dict) pages.get(index).value).map.get("/Annots"));
+        if (!(a instanceof Arr)) return new boolean[0];
+        List<Obj> items = ((Arr) a).items;
+        boolean[] out = new boolean[items.size()];
+        for (int i = 0; i < out.length; i++) {
+            Dict ad = PdfRotate.dict(p, items.get(i));
+            Obj v = ad == null ? null : PdfRotate.resolve(p, ad.map.get(FREE));
+            out[i] = v instanceof PdfEncryptor.Kw && ((PdfEncryptor.Kw) v).raw.equals("true");
+        }
+        return out;
+    }
+
     /**
      * To append to [pdf]: pages [pages] with the annotation lists [orders] give them. Entry i ≥ 0
      * is entry i of the page's list in [pdf], as it is; −1 − j is the j-th annotation on the page
      * of [made] (a one-page file the engine wrote), copied in with all it draws with under new
-     * numbers. Throws when an entry is not there: nothing is to be written then.
+     * numbers, marked [FREE] when [free] says so. Throws when an entry is not there: nothing is
+     * to be written then.
      */
-    public static byte[] graft(PdfBytes pdf, int[] pages, int[][] orders, PdfBytes[] made) throws IOException {
+    public static byte[] graft(PdfBytes pdf, int[] pages, int[][] orders, PdfBytes[] made, boolean[][] free) throws IOException {
         Parser p = PdfOthers.open(pdf);
         if (p == null) throw new IOException("not readable");
         List<Indirect> all = PdfOthers.pages(p);
@@ -81,6 +103,7 @@ public final class PdfAppend {
                 if (ad == null) throw new IOException("made annotation " + j + " unreadable");
                 Dict nd = (Dict) copy(m, ad, numbers, todo, next);
                 nd.map.put("/P", new Ref(pg.num, pg.gen));
+                if (free != null && free[k] != null && j < free[k].length && free[k][j]) nd.map.put(FREE, new PdfEncryptor.Kw("true"));
                 Indirect o = new Indirect(next[0]++, 0);
                 o.value = nd;
                 changed.put(o.num, o);

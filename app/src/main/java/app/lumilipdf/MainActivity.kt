@@ -202,10 +202,9 @@ class MainActivity : ComponentActivity() {
                             if (!closing || current != u) return@launch
                             coverPic = b.asImageBitmap()
                         }
-                        // cut to at once as the page sets off (moving fast: the change does not
-                        // show), so it is one picture that shrinks into the tile
-                        androidx.compose.runtime.snapshotFlow { fly.value }.first { it >= 0.04f }
-                        cover.snapTo(1f)
+                        // the page fades into the thumbnail as it sets off (slowly at first), so
+                        // it is the thumbnail that shrinks into the tile
+                        cover.animateTo(1f, tween(180))
                     }
                     fly.animateTo(1f, spring(dampingRatio = 1f, stiffness = 300f))
                     current = null

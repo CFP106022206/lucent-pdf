@@ -2000,7 +2000,7 @@ private fun Reader(
                     }
                     ToolbarItem(
                         style, if (ink.lockAspect) Glyphs.Lock else Glyphs.Unlock,
-                        { ink.lockAspect = !ink.lockAspect }, active = ink.lockAspect, width = itemW,
+                        { ink.toggleLockAspect() }, active = ink.lockAspect, width = itemW,
                     )
                     if (ink.canCrop) ToolbarItem(style, Glyphs.Crop, ink::toggleCrop, width = itemW)
                     // inserted text: its words, typeface and weight again

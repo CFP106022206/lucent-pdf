@@ -107,7 +107,7 @@ What's new in each version: [Changelog](CHANGELOG.md)
 - **Clean shapes**: after drawing, keep holding and the stroke turns into a clean line, circle, ellipse, triangle, rectangle or square, still adjustable afterwards
 - **Writing across pages**: a line written past the bottom of a page carries on into the next one
 - **Eraser**: whole strokes or just parts, showing what it covers while held
-- **Lasso**: circle markup to move it, scale it from a corner (proportions can be locked; lines keep their width), recolour, copy or delete it, or drag it to another page: crossing the edge between two pages, the part past it shows on the next one, and the pages scroll when you drag near the top or bottom of the screen. Rounded rectangles have an adjustable corner radius
+- **Lasso**: circle markup to move it, scale it from a corner (proportions locked by default; markup once unlocked stays unlocked; lines keep their width), recolour, copy or delete it, or drag it to another page: crossing the edge between two pages, the part past it shows on the next one, and the pages scroll when you drag near the top or bottom of the screen. Rounded rectangles have an adjustable corner radius
 - **+ menu**:
   - Add Text, in a chosen weight; tap the pen later to change the words
   - Add Signature: keep the signatures you use, full-screen signature pad, adjustable line weight

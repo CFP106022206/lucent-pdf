@@ -348,6 +348,7 @@ class PdfDoc private constructor(
             return fileBytes().use { src ->
                 val pages = IntArray(todo.size) { todo[it].key }
                 val orders = ArrayList<IntArray>()
+                val frees = ArrayList<BooleanArray>()
                 val bytes = ArrayList<PdfBytes?>()
                 try {
                     for ((index, v) in todo) {
@@ -355,9 +356,10 @@ class PdfDoc private constructor(
                         orders += v.second.map { e ->
                             if (e is Int) e else { groups += (e as List<*>).filterIsInstance<InkStroke>(); -groups.size }
                         }.toIntArray()
+                        frees += BooleanArray(groups.size) { j -> groups[j].isNotEmpty() && groups[j].all { it.free } }
                         bytes += if (groups.isEmpty()) null else madePage(src, index, groups).let { f -> made += f; PdfBytes.open(f) }
                     }
-                    PdfAppend.graft(src, pages, orders.toTypedArray(), bytes.toTypedArray())
+                    PdfAppend.graft(src, pages, orders.toTypedArray(), bytes.toTypedArray(), frees.toTypedArray())
                         .also { android.util.Log.i("LumiliPDF", "ink update: pages ${pages.joinToString()}, ${it.size} bytes") }
                 } finally {
                     bytes.forEach { b -> b?.let { runCatching { it.close() } } }
@@ -1444,16 +1446,30 @@ class PdfDoc private constructor(
             val out = ArrayList<InkStroke>()
             val remove = ArrayList<Int>()
             var stamps = 0
+            // which were unlocked (InkStroke.free): put there since the file was read, as they
+            // were; the file's own, as it marks them
+            val sh = if (shadowLost) null else shadow[index]?.second
+            val fileFree by lazy {
+                runCatching { fileBytes().use { PdfAppend.freeFlags(it, index) } }
+                    .onFailure { android.util.Log.w("LumiliPDF", "free flags p$index", it) }.getOrNull()
+            }
+            fun freeAt(i: Int): Boolean = if (shadowLost) false else when (val e = if (sh != null) sh.getOrNull(i) else i) {
+                is Int -> fileFree?.getOrNull(e) ?: false
+                is List<*> -> e.isNotEmpty() && e.all { (it as? InkStroke)?.free == true }
+                else -> false
+            }
             for (pair in page.pageAnnotations) {
                 val a = pair.second as? StampAnnotation ?: continue
                 stamps++
-                out += stampStrokes(index, page, a) ?: continue
+                val got = stampStrokes(index, page, a) ?: continue
+                if (freeAt(pair.first)) got.forEach { it.free = true }
+                out += got
                 remove += pair.first
             }
-            val sh = if (remove.isEmpty()) null else shadowOf(index)
+            val shd = if (remove.isEmpty()) null else shadowOf(index)
             remove.sortedDescending().forEach {
                 page.removePageAnnotation(it)
-                if (sh != null) { if (it < sh.size) sh.removeAt(it) else shadowLost = true }
+                if (shd != null) { if (it < shd.size) shd.removeAt(it) else shadowLost = true }
             }
             if (remove.isNotEmpty()) {
                 onlyTaken = asFile || onlyTaken
@@ -1507,10 +1523,13 @@ class PdfDoc private constructor(
                 }
                 try {
                     if (r.pageCount != 1) return emptyList()
+                    val free = runCatching { PdfBytes.open(only).use { PdfAppend.freeFlags(it, 0) } }.getOrNull()
                     r.openPage(0).use { page ->
                         for (pair in page.pageAnnotations) {
                             val a = pair.second as? StampAnnotation ?: continue
-                            out += stampStrokes(index, page, a) ?: return emptyList()
+                            val got = stampStrokes(index, page, a) ?: return emptyList()
+                            if (free?.getOrNull(pair.first) == true) got.forEach { it.free = true }
+                            out += got
                             read++
                         }
                     }
