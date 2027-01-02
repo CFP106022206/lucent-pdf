@@ -2127,11 +2127,23 @@ class PdfDoc private constructor(
             }
         }
 
-        private fun openRenderer(pfd: ParcelFileDescriptor, password: String?): PdfRenderer = try {
-            if (password == null) PdfRenderer(pfd)
-            else PdfRenderer(pfd, LoadParams.Builder().setPassword(password).build())
-        } catch (e: SecurityException) {
-            throw PasswordRequiredException()
+        /**
+         * The renderer gets a duplicate of [pfd], its own: it takes the descriptor it is given (on
+         * newer versions it is no longer valid right after), and [fileBytes] reads through ours.
+         * The caller still closes [pfd], as before.
+         */
+        private fun openRenderer(pfd: ParcelFileDescriptor, password: String?): PdfRenderer {
+            val own = pfd.dup()
+            return try {
+                if (password == null) PdfRenderer(own)
+                else PdfRenderer(own, LoadParams.Builder().setPassword(password).build())
+            } catch (e: SecurityException) {
+                runCatching { own.close() }
+                throw PasswordRequiredException()
+            } catch (e: Throwable) {
+                runCatching { own.close() }
+                throw e
+            }
         }
 
         /**
