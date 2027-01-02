@@ -384,11 +384,11 @@ class PdfDoc private constructor(
      * The page for the viewer, and its stamps on a clear layer of their own when they are kept out
      * of 深色背景's filter ([darkLayers]): the page then is rendered without them.
      */
-    suspend fun renderLayered(index: Int, width: Int, height: Int): Triple<Bitmap, Bitmap?, Boolean> = layered(index, width, height, null)
+    suspend fun renderLayered(index: Int, width: Int, height: Int): Layered = layered(index, width, height, null)
 
     /** [renderRegion] the same way ([renderLayered]). */
     suspend fun renderRegionLayered(index: Int, width: Int, height: Int, matrix: Matrix): Pair<Bitmap, Bitmap?> =
-        layered(index, width, height, matrix).let { it.first to it.second }
+        layered(index, width, height, matrix).let { it.page to it.stamps }
 
     /**
      * The page, its stamps on a layer of their own, and whether the page leaves them out. In 浅色
@@ -396,7 +396,7 @@ class PdfDoc private constructor(
      * (the file itself cut, [layersCheap]): the viewer keeps it for when 深色背景 comes on, to
      * cover the stamps the filter turns until the page is drawn anew.
      */
-    private suspend fun layered(index: Int, width: Int, height: Int, matrix: Matrix?): Triple<Bitmap, Bitmap?, Boolean> {
+    private suspend fun layered(index: Int, width: Int, height: Int, matrix: Matrix?): Layered {
         val dark = darkLayers
         val apart = withContext(dispatcher) {
             !closed && (dark || (matrix == null && layersCheap())) && prepareApart(index, now = false)
@@ -408,9 +408,15 @@ class PdfDoc private constructor(
             val split = apart && params0 !== NO_STAMPS
             page.render(bmp, null, matrix, if (split && dark) NO_STAMPS else params0)
             if (matrix == null) darkPages[index] = mostlyDark(bmp)
-            Triple(bmp, if (split) stampLayer(index, width, height, matrix) else null, split && dark)
+            Layered(bmp, if (split) stampLayer(index, width, height, matrix) else null, split && dark, dark)
         }
     }
+
+    /**
+     * [renderLayered]'s page; its stamps on a layer of their own (or null); whether the page leaves
+     * them out; whether it was drawn for 深色背景 (which may have been switched since).
+     */
+    data class Layered(val page: Bitmap, val stamps: Bitmap?, val apart: Boolean, val dark: Boolean)
 
     /** A page's stamp layer can be had without writing the document out ([sourceForLayers]). */
     private fun layersCheap() = layerSource?.first == stampsGen || (asFile && !encrypted)

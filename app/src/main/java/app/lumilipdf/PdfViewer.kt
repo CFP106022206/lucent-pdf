@@ -219,7 +219,7 @@ fun PdfViewer(
                     if (i >= state.pageCount) continue // the page count changed meanwhile
                     if (cache[i] != null && (cacheGen[i] ?: 0) >= gen) continue
                     val h = (state.heights[i] * w / state.pageW).roundToInt().coerceIn(1, 8000)
-                    val (bmp, over, apart) = withContext(NonCancellable) { doc.renderLayered(i, w, h) }
+                    val (bmp, over, apart, forDark) = withContext(NonCancellable) { doc.renderLayered(i, w, h) }
                     // Old bitmap stays up until the new one is ready: no flash after a save.
                     cache[i] = bmp.asImageBitmap()
                     if (over != null) {
@@ -228,7 +228,9 @@ fun PdfViewer(
                         if (apart) apartPages[i] = true else apartPages.remove(i)
                     } else {
                         apartPages.remove(i)
-                        if (doc.darkLayers || layerOf[i] != doc.stampsVersion) { stampLayers.remove(i); layerOf.remove(i) }
+                        // by what it was drawn for, not what is on now: switched back meanwhile, the
+                        // picture of the stamps in still wants the layer over it
+                        if (forDark || layerOf[i] != doc.stampsVersion) { stampLayers.remove(i); layerOf.remove(i) }
                     }
                     cacheGen[i] = gen
                     // (a page not shown shows nothing to wait for)
