@@ -75,7 +75,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -297,7 +296,6 @@ private fun Reader(
     val search = remember(doc) { SearchController(doc, scope) }
     val selector = remember(doc) { TextSelector(doc, scope) }
     val backdrop = rememberLayerBackdrop()
-    val sampler = remember(doc) { ContentSampler() }
 
     /**
      * The file's size as the reading place and recognised text are kept under it (by name and size,
@@ -568,7 +566,7 @@ private fun Reader(
                 runCatching {
                     val out = withContext(Dispatchers.IO) { context.contentResolver.openFileDescriptor(dest, "wt") }
                         ?: error("can't write the file")
-                    out.use { doc.writeCopy(context, it, unlock = false, dark = copyDark, flat = copyFlat) }
+                    out.use { doc.writeCopy(context, it, dark = copyDark, flat = copyFlat) }
                 }.onFailure { android.util.Log.w("LumiliPDF", "save copy", it) }.isSuccess
             } finally {
                 doc.release()
@@ -1430,7 +1428,6 @@ private fun Reader(
     // (管理页面 has a handler of its own).
     BackHandler(enabled = (ink.dirty || doc.pagesDirty || doc.pendingBack) && !ink.active && !popupOpen && !pagesOpen) { leave() }
 
-    CompositionLocalProvider(LocalContentSampler provides sampler) {
     GlassTextMenu(style) {
     Box(Modifier.fillMaxSize()) {
         PdfViewer(
@@ -1457,7 +1454,6 @@ private fun Reader(
                     }
                 }
             },
-            sampler = sampler,
             ink = ink,
             onInkNavigate = { paletteCollapsed = true; colorOpen = false; widthOpen = false; selColorOpen = false; plusOpen = false },
             modifier = Modifier
@@ -2249,7 +2245,6 @@ private fun Reader(
             )
         }
     }
-}
 }
 }
 

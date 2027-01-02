@@ -206,9 +206,6 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.glowRect(c: android
     )
 }
 
-/** Set by the reader so glass can see how bright the page under it is. */
-val LocalContentSampler = staticCompositionLocalOf<ContentSampler?> { null }
-
 /** Edge highlight like iOS 26: light from above, so the top and bottom rims shine, sides stay dim. */
 private val RimHighlight = Highlight(
     width = 0.8.dp,

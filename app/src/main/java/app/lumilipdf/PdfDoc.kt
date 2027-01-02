@@ -246,7 +246,7 @@ class PdfDoc private constructor(
     }
 
     /** An update worked out on [plain] ([plainOf] [bytes]), to append to [bytes] itself: encrypted as it is when [locked]. */
-    private fun tailFor(bytes: PdfBytes, plain: PdfBytes, tail: ByteArray, locked: Boolean = encrypted): ByteArray =
+    private fun tailFor(bytes: PdfBytes, plain: PdfBytes, tail: ByteArray, locked: Boolean): ByteArray =
         if (!locked || tail.isEmpty()) tail else PdfDecryptor.encryptUpdate(bytes, plain, tail, password)
 
     /** Tries since the file last changed that ran out of memory: after a few, the kinds stay unknown. */
@@ -682,10 +682,11 @@ class PdfDoc private constructor(
      */
     private fun writeTo(f: File, unlock: Boolean) {
         writeDocTo(f)
-        // still encrypted (as the file is): what is done to it below is encrypted the same way
-        val locked = encrypted && !unlock
-        // the engine would keep the encryption of a file with only restrictions: taken off here
-        if (encrypted && unlock) {
+        if (encrypted) {
+            // only read (ReaderScreen: no markup, no 管理页面): nothing of ours to finish in it.
+            // As it is, or without the encryption (the engine would keep that of a file with only
+            // restrictions: taken off here)
+            if (!unlock) return
             val d = File(f.path + ".plain")
             try {
                 val did = PdfBytes.open(f).use { src -> d.outputStream().buffered().use { PdfDecryptor.decrypt(src, password, it) } }
@@ -693,9 +694,9 @@ class PdfDoc private constructor(
             } finally {
                 d.delete()
             }
+            return
         }
-        // (PdfCompact reads no encrypted file: pages taken out stay in it, unseen)
-        if (pagesEdited && !locked) {
+        if (pagesEdited) {
             val c = File(f.path + ".compact")
             try {
                 val did = PdfBytes.open(f).use { src -> c.outputStream().buffered().use { PdfCompact.compact(src, it) } }
@@ -706,8 +707,8 @@ class PdfDoc private constructor(
                 c.delete()
             }
         }
-        if (inkWritten) fixStamps(f, locked)
-        if (lifted.isNotEmpty()) settleLifted(f, locked)
+        if (inkWritten) fixStamps(f)
+        if (lifted.isNotEmpty()) settleLifted(f)
     }
 
     /**
@@ -732,11 +733,9 @@ class PdfDoc private constructor(
      * each, the highlighter under the text). Never fails the save: without it they only print
      * and blend less well.
      */
-    private fun fixStamps(f: File, locked: Boolean) {
+    private fun fixStamps(f: File) {
         try {
-            val tail = PdfBytes.open(f).use { bytes ->
-                plainOf(bytes, locked).use { plain -> tailFor(bytes, plain, PdfStampFix.fixUpdate(plain, "/Multiply"), locked) }
-            }
+            val tail = PdfBytes.open(f).use { PdfStampFix.fixUpdate(it, "/Multiply") }
             if (tail.isNotEmpty()) java.io.FileOutputStream(f, true).use { it.write(tail) }
         } catch (e: Throwable) {
             if (e is OutOfMemoryError || e is Exception) android.util.Log.w("LumiliPDF", "fix stamps", e) else throw e
@@ -744,22 +743,22 @@ class PdfDoc private constructor(
     }
 
     /**
-     * Writes a copy of the document to [out]: as it is (still encrypted, if it was), or, with
-     * [unlock], without encryption and permission flags. With [dark], 深色背景 goes into the copy
+     * Writes a copy of the document to [out], as it is (still encrypted, if it was: 解密 is
+     * [decryptFile]'s). With [dark], 深色背景 goes into the copy
      * ([PdfDark]); with [flat], the annotations are painted into the pages ([PdfFlatten],
      * 把标注固定到页面). Both are worked out on the plain text; an encrypted copy gets them
      * encrypted as it is ([PdfDecryptor.encryptUpdate]), its password and restrictions as they were.
      */
-    suspend fun writeCopy(context: Context, out: ParcelFileDescriptor, unlock: Boolean, dark: Boolean, flat: Boolean = false) = withContext(dispatcher) {
+    suspend fun writeCopy(context: Context, out: ParcelFileDescriptor, dark: Boolean, flat: Boolean = false) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
-        val locked = encrypted && !unlock
+        val locked = encrypted
         // the file the renderer reads is the document: the copy is made from it
-        val fromFile = asFile && lifted.isEmpty() && !pagesEdited && !(encrypted && unlock)
+        val fromFile = asFile && lifted.isEmpty() && !pagesEdited
         if (fromFile && !dark && !flat) {
             java.io.FileOutputStream(out.fileDescriptor).buffered().use { o -> fileBytes().use { it.writeTo(o) } }
             return@withContext
         }
-        if (!dark && !flat && !pagesEdited && !inkWritten && !(encrypted && unlock)) {
+        if (!dark && !flat && !pagesEdited && !inkWritten) {
             renderer.write(out, false)
             return@withContext
         }
@@ -770,7 +769,7 @@ class PdfDoc private constructor(
         val tmp = cacheFile(context, "copy")
         if (!dark && !flat) {
             try {
-                writeTo(tmp, unlock)
+                writeTo(tmp, unlock = false)
                 java.io.FileOutputStream(out.fileDescriptor).use { o -> tmp.inputStream().use { it.copyTo(o, 1 shl 16) } }
             } finally {
                 tmp.delete()
@@ -778,7 +777,7 @@ class PdfDoc private constructor(
             return@withContext
         }
         try {
-            writeTo(tmp, unlock)
+            writeTo(tmp, unlock = false)
             PdfBytes.open(tmp).use { bytes -> plainOf(bytes, locked).use { plain -> writeChanged(out, bytes, plain, locked, dark, flat) } }
         } finally {
             tmp.delete()
@@ -1355,9 +1354,11 @@ class PdfDoc private constructor(
      */
     @SuppressLint("NewApi")
     private fun takeAround(index: Int): List<InkStroke> {
+        // (an encrypted file is only read: no markup)
+        if (encrypted) return emptyList()
         // none of ours in the file there, none put there since: nothing to write out for
         if (applied.none { it.page == index } &&
-            runCatching { plainFileBytes().use { PdfStampFix.splitPage(it, index) } == null }.getOrDefault(false)
+            runCatching { fileBytes().use { PdfStampFix.splitPage(it, index) } == null }.getOrDefault(false)
         ) return emptyList()
         val all = cacheFile(appContext, "work")
         val only = cacheFile(appContext, "read")
@@ -1365,14 +1366,13 @@ class PdfDoc private constructor(
         try {
             writeDocTo(all)
             val bytes = PdfBytes.open(all)
-            val plain = try { plainOf(bytes) } catch (e: Throwable) { bytes.close(); throw e }
             val out = ArrayList<InkStroke>()
             try {
-            val split = PdfStampFix.splitPage(plain, index) ?: return emptyList()
-            // only read from: decrypted; the page alone, only our stamps on it
-            only.outputStream().buffered().use { PdfOthers.pageFile(plain.plus(split.ours), index, null, false, it) }
+            val split = PdfStampFix.splitPage(bytes, index) ?: return emptyList()
+            // only read from: the page alone, only our stamps on it
+            only.outputStream().buffered().use { PdfOthers.pageFile(bytes.plus(split.ours), index, null, false, it) }
             var read = 0
-            readFrom = plain // the photos as the open document has them (see wholePhoto)
+            readFrom = bytes // the photos as the open document has them (see wholePhoto)
             try {
                 val fd = ParcelFileDescriptor.open(only, ParcelFileDescriptor.MODE_READ_ONLY)
                 val r = try {
@@ -1398,10 +1398,8 @@ class PdfDoc private constructor(
                 readFrom = null
             }
             if (read != split.count) return emptyList()
-            val tail = tailFor(bytes, plain, split.others)
-            java.io.FileOutputStream(all, true).use { it.write(tail) }
+            java.io.FileOutputStream(all, true).use { it.write(split.others) }
             } finally {
-                plain.close()
                 bytes.close()
             }
             reopen(all)
@@ -1473,27 +1471,25 @@ class PdfDoc private constructor(
     suspend fun liftOthers(list: List<OtherStamp>): List<InkStroke> = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
         val todo = list.filter { it.num !in lifted }.distinctBy { it.num }
-        if (todo.isEmpty()) return@withContext emptyList()
+        // (an encrypted file is only read: no markup)
+        if (todo.isEmpty() || encrypted) return@withContext emptyList()
         val all = cacheFile(appContext, "work")
         var kept = false
         try {
             writeDocTo(all)
             val bytes = PdfBytes.open(all)
-            val plain = try { plainOf(bytes) } catch (e: Throwable) { bytes.close(); throw e }
             val out = ArrayList<InkStroke>()
             val took = try {
             for (o in todo) {
-                val img = runCatching { drawAlone(plain, o) }
+                val img = runCatching { drawAlone(bytes, o) }
                     .onFailure { android.util.Log.w("LumiliPDF", "draw stamp ${o.num} alone", it) }.getOrNull() ?: continue
                 out += InkStroke(o.page, InkTool.Pen, 0, 0f, o.quad.copyOf(), smooth = false, image = img, other = o)
             }
             if (out.isEmpty()) return@withContext emptyList()
             val t = out.map { it.other!! }
-            val tail = tailFor(bytes, plain, PdfOthers.hide(plain, t.map { it.num }.toIntArray()))
-            java.io.FileOutputStream(all, true).use { it.write(tail) }
+            java.io.FileOutputStream(all, true).use { it.write(PdfOthers.hide(bytes, t.map { it.num }.toIntArray())) }
             t
             } finally {
-                plain.close()
                 bytes.close()
             }
             reopen(all)
@@ -1583,7 +1579,7 @@ class PdfDoc private constructor(
      * they were left, taken off their page, or where they were ([PdfOthers.place]). If this
      * fails the save fails too: the file would have them hidden.
      */
-    private fun settleLifted(f: File, locked: Boolean) {
+    private fun settleLifted(f: File) {
         val list = lifted.values.toList()
         val nums = IntArray(list.size)
         val from = IntArray(list.size)
@@ -1607,9 +1603,7 @@ class PdfDoc private constructor(
                 }
             }
         }
-        val tail = PdfBytes.open(f).use { bytes ->
-            plainOf(bytes, locked).use { plain -> tailFor(bytes, plain, PdfOthers.place(plain, nums, from, to, what, rects), locked) }
-        }
+        val tail = PdfBytes.open(f).use { PdfOthers.place(it, nums, from, to, what, rects) }
         if (tail.isNotEmpty()) java.io.FileOutputStream(f, true).use { it.write(tail) }
     }
 

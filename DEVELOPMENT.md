@@ -37,7 +37,6 @@
 - **界面**：Jetpack Compose，只用 foundation 和 ui，没有引入 Material 库。图标都是自己画的细线矢量图（[`Icons.kt`](app/src/main/java/app/lumilipdf/Icons.kt)）
 - **液态玻璃**：[Kyant0/AndroidLiquidGlass（backdrop）](https://github.com/Kyant0/AndroidLiquidGlass)
   - 用 RuntimeShader 实时做透镜折射、模糊、色散和鲜艳度，每帧跟着页面内容更新
-  - 按玻璃下方页面的亮度加一层很淡的深色或浅色膜，保证图标看得清（[`Sampler.kt`](app/src/main/java/app/lumilipdf/Sampler.kt)，直接读已有的页面位图，不回读 GPU）
   - 分段控件滑块和文字放大镜是不加模糊的透明玻璃，只折射边缘
   - 菜单从按钮变形展开；放大镜和标注小球拖动时有拖尾拉伸和撞边回弹（[`Jelly.kt`](app/src/main/java/app/lumilipdf/Jelly.kt)）
 - **标注**：每一笔保存为一个图章批注（`StampAnnotation`），里面装着矢量路径对象，由 PdfRenderer 的页面编辑接口写回 PDF。重新打开时从这些批注读回笔迹，可以继续编辑
@@ -118,7 +117,7 @@
 | `TextSelect.kt` | 选取文字、放大镜 |
 | `Ocr.kt` | 文字识别接口和 ML Kit 实现 |
 | `Ink.kt`、`InkUi.kt`、`InkInsert.kt`、`ShapeFit.kt` | 标注：笔迹和保存、调色盘和工具栏、插入文本/签名/形状、规则图形 |
-| `Glass.kt`、`GlassSwitch.kt`、`Jelly.kt`、`Sampler.kt` | 液态玻璃样式、开关、果冻动画、玻璃下的亮度采样 |
+| `Glass.kt`、`GlassSwitch.kt`、`Jelly.kt` | 液态玻璃样式、开关、果冻动画 |
 | `Icons.kt` | 所有图标 |
 | `FileInfo.kt` | 文件信息 |
 | `PdfBytes.java` | 给 Java 读写器用的 PDF 字节：数组，或按需从文件读（64 KB 一块，最多留 32 块），或「原文件 + 追加部分」的拼接视图 |

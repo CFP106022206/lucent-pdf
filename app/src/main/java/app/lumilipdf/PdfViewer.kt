@@ -131,7 +131,6 @@ fun PdfViewer(
     onTap: () -> Unit,
     modifier: Modifier = Modifier,
     onLongPress: (Offset) -> Unit = {},
-    sampler: ContentSampler? = null,
     ink: InkSession? = null,
     onInkNavigate: () -> Unit = {},
     /** Once, when the pages first on the screen are all drawn. */
@@ -180,12 +179,6 @@ fun PdfViewer(
     androidx.compose.runtime.DisposableEffect(state, fling) {
         state.fling = fling
         onDispose { if (state.fling === fling) state.fling = null }
-    }
-    if (sampler != null) {
-        sampler.state = state
-        sampler.cache = cache
-        sampler.dark = dark
-        sampler.darkPages = doc.darkPages
     }
 
     // 深色背景 keeps other apps' stamps out of the page's filter (PdfDoc.darkLayers): the pages are

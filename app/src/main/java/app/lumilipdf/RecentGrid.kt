@@ -57,6 +57,12 @@ object Thumbs {
      */
     private val shown = android.util.LruCache<String, Bitmap>(40)
 
+    /** Files that want a password to open (no thumbnail: a lock instead). */
+    private val locked = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /** [uri] wants a password to open: its last [load] found so. */
+    fun isLocked(uri: Uri): Boolean = uri.toString() in locked
+
     /** [dark]: as 深色背景 shows the page (each look has its own thumbnail). */
     fun peek(uri: Uri, dark: Boolean): Bitmap? = shown.get(shownKey(uri, dark))
 
@@ -94,8 +100,15 @@ object Thumbs {
                 mem.put(key, bm)
                 return@runCatching bm
             }
-            // PdfRenderer owns the descriptor from here and closes it; a locked file throws (no thumbnail)
-            PdfRenderer(pfd).use { r ->
+            // PdfRenderer owns the descriptor from here and closes it; a locked file throws (no
+            // thumbnail), the descriptor then ours to close
+            val renderer = try {
+                PdfRenderer(pfd)
+            } catch (e: Throwable) {
+                runCatching { pfd.close() }
+                throw e
+            }
+            renderer.use { r ->
                 r.openPage(0).use { pg ->
                     val h = (WIDTH.toFloat() * pg.height / pg.width.coerceAtLeast(1)).toInt().coerceIn(60, WIDTH * 3)
                     val bm = Bitmap.createBitmap(WIDTH, h, Bitmap.Config.ARGB_8888)
@@ -108,6 +121,8 @@ object Thumbs {
                     bm
                 }
             }
+        }.onSuccess { locked.remove(uri.toString()) }.onFailure { e ->
+            if (e is SecurityException || e is PasswordRequiredException) locked.add(uri.toString())
         }.getOrNull()
 
     /** What the thumbnails take on disk (设置 › 缩略图缓存). */
@@ -239,7 +254,11 @@ private fun Thumb(style: GlassStyle, uri: Uri, dark: Boolean) {
                 .background(if (style.dark) Color(0x22FFFFFF) else Color(0x12000000), shape),
             contentAlignment = Alignment.Center,
         ) {
-            if (failed) Glyph(Glyphs.Document, style.secondary)
+            // (a file that wants a password: the lock of 加密…, a little bigger than the page)
+            if (failed) {
+                if (Thumbs.isLocked(uri)) Glyph(Glyphs.Lock, style.secondary, size = 30.dp)
+                else Glyph(Glyphs.Document, style.secondary)
+            }
         }
     }
 }
