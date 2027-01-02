@@ -537,7 +537,9 @@ private fun Reader(
     val copySaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { dest ->
         if (dest == null) return@rememberLauncherForActivityResult
         Toast.makeText(context, context.getString(R.string.saving), Toast.LENGTH_SHORT).show()
-        scope.launch {
+        // finished even when the reader is left meanwhile (a big file takes a while): the
+        // document closes after it
+        scope.launch(kotlinx.coroutines.NonCancellable) {
             val ok = runCatching {
                 val out = withContext(Dispatchers.IO) { context.contentResolver.openFileDescriptor(dest, "wt") }
                     ?: error("can't write the file")
