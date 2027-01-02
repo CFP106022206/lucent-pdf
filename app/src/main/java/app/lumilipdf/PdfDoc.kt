@@ -388,7 +388,15 @@ class PdfDoc private constructor(
      */
     @Volatile var darkLayers = false
 
-    /** The open document with every page's own content taken out ([PdfOthers.stampsOnly]), for the stamp layer; the [editGen] it is of. */
+    /**
+     * Changes whenever the open document's annotations may have (marks put in or taken out, the
+     * renderer reading another file): the stamp layer ([twin]) is written anew only then, not at
+     * every redraw ([editGen] also changes with 深色背景, a page looked at again …). A big file
+     * is written out whole for it.
+     */
+    @Volatile private var stampsGen = 0
+
+    /** The open document with every page's own content taken out ([PdfOthers.stampsOnly]), for the stamp layer; the [stampsGen] it is of. */
     private var twin: Triple<Int, ParcelFileDescriptor, PdfRenderer>? = null
     private var twinFile: File? = null
     private var twinFailed = -1
@@ -410,7 +418,7 @@ class PdfDoc private constructor(
 
     @SuppressLint("NewApi")
     private fun twinRenderer(): PdfRenderer? {
-        val g = editGen
+        val g = stampsGen
         twin?.let { if (it.first == g) return it.third }
         if (twinFailed == g) return null
         dropTwin()
@@ -746,6 +754,7 @@ class PdfDoc private constructor(
         runCatching { pfd.close() }
         pfd = nextPfd
         renderer = next
+        stampsGen++
         fileUri = Uri.fromFile(f)
         copyFile?.let { if (it != f) it.delete() }
         copyFile = f
@@ -818,6 +827,7 @@ class PdfDoc private constructor(
             // the backup is what the file is now: read from it until the reader opens the file again
             pfd = ParcelFileDescriptor.open(backup, ParcelFileDescriptor.MODE_READ_ONLY)
             renderer = openRenderer(pfd, password)
+            stampsGen++
             fileUri = Uri.fromFile(backup)
             dropWork()
             geometryRead = false
@@ -889,6 +899,7 @@ class PdfDoc private constructor(
             waiting = false
             pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
             renderer = openRenderer(pfd, pw)
+            stampsGen++
             fileUri = Uri.fromFile(f)
             if (workFile != f) dropWork()
             workFile = f
@@ -1117,6 +1128,7 @@ class PdfDoc private constructor(
         runCatching { pfd.close() }
         pfd = nextPfd
         renderer = next
+        stampsGen++
         geometryRead = false
         stampsUnknown()
         if (workFile != f) dropWork()
@@ -1175,6 +1187,7 @@ class PdfDoc private constructor(
                 out += stampStrokes(index, page, a) ?: continue
                 remove += pair.first
             }
+            if (remove.isNotEmpty()) stampsGen++
             remove.sortedDescending().forEach { page.removePageAnnotation(it) }
             out
         }
@@ -1203,11 +1216,11 @@ class PdfDoc private constructor(
                 .use { renderer.write(it, false) }
             val bytes = PdfBytes.open(all)
             val plain = try { plainOf(bytes) } catch (e: Throwable) { bytes.close(); throw e }
+            val out = ArrayList<InkStroke>()
             try {
             val split = PdfStampFix.splitPage(plain, index) ?: return emptyList()
             // only read from: decrypted
             only.outputStream().buffered().use { plain.writeTo(it); it.write(split.ours) }
-            val out = ArrayList<InkStroke>()
             var read = 0
             readFrom = plain // the photos as the open document has them (see wholePhoto)
             try {
@@ -1456,6 +1469,7 @@ class PdfDoc private constructor(
         runCatching { pfd.close() }
         pfd = nextPfd
         renderer = next
+        stampsGen++
         stampsUnknown()
         if (workFile != f) dropWork()
         workFile = f
@@ -1786,6 +1800,7 @@ class PdfDoc private constructor(
         val own = strokes0.filter { it.other == null }
         val strokes = if (g == null) own else own.flatMap { listOf(it) + runCatching { g(it) }.getOrDefault(emptyList()) }
         val byPage = strokes.groupBy { it.page }
+        if (byPage.isNotEmpty()) stampsGen++
         for ((index, list) in byPage) {
             renderer.openPage(index).use { page ->
                 val toPdf = Matrix()
