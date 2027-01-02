@@ -144,6 +144,13 @@ object FileInfo {
         return false
     }
 
+    /**
+     * The file's own size, from a descriptor on it (-1 if there is none to be had). What the
+     * provider says ([basics]) may still be the size before a write for a while after it.
+     */
+    fun realSize(context: Context, uri: Uri): Long =
+        runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull() ?: -1L
+
     fun basics(context: Context, uri: Uri): FileBasics {
         var name: String? = null
         var size = -1L

@@ -47,7 +47,7 @@ internal var glassFollowsSystem by androidx.compose.runtime.mutableStateOf(true)
     private set
 
 /** Records kept per file (reading place, 深色背景, inserted texts' words), by their keys' start. */
-private val PerFile = listOf("pos:", "dark:", "texts:")
+private val PerFile = listOf("pos:", "posu:", "dark:", "texts:")
 
 /** A file off 最近打开 keeps them this many days after it was last opened. */
 private const val KEEP_DAYS = 90L
@@ -232,7 +232,7 @@ class Prefs(context: Context) {
             if (t <= 0) null else l.substring(0, t) to (l.substring(t + 1).toLongOrNull() ?: return@mapNotNull null)
         }.toMap(LinkedHashMap())
 
-    private fun keys(uri: Uri, name: String, size: Long) = listOf(darkKey(uri), "texts:$uri", posKey(name, size))
+    private fun keys(uri: Uri, name: String, size: Long) = listOf(darkKey(uri), "texts:$uri", posKey(name, size), posUriKey(uri))
 
     /** The file was opened: its records (place, 深色背景, texts) count as used today. */
     fun opened(uri: Uri, name: String, size: Long) {

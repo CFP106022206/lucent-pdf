@@ -160,7 +160,8 @@ private sealed interface Load {
     data object Loading : Load
     data class NeedPassword(val wrong: Boolean) : Load
     data class Failed(val message: String) : Load
-    class Ready(val doc: PdfDoc, val w0: Float, val h0: Float) : Load
+    /** [size]: the file's own (-1 if it cannot be told), see [FileInfo.realSize]. */
+    class Ready(val doc: PdfDoc, val w0: Float, val h0: Float, val size: Long = -1) : Load
 }
 
 @Composable
@@ -189,7 +190,7 @@ fun ReaderScreen(
                 Load.Failed(context.getString(R.string.no_pages))
             } else {
                 val s = doc.pageSizes(0, 1)
-                Load.Ready(doc, s[0], s[1])
+                Load.Ready(doc, s[0], s[1], withContext(Dispatchers.IO) { FileInfo.realSize(context, uri) })
             }
         } catch (e: PasswordRequiredException) {
             Load.NeedPassword(wrong = password != null)
@@ -203,14 +204,16 @@ fun ReaderScreen(
     when (val l = load) {
         is Load.Ready -> {
             DisposableEffect(l.doc) { onDispose { l.doc.close() } }
+            // the size the file has, not what the system says (it may lag after a write)
+            val b = remember(l, basics) { if (l.size > 0 && l.size != basics.size) basics.copy(size = l.size) else basics }
             LaunchedEffect(l.doc) {
                 val persisted = uri.scheme == "file" ||
                     context.contentResolver.persistedUriPermissions.any { it.uri == uri }
-                if (persisted) prefs.addRecent(uri, basics.name, basics.size)
-                prefs.opened(uri, basics.name, basics.size)
+                if (persisted) prefs.addRecent(uri, b.name, b.size)
+                prefs.opened(uri, b.name, b.size)
             }
             key(l.doc) {
-                Reader(l.doc, l.w0, l.h0, uri, basics, prefs, onBack, onOpenOther, onRenamed, onPainted) { pw -> if (pw != null) password = pw; reloads++ }
+                Reader(l.doc, l.w0, l.h0, uri, b, prefs, onBack, onOpenOther, onRenamed, onPainted) { pw -> if (pw != null) password = pw; reloads++ }
             }
         }
         is Load.NeedPassword -> PasswordScreen(basics.name, l.wrong, onBack) { password = it }
@@ -710,10 +713,7 @@ private fun Reader(
         doc.baseSig = withContext(Dispatchers.IO) { FileInfo.signature(context, uri) }
         overwriteOk = false
         // the file's own size (what the system says may still be the one before)
-        val now = withContext(Dispatchers.IO) {
-            runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull()
-                ?.takeIf { it > 0 } ?: FileInfo.basics(context, uri).size
-        }
+        val now = withContext(Dispatchers.IO) { FileInfo.realSize(context, uri).takeIf { it > 0 } ?: FileInfo.basics(context, uri).size }
         val was = fileSize
         android.util.Log.i("LumiliPDF", "size after writing: $was -> $now (the system says ${withContext(Dispatchers.IO) { FileInfo.basics(context, uri).size }})")
         if (now < 0 || was < 0 || now == was) return

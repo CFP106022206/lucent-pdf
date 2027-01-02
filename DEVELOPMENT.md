@@ -84,7 +84,7 @@
 - **文字识别**：Google ML Kit Text Recognition（中文模型，同时识别拉丁字母）。识别引擎抽象为 `OcrEngine` 接口（[`Ocr.kt`](app/src/main/java/app/lumilipdf/Ocr.kt)），以后可以换成更强的模型
   - 没有文字层的页面整页识别；有文字也有图片的页面只补上图片里的字：识别出的一行如果已经在文字层里（按相邻字符对比较，容忍个别识别错字），就丢掉
   - 结果按文档缓存，搜索和选字直接用
-- **阅读位置**（`Prefs.position` / `savePosition`）：按「文件名 + 大小」记，另外按打开它的链接再记一份，优先用链接的。写回后文件变大，位置要挪到新大小名下，而提供者报的大小可能过一会儿才更新（小米的下载目录实测头两次写回后还报旧的），所以写回后的大小直接从描述符读（`statSize`）
+- **阅读位置**（`Prefs.position` / `savePosition`）：按「文件名 + 大小」记，另外按打开它的链接再记一份，优先用链接的。写回后文件变大，位置要挪到新大小名下，而提供者报的大小可能过一会儿才更新（小米的下载目录实测头两次写回后还报旧的），所以打开时和写回后的大小都直接从描述符读（`FileInfo.realSize`，`statSize`；读不到再用提供者报的）。文字识别缓存（`Ocr`）和最近文件也按这个大小。按链接记的位置（`posu:`）和其他按文件记的记录一起，离开最近打开 90 天后清掉
 - **文件信息**：PdfRenderer 不提供 PDF 版本和 `/Info` 字典，[`FileInfo.kt`](app/src/main/java/app/lumilipdf/FileInfo.kt) 自己读文件头和 trailer（字符串按 PDFDocEncoding 或 UTF-16 解码）
 - **文件访问**：只通过系统文件选择器（SAF）和「打开方式」拿到的 URI，最近文件保留持久授权；重命名、删除走 DocumentsProvider
 - **检查更新**（[`Updater.kt`](app/src/main/java/app/lumilipdf/Updater.kt)）：
