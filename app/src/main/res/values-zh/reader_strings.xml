@@ -34,7 +34,7 @@
     <string name="info_created">创建时间</string>
     <string name="info_modified">修改时间</string>
     <string name="info_encryption">加密</string>
-    <string name="info_encrypted">已加密（可在 … 菜单解密另存）</string>
+    <string name="info_encrypted">已加密（可在 … 菜单解密）</string>
     <string name="info_not_encrypted">无</string>
     <string name="info_ocr">文字识别</string>
     <string name="info_location">位置</string>
@@ -59,11 +59,12 @@
     <string name="go_to_page_menu">前往页面…</string>
     <string name="recognize_text">识别文字</string>
     <string name="stop_recognizing">停止识别</string>
-    <string name="save_unlocked_menu">解密另存…</string>
+    <string name="encrypt_done">已加密</string>
+    <string name="encrypt_confirm">加密</string>
     <string name="decrypt_menu">解密</string>
     <string name="decrypted">已解密</string>
     <string name="decrypt_failed">解密失败：%1$s</string>
-    <string name="save_protected_menu">添加密码另存…</string>
+    <string name="save_protected_menu">加密…</string>
     <string name="open_other_menu">打开其他文件…</string>
 
     <string name="rename_menu">重命名…</string>
@@ -91,10 +92,8 @@
     <string name="ocr_failed">识别失败：%1$s</string>
     <string name="cant_share">无法分享</string>
     <string name="saving">正在另存…</string>
-    <string name="saved_unlocked">已另存解密副本</string>
     <string name="save_failed">另存失败</string>
     <string name="encrypting">正在加密…</string>
-    <string name="saved_encrypted">已另存加密副本</string>
     <string name="encrypt_failed">加密失败</string>
     <string name="encrypt_failed_reason">加密失败：%1$s</string>
     <string name="markup_save_failed">标注保存失败：%1$s</string>
@@ -102,7 +101,6 @@
     <string name="markup_no_permission">没有修改权限，标注尚未保存</string>
     <string name="markup_choose_location">无法写回原文件，请选择保存位置</string>
     <string name="markup_file_suffix">_标注</string>
-    <string name="protected_file_suffix">_加密</string>
     <string name="rename_failed">无法重命名：%1$s</string>
     <string name="pages_failed">无法更改页面：%1$s</string>
     <string name="pages_no_space">存储空间不足，无法更改页面。页面未作任何改动。</string>
@@ -161,8 +159,8 @@
     <string name="manage_signatures">添加或移除签名</string>
     <string name="no_signatures">还没有签名，点左上角 + 添加</string>
 
-    <string name="protect_title">添加密码</string>
-    <string name="protect_desc">另存一份需要密码才能打开的副本（AES-256），原文件不变。</string>
+    <string name="protect_title">加密</string>
+    <string name="protect_desc">以后打开这个文件需要密码（AES-256）。原文件会先备份，7 天内可以恢复原版。</string>
     <string name="password">密码</string>
     <string name="password_again">再次输入</string>
     <string name="password_mismatch">两次输入的密码不一致</string>

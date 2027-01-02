@@ -35,21 +35,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.LayerBackdrop
 
-/** "Add password": the password twice; the protected copy is then saved wherever the user picks. */
+/** 加密: the password twice; the file itself then needs it to open (see ReaderScreen.encryptNow). */
 @Composable
 fun PasswordDialog(
     backdrop: LayerBackdrop,
     style: GlassStyle,
     p: () -> Float,
     modifier: Modifier,
-    /** 深色背景 is on: offer to keep it in the copy. */
-    darkOption: Boolean,
-    /** The password, 保留深色背景, 把标注固定到页面. */
-    onConfirm: (String, Boolean, Boolean) -> Unit,
+    /** The password. */
+    onConfirm: (String) -> Unit,
     onCancel: () -> Unit,
 ) {
-    var keepDark by remember { mutableStateOf(true) }
-    var flat by remember { mutableStateOf(false) }
     var pw by remember { mutableStateOf("") }
     var again by remember { mutableStateOf("") }
     var tried by remember { mutableStateOf(false) }
@@ -60,7 +56,7 @@ fun PasswordDialog(
     val ok = pw.isNotEmpty() && pw == again
     fun submit() {
         tried = true
-        if (ok) onConfirm(pw, darkOption && keepDark, flat)
+        if (ok) onConfirm(pw)
     }
 
     Column(
@@ -110,11 +106,9 @@ fun PasswordDialog(
             else -> stringResource(R.string.password_remember)
         }
         Txt(note, if (mismatch || (tried && pw.isEmpty())) Color(0xFFFF453A) else style.secondary, size = 13.sp)
-        if (darkOption) KeepDarkRow(style, keepDark) { keepDark = it }
-        FlattenRow(style, flat) { flat = it }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DialogButton(stringResource(R.string.cancel), style.content, style.separator, Modifier.weight(1f), onCancel)
-            DialogButton(stringResource(R.string.save_as), Color.White, if (ok) accentColor(style.dark) else accentColor(style.dark).copy(alpha = 0.4f), Modifier.weight(1f)) { submit() }
+            DialogButton(stringResource(R.string.encrypt_confirm), Color.White, if (ok) accentColor(style.dark) else accentColor(style.dark).copy(alpha = 0.4f), Modifier.weight(1f)) { submit() }
         }
     }
 }

@@ -509,27 +509,6 @@ class PdfDoc private constructor(
     suspend fun anyText(index: Int): String? =
         pageText(index).ifBlank { null } ?: ocr[index]?.text?.ifBlank { null }
 
-    /**
-     * Writes the whole document to [out] with encryption and permission flags stripped: the
-     * engine writes it as it is, [PdfDecryptor] takes the encryption off (objects are copied as
-     * they are, nothing is re-rendered). The engine's own way (write with
-     * removePasswordProtection) keeps the encryption of a file that has only restrictions.
-     */
-    suspend fun writeUnlocked(context: Context, out: ParcelFileDescriptor) = withContext(dispatcher) {
-        if (closed) throw CancellationException("document closed")
-        if (!encrypted && !pagesEdited && !inkWritten) {
-            renderer.write(out, false)
-            return@withContext
-        }
-        val tmp = cacheFile(context, "copy")
-        try {
-            writeTo(tmp, unlock = true)
-            java.io.FileOutputStream(out.fileDescriptor).use { o -> tmp.inputStream().use { it.copyTo(o, 1 shl 16) } }
-        } finally {
-            tmp.delete()
-        }
-    }
-
     /** Pages were edited (管理页面) since the document was opened: what is saved gets [PdfCompact]ed. */
     private var pagesEdited = false
 
@@ -786,39 +765,69 @@ class PdfDoc private constructor(
 
     /**
      * 解密: the document, as it is now, without its encryption and restrictions goes into the file,
-     * over what is there (the file as it was is kept first, see [WorkCopy.backupIfNone]; 恢复原版
-     * brings it back). The reader opens the file anew afterwards. Throws [SecurityException] when
-     * the file is not writable.
+     * over what is there ([overwrite]). The reader opens the file anew afterwards. Throws
+     * [SecurityException] when the file is not writable.
      */
     suspend fun decryptFile(context: Context, to: Uri = original) = withContext(dispatcher) {
         if (closed) throw CancellationException("document closed")
-        val cr = context.contentResolver
-        (cr.openFileDescriptor(to, "rw") ?: error("can't write the file")).close()
-        val plain = cacheFile(context, "work")
+        (context.contentResolver.openFileDescriptor(to, "rw") ?: error("can't write the file")).close()
+        val f = cacheFile(context, "work")
         try {
-            writeTo(plain, unlock = true)
+            writeTo(f, unlock = true)
         } catch (e: Throwable) {
-            plain.delete()
+            f.delete()
             throw e
         }
+        overwrite(context, to, f, password)
+    }
+
+    /**
+     * 加密: the document, as it is now, needing [newPassword] to open (AES-256, [PdfEncryptor],
+     * all permissions) goes into the file, over what is there ([overwrite]). Only for a file
+     * without encryption. The reader opens the file anew afterwards, with [newPassword].
+     */
+    suspend fun encryptFile(context: Context, newPassword: String, to: Uri = original) = withContext(dispatcher) {
+        if (closed) throw CancellationException("document closed")
+        if (encrypted) error("already encrypted")
+        (context.contentResolver.openFileDescriptor(to, "rw") ?: error("can't write the file")).close()
+        val plain = cacheFile(context, "copy")
+        val f = cacheFile(context, "work")
+        try {
+            writeTo(plain, unlock = true)
+            f.outputStream().buffered().use { PdfEncryptor.encrypt(plain.readBytes(), newPassword, it) }
+        } catch (e: Throwable) {
+            f.delete()
+            throw e
+        } finally {
+            plain.delete()
+        }
+        overwrite(context, to, f, newPassword)
+    }
+
+    /**
+     * [f] goes into the file [to], over what is there: the file as it was is kept first (see
+     * [WorkCopy.backupIfNone]; 恢复原版 brings it back), nothing waits to be written back any
+     * more, and until the reader opens the file again it reads [f] (opened with [pw]).
+     */
+    private suspend fun overwrite(context: Context, to: Uri, f: File, pw: String?) {
+        val cr = context.contentResolver
         runCatching { WorkCopy.backupIfNone(context, original) }
             .onFailure { android.util.Log.w("LumiliPDF", "backup", it) }
-        // pdfium reads lazily: never from a file being written; until the reader opens the file
-        // again, it reads what was written
+        // pdfium reads lazily: never from a file being written
         runCatching { renderer.close() }
         runCatching { pfd.close() }
         try {
             (cr.openOutputStream(to, "wt") ?: error("can't write the file")).use { out ->
-                plain.inputStream().use { it.copyTo(out, 1 shl 16) }
+                f.inputStream().use { it.copyTo(out, 1 shl 16) }
             }
         } finally {
             WorkCopy.clearPending(context, original)
             waiting = false
-            pfd = ParcelFileDescriptor.open(plain, ParcelFileDescriptor.MODE_READ_ONLY)
-            renderer = openRenderer(pfd, password)
-            fileUri = Uri.fromFile(plain)
-            if (workFile != plain) dropWork()
-            workFile = plain
+            pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+            renderer = openRenderer(pfd, pw)
+            fileUri = Uri.fromFile(f)
+            if (workFile != f) dropWork()
+            workFile = f
             photoBook.clear()
             lifted.clear()
             geometryRead = false

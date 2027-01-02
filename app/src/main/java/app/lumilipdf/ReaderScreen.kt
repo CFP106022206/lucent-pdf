@@ -9,7 +9,6 @@ import android.content.Intent
 import android.provider.MediaStore
 import androidx.activity.result.IntentSenderRequest
 import android.net.Uri
-import android.os.ParcelFileDescriptor
 import android.view.WindowInsetsController
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -202,7 +201,7 @@ fun ReaderScreen(uri: Uri, prefs: Prefs, onBack: () -> Unit, onOpenOther: () -> 
                 prefs.opened(uri, basics.name, basics.size)
             }
             key(l.doc) {
-                Reader(l.doc, l.w0, l.h0, uri, basics, prefs, onBack, onOpenOther, onRenamed) { reloads++ }
+                Reader(l.doc, l.w0, l.h0, uri, basics, prefs, onBack, onOpenOther, onRenamed) { pw -> if (pw != null) password = pw; reloads++ }
             }
         }
         is Load.NeedPassword -> PasswordScreen(basics.name, l.wrong, onBack) { password = it }
@@ -276,7 +275,8 @@ private fun Reader(
     onBack: () -> Unit,
     onOpenOther: () -> Unit,
     onRenamed: (Uri) -> Unit,
-    onReload: () -> Unit,
+    /** Open the file anew ([String]: with this password from now on; null: as before). */
+    onReload: (String?) -> Unit,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -322,7 +322,6 @@ private fun Reader(
     var infoOpen by remember { mutableStateOf(false) }
     var gotoOpen by remember { mutableStateOf(false) }
     var protectOpen by remember { mutableStateOf(false) }
-    var protectPw by remember { mutableStateOf("") }
     /** The copy being saved gets 深色背景 written in. */
     var copyDark by remember { mutableStateOf(false) }
     /** 把标注固定到页面 for the copy being saved (asked each time, off unless turned on). */
@@ -534,20 +533,6 @@ private fun Reader(
             .onFailure { Toast.makeText(context, context.getString(R.string.cant_share), Toast.LENGTH_SHORT).show() }
     }
 
-    // Save an unrestricted copy (no open password, no permission flags) wherever the user picks.
-    val unlockSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { dest ->
-        if (dest == null) return@rememberLauncherForActivityResult
-        Toast.makeText(context, context.getString(R.string.saving), Toast.LENGTH_SHORT).show()
-        scope.launch {
-            val ok = runCatching {
-                val out = withContext(Dispatchers.IO) { context.contentResolver.openFileDescriptor(dest, "wt") }
-                    ?: error("can't write the file")
-                out.use { doc.writeCopy(context, it, unlock = true, dark = copyDark, flat = copyFlat) }
-            }.onFailure { android.util.Log.w("LumiliPDF", "save unlocked", it) }.isSuccess
-            Toast.makeText(context, context.getString(if (ok) R.string.saved_unlocked else R.string.save_failed), Toast.LENGTH_SHORT).show()
-        }
-    }
-
     // Save a plain copy (as it is, or with 深色背景 written in) wherever the user picks.
     val copySaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { dest ->
         if (dest == null) return@rememberLauncherForActivityResult
@@ -560,44 +545,6 @@ private fun Reader(
             }.onFailure { android.util.Log.w("LumiliPDF", "save copy", it) }.isSuccess
             if (!ok) runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, dest) }
             Toast.makeText(context, context.getString(if (ok) R.string.saved_copy else R.string.save_failed), Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    // Save a password-protected copy: pdfium writes a plain copy (with any markup), then
-    // PdfEncryptor rewrites it with AES-256 into the file the user picked.
-    val protectSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { dest ->
-        val pw = protectPw
-        protectPw = ""
-        if (dest == null || pw.isEmpty()) return@rememberLauncherForActivityResult
-        Toast.makeText(context, context.getString(R.string.encrypting), Toast.LENGTH_SHORT).show()
-        scope.launch {
-            val tmp = PdfDoc.cacheFile(context, "protect")
-            val err = runCatching {
-                val plain = ParcelFileDescriptor.open(
-                    tmp, ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE or ParcelFileDescriptor.MODE_READ_WRITE,
-                )
-                plain.use { doc.writeUnlocked(context, it) }
-                val keepDark = copyDark
-                val flat = copyFlat
-                val already = if (keepDark) doc.darkOfThemselves() else null
-                withContext(Dispatchers.Default) {
-                    var bytes = tmp.readBytes()
-                    tmp.delete()
-                    if (keepDark) bytes = PdfDark.dark(bytes, already)
-                    // after the dark: the annotations painted in keep their colours
-                    if (flat) bytes = PdfFlatten.flatten(bytes)
-                    val out = context.contentResolver.openOutputStream(dest, "wt") ?: error("can't write the file")
-                    out.buffered().use { PdfEncryptor.encrypt(bytes, pw, it) }
-                }
-            }.exceptionOrNull()
-            tmp.delete()
-            if (err != null) runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, dest) }
-            Toast.makeText(
-                context,
-                if (err == null) context.getString(R.string.saved_encrypted)
-                else err.message?.let { context.getString(R.string.encrypt_failed_reason, it) } ?: context.getString(R.string.encrypt_failed),
-                Toast.LENGTH_LONG,
-            ).show()
         }
     }
 
@@ -718,14 +665,9 @@ private fun Reader(
         }
         when (kind) {
             CopyKind.Plain -> copySaver.launch(baseName + darkSuffix() + ".pdf")
-            CopyKind.Unlocked -> unlockSaver.launch(baseName + "_unlocked" + darkSuffix() + ".pdf")
         }
     }
 
-    fun saveUnlocked() {
-        copyDark = false
-        saveCopy(CopyKind.Unlocked)
-    }
 
     fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
 
@@ -1192,7 +1134,7 @@ private fun Reader(
             }
             // its size changed: the reading place and recognised text go with it
             followSize()
-            onReload()
+            onReload(null)
         }
     }
 
@@ -1223,7 +1165,35 @@ private fun Reader(
             toast(context.getString(R.string.decrypted))
             // its size changed: the reading place and recognised text go with it
             followSize()
-            onReload()
+            onReload(null)
+        }
+    }
+
+    /**
+     * 加密: as [decryptNow], the file itself then needing [pw] to open (it is opened anew with it).
+     */
+    fun encryptNow(pw: String) = commit {
+        scope.launch {
+            toast(context.getString(R.string.encrypting))
+            try {
+                val to = writeUri ?: run {
+                    val ok = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openFileDescriptor(uri, "rw")?.close() }.isSuccess }
+                    if (ok) null else withContext(Dispatchers.IO) { FileInfo.writableTwin(context, uri) }?.also { writeUri = it }
+                }
+                if (to != null) doc.encryptFile(context, pw, to) else doc.encryptFile(context, pw)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: SecurityException) {
+                toast(context.getString(R.string.markup_no_permission))
+                return@launch
+            } catch (e: Exception) {
+                android.util.Log.w("LumiliPDF", "encrypt", e)
+                toast(e.message?.let { context.getString(R.string.encrypt_failed_reason, it) } ?: context.getString(R.string.encrypt_failed))
+                return@launch
+            }
+            toast(context.getString(R.string.encrypt_done))
+            followSize()
+            onReload(pw)
         }
     }
 
@@ -1695,11 +1665,12 @@ private fun Reader(
                     }
                     MenuDivider(style)
                     MenuRow(style, Glyphs.SaveCopy, stringResource(R.string.reader_save_copy)) { menuOpen = false; markupIn { copyDark = false; saveCopy(CopyKind.Plain) } }
+                    // the file itself, over what it is (backed up first): never a copy
                     if (doc.encrypted) {
-                        MenuRow(style, Glyphs.Unlock, stringResource(R.string.save_unlocked_menu)) { menuOpen = false; markupIn { saveUnlocked() } }
                         MenuRow(style, Glyphs.Unlock, stringResource(R.string.decrypt_menu)) { menuOpen = false; markupIn { decryptNow() } }
+                    } else {
+                        MenuRow(style, Glyphs.Lock, stringResource(R.string.save_protected_menu)) { menuOpen = false; markupIn { protectOpen = true } }
                     }
-                    MenuRow(style, Glyphs.Lock, stringResource(R.string.save_protected_menu)) { menuOpen = false; markupIn { protectOpen = true } }
                     MenuRow(style, Glyphs.Folder, stringResource(R.string.open_other_menu)) {
                         menuOpen = false
                         // the other file takes this one's place at once: what is not saved yet goes in first
@@ -2042,13 +2013,9 @@ private fun Reader(
                 Modifier
                     .align(Alignment.Center)
                     .windowInsetsPadding(WindowInsets.ime),
-                darkOption = dark,
-                onConfirm = { pw, keepDark, flat ->
+                onConfirm = { pw ->
                     protectOpen = false
-                    protectPw = pw
-                    copyDark = keepDark
-                    copyFlat = flat
-                    protectSaver.launch(baseName + context.getString(R.string.protected_file_suffix) + darkSuffix() + ".pdf")
+                    encryptNow(pw)
                 },
                 onCancel = { protectOpen = false },
             )
@@ -2086,7 +2053,7 @@ private fun Reader(
             val kind = copyAsked
             SaveCopyDialog(
                 backdrop, style,
-                stringResource(if (kind == CopyKind.Unlocked) R.string.save_unlocked_menu else R.string.reader_save_copy),
+                stringResource(R.string.reader_save_copy),
                 p,
                 Modifier.align(Alignment.Center),
                 darkOption = dark,
@@ -2573,7 +2540,7 @@ private fun GoToDialog(
 }
 
 /** The kinds of copy 「保留深色背景」 is asked for. */
-enum class CopyKind { Plain, Unlocked }
+enum class CopyKind { Plain }
 
 @Composable
 fun DialogButton(label: String, fg: Color, bg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
