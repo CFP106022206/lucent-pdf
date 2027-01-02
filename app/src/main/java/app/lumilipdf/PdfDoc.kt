@@ -384,23 +384,36 @@ class PdfDoc private constructor(
      * The page for the viewer, and its stamps on a clear layer of their own when they are kept out
      * of 深色背景's filter ([darkLayers]): the page then is rendered without them.
      */
-    suspend fun renderLayered(index: Int, width: Int, height: Int): Pair<Bitmap, Bitmap?> = layered(index, width, height, null)
+    suspend fun renderLayered(index: Int, width: Int, height: Int): Triple<Bitmap, Bitmap?, Boolean> = layered(index, width, height, null)
 
     /** [renderRegion] the same way ([renderLayered]). */
-    suspend fun renderRegionLayered(index: Int, width: Int, height: Int, matrix: Matrix): Pair<Bitmap, Bitmap?> = layered(index, width, height, matrix)
+    suspend fun renderRegionLayered(index: Int, width: Int, height: Int, matrix: Matrix): Pair<Bitmap, Bitmap?> =
+        layered(index, width, height, matrix).let { it.first to it.second }
 
-    private suspend fun layered(index: Int, width: Int, height: Int, matrix: Matrix?): Pair<Bitmap, Bitmap?> {
-        val apart = darkLayers && withContext(dispatcher) { !closed && prepareApart(index, now = false) }
+    /**
+     * The page, its stamps on a layer of their own, and whether the page leaves them out. In 浅色
+     * the page has them in, and a whole page's layer comes along all the same where that is cheap
+     * (the file itself cut, [layersCheap]): the viewer keeps it for when 深色背景 comes on, to
+     * cover the stamps the filter turns until the page is drawn anew.
+     */
+    private suspend fun layered(index: Int, width: Int, height: Int, matrix: Matrix?): Triple<Bitmap, Bitmap?, Boolean> {
+        val dark = darkLayers
+        val apart = withContext(dispatcher) {
+            !closed && (dark || (matrix == null && layersCheap())) && prepareApart(index, now = false)
+        }
         return withPage(index) { page ->
             val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             bmp.eraseColor(Color.WHITE)
             val params0 = paramsFor(index, page)
             val split = apart && params0 !== NO_STAMPS
-            page.render(bmp, null, matrix, if (split) NO_STAMPS else params0)
+            page.render(bmp, null, matrix, if (split && dark) NO_STAMPS else params0)
             if (matrix == null) darkPages[index] = mostlyDark(bmp)
-            bmp to (if (split) stampLayer(index, width, height, matrix) else null)
+            Triple(bmp, if (split) stampLayer(index, width, height, matrix) else null, split && dark)
         }
     }
+
+    /** A page's stamp layer can be had without writing the document out ([sourceForLayers]). */
+    private fun layersCheap() = layerSource?.first == stampsGen || (asFile && !encrypted)
 
     // ---- 深色背景: other apps' stamps out of the page's filter ----
 

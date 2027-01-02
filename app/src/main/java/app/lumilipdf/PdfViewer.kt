@@ -162,9 +162,10 @@ fun PdfViewer(
     val stampLayers = remember(doc) { mutableStateMapOf<Int, ImageBitmap>() }
     /**
      * Pages whose cached render leaves their stamps out (they are on [stampLayers]): drawn with
-     * it in either mode. A render with them in (浅色) keeps the layer of the last dark one, of
-     * the same stamps ([layerOf]: PdfDoc.stampsVersion), drawn only in 深色背景: turned on, it
-     * covers the stamps the filter turns until the page is drawn anew (a photo, inverted).
+     * it in either mode. A render with them in (浅色) comes with a layer where that is cheap, or
+     * keeps the last dark one's, of the same stamps ([layerOf]: PdfDoc.stampsVersion): drawn only
+     * in 深色背景, where, just turned on, it covers the stamps the filter turns until the page is
+     * drawn anew (a photo, inverted).
      */
     val apartPages = remember(doc) { mutableStateMapOf<Int, Boolean>() }
     val layerOf = remember(doc) { HashMap<Int, Int>() }
@@ -218,13 +219,13 @@ fun PdfViewer(
                     if (i >= state.pageCount) continue // the page count changed meanwhile
                     if (cache[i] != null && (cacheGen[i] ?: 0) >= gen) continue
                     val h = (state.heights[i] * w / state.pageW).roundToInt().coerceIn(1, 8000)
-                    val (bmp, over) = withContext(NonCancellable) { doc.renderLayered(i, w, h) }
+                    val (bmp, over, apart) = withContext(NonCancellable) { doc.renderLayered(i, w, h) }
                     // Old bitmap stays up until the new one is ready: no flash after a save.
                     cache[i] = bmp.asImageBitmap()
                     if (over != null) {
                         stampLayers[i] = over.asImageBitmap()
                         layerOf[i] = doc.stampsVersion
-                        apartPages[i] = true
+                        if (apart) apartPages[i] = true else apartPages.remove(i)
                     } else {
                         apartPages.remove(i)
                         if (doc.darkLayers || layerOf[i] != doc.stampsVersion) { stampLayers.remove(i); layerOf.remove(i) }

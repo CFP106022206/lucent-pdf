@@ -53,6 +53,13 @@ public final class PdfEncryptor {
         Indirect(int num, int gen) { this.num = num; this.gen = gen; }
     }
 
+    /** [o]'s stream data: kept, or read from [pdf] where the parser found it. */
+    static byte[] streamOf(PdfBytes pdf, Indirect o) throws IOException {
+        if (o.stream != null) return o.stream;
+        if (o.streamStart < 0 || o.streamEnd > pdf.length || o.streamEnd < o.streamStart) throw new IOException("stream of " + o.num + " unreadable");
+        return pdf.slice(o.streamStart, o.streamEnd);
+    }
+
     // ------------------------------------------------------------------ public entry
 
     /** Encrypts [pdf] (must be unencrypted) with [password] for opening; all permissions granted. */
@@ -62,6 +69,9 @@ public final class PdfEncryptor {
 
     public static void encrypt(PdfBytes pdf, String password, OutputStream out) throws IOException {
         Parser p = new Parser(pdf);
+        // stream data read from [pdf] one at a time as it is written, never all of it in memory
+        p.keepStreams = false;
+        p.scan = true;
         p.parseFile();
         if (p.trailer == null || !p.trailer.map.containsKey("/Root")) throw new IOException("document catalog not found");
         if (p.trailer.map.containsKey("/Encrypt")) throw new IOException("file is already encrypted");
@@ -87,8 +97,8 @@ public final class PdfEncryptor {
             offsets[o.num] = w.pos;
             gens[o.num] = o.gen;
             w.ascii(o.num + " " + o.gen + " obj\n");
-            if (o.stream != null) {
-                byte[] data = crypt.encrypt(o.stream);
+            if (o.value instanceof Dict && (o.stream != null || o.hasStream)) {
+                byte[] data = crypt.encrypt(streamOf(pdf, o));
                 Dict d = (Dict) o.value;
                 d.map.put("/Length", new Num(Integer.toString(data.length)));
                 w.obj(d, crypt);
@@ -309,6 +319,11 @@ public final class PdfEncryptor {
         final Objects objects = new Objects();
         /** False: only object streams keep their data (enough to read the page tree, far less memory). */
         boolean keepStreams = true;
+        /**
+         * Read top to bottom even with [keepStreams] off: every object, its stream's place in the
+         * file noted ([Indirect#streamStart]), for what rewrites all of it a stream at a time.
+         */
+        boolean scan = false;
         Dict trailer;
 
         /**
@@ -398,7 +413,7 @@ public final class PdfEncryptor {
          * off and they can be read (objects then read when asked for), else top to bottom.
          */
         void parseFile() throws IOException {
-            if (!keepStreams && readXref()) return;
+            if (!keepStreams && !scan && readXref()) return;
             lazy = false;
             scanFile();
         }

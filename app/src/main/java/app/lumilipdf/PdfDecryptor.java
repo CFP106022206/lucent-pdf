@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -85,6 +86,10 @@ public final class PdfDecryptor {
 
     public static boolean decrypt(PdfBytes pdf, String password, OutputStream out) throws IOException {
         Parser p = new Parser(pdf);
+        // stream data read from [pdf] one at a time as it is written ([write]), never all of it
+        // in memory (a big scan would not fit); object streams are kept, to be unpacked
+        p.keepStreams = false;
+        p.scan = true;
         p.parseFile();
         if (p.trailer == null || !p.trailer.map.containsKey("/Root")) throw new IOException("document catalog not found");
         Obj encRef = p.trailer.map.get("/Encrypt");
@@ -100,19 +105,23 @@ public final class PdfDecryptor {
 
         // decrypted in place: the object streams' data first of all, then unpacked (what is in
         // them is not encrypted on its own)
+        HashMap<Integer, Integer> later = new HashMap<>();
         for (Indirect o : new ArrayList<>(p.objects.values())) {
             if (o.num == encNum) continue;
             o.value = h.strings(o.value, o.num, o.gen);
-            if (o.stream != null && o.value instanceof Dict) {
+            if ((o.stream != null || o.hasStream) && o.value instanceof Dict) {
                 Dict d = (Dict) o.value;
                 int how = h.streamMethod(d);
-                if (how != NONE) o.stream = h.crypt(how, o.stream, o.num, o.gen);
+                if (how != NONE) {
+                    if (o.stream != null) o.stream = h.crypt(how, o.stream, o.num, o.gen);
+                    else later.put(o.num, how);
+                }
                 dropCryptFilter(d);
             }
         }
         p.objects.remove(encNum);
         p.unpackObjectStreams();
-        write(p, out);
+        write(p, out, pdf, h, later);
         return true;
     }
 
@@ -457,7 +466,8 @@ public final class PdfDecryptor {
     }
 
     /** The parsed objects as a new file, without encryption. */
-    private static void write(Parser p, OutputStream out) throws IOException {
+    /** [p]'s objects to [out]; streams not kept are read from [pdf] and decrypted with [h] as [later] says, one at a time. */
+    private static void write(Parser p, OutputStream out, PdfBytes pdf, Handler h, Map<Integer, Integer> later) throws IOException {
         int maxNum = p.objects.isEmpty() ? 0 : p.objects.lastKey();
         Writer w = new Writer(out);
         w.raw("%PDF-1.7\n%\u00e2\u00e3\u00cf\u00d3\n".getBytes(StandardCharsets.ISO_8859_1));
@@ -467,12 +477,15 @@ public final class PdfDecryptor {
             offsets[o.num] = w.pos;
             gens[o.num] = o.gen;
             w.ascii(o.num + " " + o.gen + " obj\n");
-            if (o.stream != null && o.value instanceof Dict) {
+            if ((o.stream != null || o.hasStream) && o.value instanceof Dict) {
                 Dict d = (Dict) o.value;
-                d.map.put("/Length", new Num(Integer.toString(o.stream.length)));
+                byte[] data = PdfEncryptor.streamOf(pdf, o);
+                Integer how = o.stream == null ? later.get(o.num) : null;
+                if (how != null) data = h.crypt(how, data, o.num, o.gen);
+                d.map.put("/Length", new Num(Integer.toString(data.length)));
                 w.obj(d, null);
                 w.ascii("\nstream\n");
-                w.raw(o.stream);
+                w.raw(data);
                 w.ascii("\nendstream");
             } else {
                 w.obj(o.value, null);
