@@ -110,6 +110,65 @@ public final class PdfDecryptor {
         return true;
     }
 
+    /**
+     * [tail], an update worked out on [plain] ([enc] decrypted), as an update to [enc] itself:
+     * its strings and streams encrypted as [enc]'s are, objects [plain] does not have numbered
+     * past all of [enc]'s (its encryption dictionary and cross-reference streams have numbers
+     * [plain] lacks). Empty for an empty [tail]. So what is worked out on a file's plain text
+     * (PdfStampFix, PdfOthers, PdfDark…) goes into the encrypted file, which stays as it was.
+     */
+    public static byte[] encryptUpdate(byte[] enc, byte[] plain, byte[] tail, String password) throws IOException {
+        if (tail.length == 0) return tail;
+        Parser ep = new Parser(enc);
+        ep.keepStreams = false;
+        ep.parseFile();
+        Obj encRef = ep.trailer == null ? null : ep.trailer.map.get("/Encrypt");
+        Dict ed = encRef == null ? null : dict(ep, encRef);
+        if (ed == null) throw new IOException("not encrypted");
+        Handler h = new Handler(ep, ed);
+        h.open(password == null ? "" : password);
+        Parser pp = new Parser(plain);
+        pp.keepStreams = false;
+        pp.parseFile();
+        Parser tp = new Parser(tail);
+        tp.parseFile();
+        int next = Math.max(PdfRotate.fileSize(enc), 1);
+        if (!ep.objects.isEmpty()) next = Math.max(next, ep.objects.lastKey() + 1);
+        if (!pp.objects.isEmpty()) next = Math.max(next, pp.objects.lastKey() + 1);
+        Map<Integer, Integer> renum = new java.util.HashMap<>();
+        for (Indirect o : tp.objects.values()) if (!pp.objects.containsKey(o.num)) renum.put(o.num, next++);
+        java.security.SecureRandom rnd = new java.security.SecureRandom();
+        java.util.TreeMap<Integer, Indirect> changed = new java.util.TreeMap<>();
+        for (Indirect o : tp.objects.values()) {
+            Integer to = renum.get(o.num);
+            int n = to != null ? to : o.num;
+            int g = to != null ? 0 : o.gen;
+            Indirect x = new Indirect(n, g);
+            x.value = h.sealStrings(renumbered(o.value, renum), n, g, rnd);
+            if (o.stream != null && x.value instanceof Dict) {
+                int how = h.streamMethod((Dict) x.value);
+                x.stream = how == NONE ? o.stream : h.seal(how, o.stream, n, g, rnd);
+            }
+            changed.put(n, x);
+        }
+        return PdfRotate.updateOnly(enc, ep, changed);
+    }
+
+    private static Obj renumbered(Obj o, Map<Integer, Integer> renum) {
+        if (renum.isEmpty()) return o;
+        if (o instanceof Ref) {
+            Integer to = renum.get(((Ref) o).n);
+            return to == null ? o : new Ref(to, 0);
+        }
+        if (o instanceof Arr) {
+            List<Obj> items = ((Arr) o).items;
+            for (int k = 0; k < items.size(); k++) items.set(k, renumbered(items.get(k), renum));
+        } else if (o instanceof Dict) {
+            for (Map.Entry<String, Obj> e : ((Dict) o).map.entrySet()) e.setValue(renumbered(e.getValue(), renum));
+        }
+        return o;
+    }
+
     /** The key and methods of one file's encryption. */
     private static final class Handler {
         final Parser p;
@@ -298,6 +357,37 @@ public final class PdfDecryptor {
             byte[] k = objectKey(how, num, gen);
             if (how == RC4) return rc4(k, data);
             return aesCbc(k, data);
+        }
+
+        /** [o] with its strings encrypted for object [num] [gen] (the other way from [strings]). */
+        Obj sealStrings(Obj o, int num, int gen, java.security.SecureRandom rnd) throws IOException {
+            if (strMethod == NONE) return o;
+            if (o instanceof Str) return new Str(seal(strMethod, ((Str) o).v, num, gen, rnd));
+            if (o instanceof Arr) {
+                List<Obj> items = ((Arr) o).items;
+                for (int k = 0; k < items.size(); k++) items.set(k, sealStrings(items.get(k), num, gen, rnd));
+            } else if (o instanceof Dict) {
+                for (Map.Entry<String, Obj> e : ((Dict) o).map.entrySet()) e.setValue(sealStrings(e.getValue(), num, gen, rnd));
+            }
+            return o;
+        }
+
+        byte[] seal(int how, byte[] data, int num, int gen, java.security.SecureRandom rnd) throws IOException {
+            byte[] k = objectKey(how, num, gen);
+            if (how == RC4) return rc4(k, data);
+            try {
+                byte[] iv = new byte[16];
+                rnd.nextBytes(iv);
+                Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");
+                c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(k, "AES"), new IvParameterSpec(iv));
+                byte[] body = c.doFinal(data);
+                byte[] out = new byte[16 + body.length];
+                System.arraycopy(iv, 0, out, 0, 16);
+                System.arraycopy(body, 0, out, 16, body.length);
+                return out;
+            } catch (Exception e) {
+                throw new IOException(e);
+            }
         }
 
         /** Algorithm 1 (revision 5 and 6: the file key itself). */

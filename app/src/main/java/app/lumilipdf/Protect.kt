@@ -127,14 +127,14 @@ fun KeepDarkRow(style: GlassStyle, on: Boolean, onChange: (Boolean) -> Unit) =
 /** The 「把标注固定到页面」 switch of the save dialogs (off unless turned on; see PdfFlatten). */
 @Composable
 fun FlattenRow(style: GlassStyle, on: Boolean, onChange: (Boolean) -> Unit) =
-    SwitchRow(style, stringResource(R.string.flatten_markup), stringResource(if (on) R.string.flatten_on else R.string.flatten_off), on, onChange)
+    SwitchRow(style, stringResource(R.string.flatten_markup), null, on, onChange)
 
 @Composable
-private fun SwitchRow(style: GlassStyle, title: String, sub: String, on: Boolean, onChange: (Boolean) -> Unit) {
+private fun SwitchRow(style: GlassStyle, title: String, sub: String?, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Txt(title, style.content, size = 16.sp)
-            Txt(sub, style.secondary, size = 13.sp)
+            if (sub != null) Txt(sub, style.secondary, size = 13.sp)
         }
         GlassSwitch(on, onChange, style.dark, Modifier.padding(start = 10.dp), surface = style.well)
     }

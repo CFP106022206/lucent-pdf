@@ -39,7 +39,7 @@
     <string name="info_created">Created</string>
     <string name="info_modified">Modified</string>
     <string name="info_encryption">Encryption</string>
-    <string name="info_encrypted">Encrypted (… menu → Save Without Restrictions)</string>
+    <string name="info_encrypted">Encrypted (… menu → Save Decrypted)</string>
     <string name="info_not_encrypted">None</string>
     <string name="info_ocr">Text Recognition</string>
     <string name="info_location">Location</string>
@@ -68,7 +68,10 @@
     <string name="go_to_page_menu">Go to Page…</string>
     <string name="recognize_text">Recognize Text</string>
     <string name="stop_recognizing">Stop Recognizing</string>
-    <string name="save_unlocked_menu">Save Without Restrictions…</string>
+    <string name="save_unlocked_menu">Save Decrypted…</string>
+    <string name="decrypt_menu">Decrypt</string>
+    <string name="decrypted">Decrypted</string>
+    <string name="decrypt_failed">Couldn\'t decrypt: %1$s</string>
     <string name="save_protected_menu">Save with Password…</string>
     <string name="open_other_menu">Open Another File…</string>
 
@@ -102,7 +105,7 @@
     <string name="ocr_failed">Text recognition failed: %1$s</string>
     <string name="cant_share">Can’t share</string>
     <string name="saving">Saving…</string>
-    <string name="saved_unlocked">Saved a copy without restrictions</string>
+    <string name="saved_unlocked">Saved a decrypted copy</string>
     <string name="save_failed">Couldn’t save</string>
     <string name="encrypting">Encrypting…</string>
     <string name="saved_encrypted">Saved an encrypted copy</string>
@@ -119,7 +122,7 @@
     <string name="pages_no_space">Not enough storage space to change the pages. Nothing was changed.</string>
     <string name="pages_no_undo_space">Storage is almost full: done, but this change can’t be undone.</string>
     <string name="pages_no_memory">This document is too large to change its pages on this device. Nothing was changed.</string>
-    <string name="reader_save_copy">Export PDF</string>
+    <string name="reader_save_copy">Save PDF</string>
     <string name="saved_copy">Exported</string>
     <string name="keep_dark">Keep Dark Background</string>
     <string name="keep_dark_on">Whoever opens it sees the dark background too.</string>
@@ -231,6 +234,4 @@
     <string name="restore">Restore</string>
     <string name="restore_failed">Couldn\'t restore: %1$s</string>
     <string name="flatten_markup">Flatten Markup</string>
-    <string name="flatten_on">Shows in any reader and when printed; it can\'t be edited or moved anymore.</string>
-    <string name="flatten_off">Markup stays markup that other apps can edit.</string>
 </resources>

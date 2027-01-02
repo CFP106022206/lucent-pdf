@@ -1197,6 +1197,36 @@ private fun Reader(
     }
 
 
+    /**
+     * 解密: what is not saved yet goes into the file first, then the file itself is written without
+     * its encryption and restrictions (the file as it was is kept for 恢复原版), and opened anew.
+     */
+    fun decryptNow() = commit {
+        scope.launch {
+            try {
+                val to = writeUri ?: run {
+                    // may the file be written through its own link? if not, through one kept
+                    val ok = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openFileDescriptor(uri, "rw")?.close() }.isSuccess }
+                    if (ok) null else withContext(Dispatchers.IO) { FileInfo.writableTwin(context, uri) }?.also { writeUri = it }
+                }
+                if (to != null) doc.decryptFile(context, to) else doc.decryptFile(context)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: SecurityException) {
+                toast(context.getString(R.string.markup_no_permission))
+                return@launch
+            } catch (e: Exception) {
+                android.util.Log.w("LumiliPDF", "decrypt", e)
+                toast(context.getString(R.string.decrypt_failed, e.message ?: e.javaClass.simpleName))
+                return@launch
+            }
+            toast(context.getString(R.string.decrypted))
+            // its size changed: the reading place and recognised text go with it
+            followSize()
+            onReload()
+        }
+    }
+
     // ---- top bar: markup on/off morphs it like the search bar does (EdgeMorph): the title's glass
     // becomes [undo redo], ⋯ stays ⋯ (✓ grows in beside it) and back, edge by edge; the old content fades out,
     // the new fades in. 0: settled; 1: morphing (the rows draw no glass, the two capsules are it)
@@ -1664,10 +1694,11 @@ private fun Reader(
                         MenuRow(style, Glyphs.TextScan, stringResource(R.string.recognize_text)) { menuOpen = false; runOcr() }
                     }
                     MenuDivider(style)
+                    MenuRow(style, Glyphs.SaveCopy, stringResource(R.string.reader_save_copy)) { menuOpen = false; markupIn { copyDark = false; saveCopy(CopyKind.Plain) } }
                     if (doc.encrypted) {
                         MenuRow(style, Glyphs.Unlock, stringResource(R.string.save_unlocked_menu)) { menuOpen = false; markupIn { saveUnlocked() } }
+                        MenuRow(style, Glyphs.Unlock, stringResource(R.string.decrypt_menu)) { menuOpen = false; markupIn { decryptNow() } }
                     }
-                    MenuRow(style, Glyphs.SaveCopy, stringResource(R.string.reader_save_copy)) { menuOpen = false; markupIn { copyDark = false; saveCopy(CopyKind.Plain) } }
                     MenuRow(style, Glyphs.Lock, stringResource(R.string.save_protected_menu)) { menuOpen = false; markupIn { protectOpen = true } }
                     MenuRow(style, Glyphs.Folder, stringResource(R.string.open_other_menu)) {
                         menuOpen = false

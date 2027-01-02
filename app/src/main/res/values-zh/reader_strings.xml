@@ -34,7 +34,7 @@
     <string name="info_created">创建时间</string>
     <string name="info_modified">修改时间</string>
     <string name="info_encryption">加密</string>
-    <string name="info_encrypted">已加密（可在 … 菜单解除限制另存）</string>
+    <string name="info_encrypted">已加密（可在 … 菜单解密另存）</string>
     <string name="info_not_encrypted">无</string>
     <string name="info_ocr">文字识别</string>
     <string name="info_location">位置</string>
@@ -59,7 +59,10 @@
     <string name="go_to_page_menu">前往页面…</string>
     <string name="recognize_text">识别文字</string>
     <string name="stop_recognizing">停止识别</string>
-    <string name="save_unlocked_menu">解除限制另存…</string>
+    <string name="save_unlocked_menu">解密另存…</string>
+    <string name="decrypt_menu">解密</string>
+    <string name="decrypted">已解密</string>
+    <string name="decrypt_failed">解密失败：%1$s</string>
     <string name="save_protected_menu">添加密码另存…</string>
     <string name="open_other_menu">打开其他文件…</string>
 
@@ -88,7 +91,7 @@
     <string name="ocr_failed">识别失败：%1$s</string>
     <string name="cant_share">无法分享</string>
     <string name="saving">正在另存…</string>
-    <string name="saved_unlocked">已另存无限制副本</string>
+    <string name="saved_unlocked">已另存解密副本</string>
     <string name="save_failed">另存失败</string>
     <string name="encrypting">正在加密…</string>
     <string name="saved_encrypted">已另存加密副本</string>
@@ -105,7 +108,7 @@
     <string name="pages_no_space">存储空间不足，无法更改页面。页面未作任何改动。</string>
     <string name="pages_no_undo_space">存储空间快满了：已完成，但这次改动不能撤销</string>
     <string name="pages_no_memory">文件太大，这台设备的内存不足以更改页面。页面未作任何改动。</string>
-    <string name="reader_save_copy">导出 PDF</string>
+    <string name="reader_save_copy">另存 PDF</string>
     <string name="saved_copy">已导出</string>
     <string name="keep_dark">保留深色背景</string>
     <string name="keep_dark_on">别人打开也是深色背景</string>
@@ -211,6 +214,4 @@
     <string name="restore">恢复</string>
     <string name="restore_failed">恢复失败：%1$s</string>
     <string name="flatten_markup">把标注固定到页面</string>
-    <string name="flatten_on">任何阅读器和打印都看得到，但不能再编辑或移动</string>
-    <string name="flatten_off">标注仍是标注，其他软件可以编辑</string>
 </resources>

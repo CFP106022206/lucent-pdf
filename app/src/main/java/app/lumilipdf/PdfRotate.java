@@ -477,6 +477,12 @@ public final class PdfRotate {
         return true;
     }
 
+    /** The /Size [pdf]'s last cross-reference section gives (0 when not known). */
+    static int fileSize(byte[] pdf) {
+        long prev = lastStartXref(pdf);
+        return trailerSize(pdf, prev, prev >= 0 && startsWith(pdf, (int) prev, "xref"));
+    }
+
     /** Offset after the last "startxref", or -1. */
     private static long lastStartXref(byte[] b) {
         String tail = new String(b, Math.max(0, b.length - 2048), Math.min(b.length, 2048), StandardCharsets.ISO_8859_1);

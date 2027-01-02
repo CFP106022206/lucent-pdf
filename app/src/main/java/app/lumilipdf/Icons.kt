@@ -265,8 +265,9 @@ object Glyphs {
             arcTo(2.5f, 2.5f, 0f, false, true, 16.5f, 20.5f); lineTo(7.5f, 20.5f)
             arcTo(2.5f, 2.5f, 0f, false, true, 5f, 18f); lineTo(5f, 13f)
             arcTo(2.5f, 2.5f, 0f, false, true, 7.5f, 10.5f); close()
-            moveTo(8.2f, 10.5f); lineTo(8.2f, 6.8f)
-            arcTo(3.8f, 3.8f, 0f, false, true, 15.8f, 6.8f); lineTo(15.8f, 7.6f)
+            // the shackle raised, its right leg out of the body: open
+            moveTo(8.5f, 10.5f); lineTo(8.5f, 5.3f)
+            arcTo(3.5f, 3.5f, 0f, false, true, 15.5f, 5.3f); lineTo(15.5f, 6.6f)
         }
         fill { circle(12f, 15.5f, 1.3f) }
     }
@@ -401,12 +402,19 @@ object Glyphs {
         }
     }
 
-    /** A tray with an arrow down into it: save a copy. */
+    /** A page in front of the one it is a copy of: 另存 PDF. */
     val SaveCopy = icon("savecopy") {
-        stroke(1.9f) {
-            moveTo(12f, 3.5f); lineTo(12f, 14.5f)
-            moveTo(7.5f, 10f); lineTo(12f, 14.5f); lineTo(16.5f, 10f)
-            moveTo(4f, 14f); lineTo(4f, 19.5f); lineTo(20f, 19.5f); lineTo(20f, 14f)
+        stroke(1.8f) {
+            // a page in front (folded corner at its top right) and the one it is a copy of behind
+            moveTo(13.2f, 7.5f); lineTo(7f, 7.5f)
+            arcTo(2f, 2f, 0f, false, false, 5f, 9.5f); lineTo(5f, 19.5f)
+            arcTo(2f, 2f, 0f, false, false, 7f, 21.5f); lineTo(14f, 21.5f)
+            arcTo(2f, 2f, 0f, false, false, 16f, 19.5f); lineTo(16f, 10.3f); close()
+            moveTo(13.2f, 7.5f); lineTo(13.2f, 10.3f); lineTo(16f, 10.3f)
+            moveTo(8.5f, 5.5f); lineTo(8.5f, 4.5f)
+            arcTo(2f, 2f, 0f, false, true, 10.5f, 2.5f); lineTo(17f, 2.5f)
+            arcTo(2f, 2f, 0f, false, true, 19f, 4.5f); lineTo(19f, 15.5f)
+            arcTo(2f, 2f, 0f, false, true, 17f, 17.5f)
         }
     }
 

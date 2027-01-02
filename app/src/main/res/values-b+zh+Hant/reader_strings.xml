@@ -34,7 +34,7 @@
     <string name="info_created">建立時間</string>
     <string name="info_modified">修改時間</string>
     <string name="info_encryption">加密</string>
-    <string name="info_encrypted">已加密（可在 … 選單解除限制並另存）</string>
+    <string name="info_encrypted">已加密（可在 … 選單解密另存）</string>
     <string name="info_not_encrypted">無</string>
     <string name="info_ocr">文字辨識</string>
     <string name="info_location">位置</string>
@@ -59,7 +59,10 @@
     <string name="go_to_page_menu">前往頁面…</string>
     <string name="recognize_text">辨識文字</string>
     <string name="stop_recognizing">停止辨識</string>
-    <string name="save_unlocked_menu">解除限制並另存…</string>
+    <string name="save_unlocked_menu">解密另存…</string>
+    <string name="decrypt_menu">解密</string>
+    <string name="decrypted">已解密</string>
+    <string name="decrypt_failed">解密失敗：%1$s</string>
     <string name="save_protected_menu">加上密碼並另存…</string>
     <string name="open_other_menu">開啟其他檔案…</string>
 
@@ -88,7 +91,7 @@
     <string name="ocr_failed">辨識失敗：%1$s</string>
     <string name="cant_share">無法分享</string>
     <string name="saving">正在另存…</string>
-    <string name="saved_unlocked">已另存無限制的副本</string>
+    <string name="saved_unlocked">已另存解密副本</string>
     <string name="save_failed">另存失敗</string>
     <string name="encrypting">正在加密…</string>
     <string name="saved_encrypted">已另存加密副本</string>
@@ -105,7 +108,7 @@
     <string name="pages_no_space">儲存空間不足，無法變更頁面。頁面未做任何變動。</string>
     <string name="pages_no_undo_space">儲存空間快滿了：已完成，但這次變動無法還原</string>
     <string name="pages_no_memory">檔案太大，這台裝置的記憶體不足以變更頁面。頁面未做任何變動。</string>
-    <string name="reader_save_copy">匯出 PDF</string>
+    <string name="reader_save_copy">另存 PDF</string>
     <string name="saved_copy">已匯出</string>
     <string name="keep_dark">保留深色背景</string>
     <string name="keep_dark_on">別人開啟也是深色背景</string>
@@ -211,6 +214,4 @@
     <string name="restore">恢復</string>
     <string name="restore_failed">恢復失敗：%1$s</string>
     <string name="flatten_markup">把標示固定到頁面</string>
-    <string name="flatten_on">任何閱讀器和列印都看得到，但不能再編輯或移動</string>
-    <string name="flatten_off">標示仍是標示，其他軟體可以編輯</string>
 </resources>
