@@ -28,7 +28,9 @@ android {
         minSdk = 35
         targetSdk = 37
         versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull() ?: 1
-        versionName = "0.4.0"
+        // built on this computer (tools outside the repo set LOCAL_BUILD): "0.4.0-l3", the update
+        // check reads only what is before the '-'
+        versionName = "0.4.0" + (providers.environmentVariable("LOCAL_BUILD").orNull?.let { "-l$it" } ?: "")
     }
 
     signingConfigs {

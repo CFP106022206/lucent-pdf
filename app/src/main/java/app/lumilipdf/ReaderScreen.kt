@@ -496,7 +496,7 @@ private fun Reader(
                 bottomInset + (BarGap + BarHeight + BarGap).toPx(),
                 4.dp.toPx(), PageGap.gap.toPx(),
             )
-            if (!wasReady) prefs.position(basics.name, fileSize)?.let { state.restoreAnchor(it) }
+            if (!wasReady) prefs.position(basics.name, fileSize, uri)?.let { state.restoreAnchor(it) }
         }
     }
 
@@ -504,11 +504,11 @@ private fun Reader(
     LaunchedEffect(state) {
         snapshotFlow { state.currentPage }.collectLatest {
             delay(800)
-            if (state.isReady) prefs.savePosition(basics.name, fileSize, state.anchor())
+            if (state.isReady) prefs.savePosition(basics.name, fileSize, state.anchor(), uri)
         }
     }
     DisposableEffect(state) {
-        onDispose { if (state.isReady) prefs.savePosition(basics.name, fileSize, state.anchor()) }
+        onDispose { if (state.isReady) prefs.savePosition(basics.name, fileSize, state.anchor(), uri) }
     }
 
     // Hide the system bars together with our own for a full-screen page.
@@ -709,10 +709,15 @@ private fun Reader(
         // ours now: what a later write compares with
         doc.baseSig = withContext(Dispatchers.IO) { FileInfo.signature(context, uri) }
         overwriteOk = false
-        val now = withContext(Dispatchers.IO) { FileInfo.basics(context, uri).size }
+        // the file's own size (what the system says may still be the one before)
+        val now = withContext(Dispatchers.IO) {
+            runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull()
+                ?.takeIf { it > 0 } ?: FileInfo.basics(context, uri).size
+        }
         val was = fileSize
+        android.util.Log.i("LumiliPDF", "size after writing: $was -> $now (the system says ${withContext(Dispatchers.IO) { FileInfo.basics(context, uri).size }})")
         if (now < 0 || was < 0 || now == was) return
-        if (state.isReady) prefs.savePosition(basics.name, was, state.anchor())
+        if (state.isReady) prefs.savePosition(basics.name, was, state.anchor(), uri)
         prefs.movePosition(basics.name, basics.name, was, now)
         runCatching { Ocr.move(context, basics.name, was, basics.name, now) }
         prefs.resizeRecent(uri, now)
@@ -918,7 +923,7 @@ private fun Reader(
         scope.launch {
             runCatching { RecentOps.rename(context, uri, name) }
                 .onSuccess { next ->
-                    if (state.isReady) prefs.savePosition(basics.name, fileSize, state.anchor())
+                    if (state.isReady) prefs.savePosition(basics.name, fileSize, state.anchor(), uri)
                     prefs.movePosition(basics.name, name, fileSize)
                     Ocr.move(context, basics.name, fileSize, name, fileSize)
                     WorkCopy.move(context, uri, next)
@@ -1150,6 +1155,7 @@ private fun Reader(
 
     /** Ends markup mode (what is drawn is saved first), then [after]. */
     fun exitInk(after: () -> Unit = {}) {
+        android.util.Log.i("LumiliPDF", "markup ends: changed ${ink.dirty}, ${ink.pending().size} marks to save, ${ink.selection.size} selected")
         colorOpen = false
         widthOpen = false
         selColorOpen = false
@@ -1420,7 +1426,7 @@ private fun Reader(
             infoOpen -> infoOpen = false
             gotoOpen -> gotoOpen = false
             searchOpen -> { searchOpen = false; search.clear() }
-            ink.active -> exitInk()
+            ink.active -> { android.util.Log.i("LumiliPDF", "back: ends markup"); exitInk() }
         }
     }
     // Back out of the reader: unsaved markup is written first.

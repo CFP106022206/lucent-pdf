@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.Closeable
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import java.io.File
 import java.util.concurrent.Executors
@@ -321,10 +322,35 @@ class PdfDoc private constructor(
      */
     private val shadow = HashMap<Int, Shadow>()
 
-    /** A page in [shadow]: the file's annotations there by kind (/Subtype), and the list now. */
+    /**
+     * A page in [shadow]: the file's annotations there by kind (/Subtype), the list now, and our
+     * stamps of the file taken off it for the markup ([takeInk]): put back unchanged, the file's
+     * own stays (see [keptIn]) instead of the engine writing it again (a photo each time, say).
+     */
     private class Shadow(val types: Array<String?>, val list: MutableList<Any>) {
+        val taken = ArrayList<Taken>()
         /** The kind of entry [i] of [list]: ours are stamps. */
         fun typeAt(i: Int): String? = when (val e = list[i]) { is Int -> types[e]; else -> "/Stamp" }
+    }
+
+    /** One of our stamps taken off a page: entry [entry] of the file's list, read as [marks], unlocked or not. */
+    private class Taken(val entry: Int, val marks: List<InkStroke>, val free: Boolean) {
+        var used = false
+    }
+
+    /** [marks] are exactly [t.marks]: the same strokes (not copies: any change makes new ones), as many. */
+    private fun sameMarks(t: Taken, marks: List<InkStroke>) =
+        t.marks.size == marks.size && marks.all { m -> t.marks.any { it === m } }
+
+    /** A copy made again ([ghostsOf]) where [t] holds the one it was: the same kind of mark in the same place. */
+    private fun sameCopy(t: Taken, m: InkStroke): Boolean {
+        val o = t.marks.singleOrNull() ?: return false
+        if (o.tool != m.tool || o.color != m.color || o.fill != m.fill || (o.image == null) != (m.image == null) ||
+            o.text != null || m.text != null || abs(o.width - m.width) > 0.05f) return false
+        val a = o.bounds
+        val b = m.bounds
+        val d = 0.5f
+        return abs(a.left - b.left) <= d && abs(a.top - b.top) <= d && abs(a.right - b.right) <= d && abs(a.bottom - b.bottom) <= d
     }
 
     /**
@@ -1622,12 +1648,14 @@ class PdfDoc private constructor(
                         .onFailure { android.util.Log.w("LumiliPDF", "free flags p$index", it) }.getOrNull()
                 }
                 for ((j, _, got) in taken) {
-                    val free = when (val e = if (at != null && sh != null) sh.list[at[j]] else null) {
+                    val e = if (at != null && sh != null) sh.list[at[j]] else null
+                    val free = when (e) {
                         is Int -> fileFree?.getOrNull(e) ?: false
                         is List<*> -> e.isNotEmpty() && e.all { (it as? InkStroke)?.free == true }
                         else -> false
                     }
                     if (free) got.forEach { it.free = true }
+                    if (e is Int && sh != null) sh.taken += Taken(e, got.toList(), free)
                     out += got
                 }
                 // from the last: those before stay where they are
@@ -2267,7 +2295,11 @@ class PdfDoc private constructor(
         // a copy right after its mark: each page gets them in the marks' own order, so one mark
         // over another is over it on every page both reach
         val own = strokes0.filter { it.other == null }
-        val strokes = if (g == null) own else own.flatMap { listOf(it) + runCatching { g(it) }.getOrDefault(emptyList()) }
+        // each copy's mark
+        val homes = java.util.IdentityHashMap<InkStroke, InkStroke>()
+        val strokes = if (g == null) own else own.flatMap { st ->
+            listOf(st) + runCatching { g(st) }.getOrDefault(emptyList()).onEach { homes[it] = st }
+        }
         val byPage = strokes.groupBy { it.page }
         if (byPage.isNotEmpty()) { asFile = false; onlyTaken = false }
         // the stamp layer is of pages other apps' stamps are on too; pages with ours alone never
@@ -2280,10 +2312,37 @@ class PdfDoc private constructor(
                 val sh = shadowOf(index)
                 // (the engine puts a new one at the end of the page's list; the number it gives
                 // back is no position, see shadow)
-                stampsOnto(page, index, list) { _, marks -> sh?.list?.add(marks) }
+                var kept = 0
+                var all = 0
+                stampsOnto(page, index, list) { _, marks ->
+                    val k = sh?.let { keptIn(it, marks, homes) }
+                    all++
+                    if (k != null) kept++
+                    sh?.list?.add(k ?: marks)
+                }
+                android.util.Log.i("LumiliPDF", "put onto p$index: $all stamps, $kept as the file has them")
             }
         }
         return byPage.keys
+    }
+
+    /**
+     * The file's own stamp for [marks], just put back onto [sh]'s page, when they are as they were
+     * taken off ([Shadow.taken]): the same strokes, locked or not as then; for a copy of a mark
+     * ([homes]), its mark unchanged on its own page and a copy taken off here in the same place.
+     * Null: written anew. Each taken stamp stands for one put back at most.
+     */
+    private fun keptIn(sh: Shadow, marks: List<InkStroke>, homes: Map<InkStroke, InkStroke>): Int? {
+        val free = marks.isNotEmpty() && marks.all { it.free }
+        val home = marks.singleOrNull()?.let { homes[it] }
+        val t = if (home == null) sh.taken.firstOrNull { !it.used && it.free == free && sameMarks(it, marks) }
+        else {
+            val hs = shadow[home.page] ?: return null
+            if (hs.taken.none { it.free == home.free && sameMarks(it, listOf(home)) }) return null
+            sh.taken.firstOrNull { !it.used && it.free == free && sameCopy(it, marks[0]) }
+        } ?: return null
+        t.used = true
+        return t.entry
     }
 
     /**

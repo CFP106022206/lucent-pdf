@@ -11,3 +11,5 @@ app/keystore.properties
 
 # 本机开发笔记（不上传）
 DEV_NOTES.md
+LEARNING.md
+.kotlin/

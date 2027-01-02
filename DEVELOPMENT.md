@@ -17,6 +17,7 @@
   - `full`：模型打包进 APK（`com.google.mlkit:text-recognition-chinese`），只含 `arm64-v8a`
 - release 版开启 R8 混淆和资源压缩
 - 没有 `app/keystore.properties` 时，release 版用 debug 签名
+- 设了环境变量 `LOCAL_BUILD=N` 时 versionName 加 `-lN`（本机编译的测试版，和 CI 的区分开；检查更新比较版本时忽略 `-` 后面的部分）
 
 ### GitHub Actions
 
@@ -59,6 +60,7 @@
   - 系统的 PDF 引擎只会把荧光笔半透明地盖在字上。所以页面上有本应用的荧光笔笔迹时，这页的本应用笔迹改由阅读器自己画（正片叠底，落在文字后面）；其他应用的图章照原样由引擎画。阅读器画荧光笔用的不透明度和存进文件的一样（96/255），所以标注模式里和退出后看起来相同
   - 存档不让引擎整份重写（[`PdfAppend.java`](app/src/main/java/app/lumilipdf/PdfAppend.java)、`PdfDoc.inkUpdate`）：系统引擎的写出固定是整份重写，几百 MB 的文件每次都要把所有对象读进内存再写一遍。所以 `PdfDoc` 记下打开的文档和渲染器读的文件差在哪（`shadow`：每一页写过的标注列表，按引擎的顺序，每项是文件里原有的第几个，或者这次放进去的本应用图章）。只有放进、拿出标注两处会改打开的文档，别的改动都经过一个新文件再让渲染器读（`readingAnew`）。要写出文档时，这次放进去的图章由引擎写进一份和那一页同样尺寸、旋转的空白单页小文件（`PdfOthers.pageFile` 不带图章，`madePage`），图章格式和以前完全一样、读回不用改；再由 `PdfAppend.graft` 把它们连同外观、图片换上新的对象编号搬进文件，改写那一页的 /Annots，作为增量更新追加在文件末尾，文件原有的内容一个字节都不动。写出的文件就是「渲染器读的文件 + 这段追加」；深色下的图章层直接用拼接视图（`PdfBytes.joined`），不写文件。系统给的标注编号（`pageAnnotations`、`addPageAnnotation`）是框架层的 ID（PdfPageComponentsIdManager），不是 /Annots 里的位置：第一次列出时才按顺序分配、只给系统读得了的种类，拿掉的不回收，新放进去的另给一个。所以不拿它当位置：系统按页面顺序列出，`PdfDoc.listedAt` 按种类（文件里的 /Subtype，`PdfAppend.annotTypes`）逐个对到 shadow 上；新放进去的引擎总是加在末尾。拿掉时按 ID 叫系统拿，按位置改 shadow。写出前再核一次。记不下来时（文件读不出、种类数量对不上）退回整份重写
   - 渲染器读的已经是工作副本时（`PdfDoc.reading == copyFile`），按 ✓ 直接把这段追加在它后面（`appendTo`），不再复制整份；`WorkCopy` 的记录多记一个长度，追加完整、同步到磁盘后才更新，App 中途被杀时下次打开按记录截回去。离开时写回原文件（`writeBack` → `appendBack`）：原文件的开头和末尾 64 KB 和工作副本同一位置一样（副本是从它追加长出来的、之后没被改过），就只把副本多出来的部分按位置写到原文件末尾（`Os.pwrite`），中途失败截回原长度；不是这样、或者来源不能按位置写（只给数据流），就照旧整份写回
+  - 没改过的图章不重写：拿起文件里的图章时（`takeInk`）记下它是文件里的哪一项、读出的笔画和比例锁（`Shadow.taken`）。放回时（`applyInk` → `keptIn`）还是同一批笔画对象（笔画改过就换成新对象）、比例锁没变的，shadow 里填回文件原来那一项，追加时 /Annots 直接指回原来的对象；跨页副本（每次重新做）要它的本体没改，并且这页在同一位置（0.5 pt 内）有工具、颜色一样的旧副本。一页全都没变就不算改动。有别人文字图章的页（`takeAround`）和文字标注不在此列，照旧重写。被换掉的旧对象留在文件里，不再被引用
   - 框选缩放的比例锁按标注记住（`InkStroke.free`）：新选中时默认锁定，选中的全都解锁过才不锁；点锁按钮改的是选中的每一个（`InkSession.toggleLockAspect`，算作改动）。变形、改色、换页产生的新标注带着它。存档时写成图章的 `/LumiliFree true`（`PdfAppend.graft`，别的阅读器不认识的键会忽略），读回时按图章在页面标注列表里的位置取（`PdfAppend.freeFlags`；这次放进去、还没写进文件的，看 shadow 里记的标注本身）。退回整份重写时这个标记会丢（又变成默认锁定）
   - 每次写出文件后，[`PdfStampFix.java`](app/src/main/java/app/lumilipdf/PdfStampFix.java) 再写一个增量更新，只改带标记的图章（在 Java 里按同样的规则认标记），补上系统写不了的三样：打印标志 /F 4（没有的话 Acrobat 这类软件打印时会漏掉）；系统把每页最后加上的那个图章直接写在 /Annots 数组里，MuPDF 一类的阅读器只认引用，会整个漏掉，所以改成独立对象；荧光笔（不透明度低于 200/255 的图形状态）加上 /BM /Multiply，任何阅读器里都落在文字后面，这一页交给引擎画时也一样。导出深色背景时改成 /Screen（深色纸上变亮，和阅读器一样）。还有线帽和转角：系统不写，默认是平头尖角，荧光笔两头会短半个笔宽；所以外观开头补上 `1 j` 和 `1 J`（荧光笔 `2 J`），和阅读器画的一样（圆角，笔圆头，荧光笔方头）。加密文件不处理；出错只记日志，不影响存档
   - 跨页的标注在每一页按标注本身的先后写入，副本紧跟着它的本体，所以一个标注盖在另一个上面时，在每一页都盖在上面；标注模式里阅读器也按同样的顺序画。读回时各页的标注按页码顺序排
@@ -82,6 +84,7 @@
 - **文字识别**：Google ML Kit Text Recognition（中文模型，同时识别拉丁字母）。识别引擎抽象为 `OcrEngine` 接口（[`Ocr.kt`](app/src/main/java/app/lumilipdf/Ocr.kt)），以后可以换成更强的模型
   - 没有文字层的页面整页识别；有文字也有图片的页面只补上图片里的字：识别出的一行如果已经在文字层里（按相邻字符对比较，容忍个别识别错字），就丢掉
   - 结果按文档缓存，搜索和选字直接用
+- **阅读位置**（`Prefs.position` / `savePosition`）：按「文件名 + 大小」记，另外按打开它的链接再记一份，优先用链接的。写回后文件变大，位置要挪到新大小名下，而提供者报的大小可能过一会儿才更新（小米的下载目录实测头两次写回后还报旧的），所以写回后的大小直接从描述符读（`statSize`）
 - **文件信息**：PdfRenderer 不提供 PDF 版本和 `/Info` 字典，[`FileInfo.kt`](app/src/main/java/app/lumilipdf/FileInfo.kt) 自己读文件头和 trailer（字符串按 PDFDocEncoding 或 UTF-16 解码）
 - **文件访问**：只通过系统文件选择器（SAF）和「打开方式」拿到的 URI，最近文件保留持久授权；重命名、删除走 DocumentsProvider
 - **检查更新**（[`Updater.kt`](app/src/main/java/app/lumilipdf/Updater.kt)）：

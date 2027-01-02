@@ -146,14 +146,23 @@ class Prefs(context: Context) {
     /** Keyed by name + size: the same file opened from different apps gets different URIs. */
     private fun posKey(name: String, size: Long) = "pos:" + (name + "|" + size).hashCode()
 
-    fun position(name: String, size: Long): ViewerState.Anchor? {
-        val s = sp.getString(posKey(name, size), null) ?: return null
+    /**
+     * Also by the link it was opened with: a file written again (the markup saved into it) has
+     * another size, and what the system says it is may lag behind for a while after.
+     */
+    private fun posUriKey(uri: Uri) = "posu:" + uri.toString().hashCode()
+
+    fun position(name: String, size: Long, uri: Uri? = null): ViewerState.Anchor? {
+        val s = uri?.let { sp.getString(posUriKey(it), null) } ?: sp.getString(posKey(name, size), null) ?: return null
         val parts = s.split(',')
         return runCatching { ViewerState.Anchor(parts[0].toInt(), parts[1].toFloat()) }.getOrNull()
     }
 
-    fun savePosition(name: String, size: Long, a: ViewerState.Anchor) {
-        sp.edit().putString(posKey(name, size), "${a.page},${a.fraction}").apply()
+    fun savePosition(name: String, size: Long, a: ViewerState.Anchor, uri: Uri? = null) {
+        val v = "${a.page},${a.fraction}"
+        val e = sp.edit().putString(posKey(name, size), v)
+        if (uri != null) e.putString(posUriKey(uri), v)
+        e.apply()
     }
 
     fun recents(): List<RecentFile> =
